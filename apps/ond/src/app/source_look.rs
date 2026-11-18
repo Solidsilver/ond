@@ -46,6 +46,7 @@ pub struct Mark {
     pub name: String,
     pub color: SourceColor,
     pub kind: SourceKind,
+    pub appearance: crate::source::Appearance,
 }
 
 impl SourceMarks {
@@ -53,7 +54,9 @@ impl SourceMarks {
         if s.sources.len() < 2 {
             return Self::default();
         }
-        Self(s.sources.iter().map(|e| Mark { id: e.id, name: name_of(e), color: e.color, kind: e.kind }).collect())
+        Self(
+            s.sources.iter().map(|e| Mark { id: e.id, name: name_of(e), color: e.color, kind: e.kind, appearance: crate::source::Appearance::of(e) }).collect(),
+        )
     }
 
     pub fn get(&self, id: AccountId) -> Option<&Mark> {
@@ -119,6 +122,7 @@ pub struct Described {
     pub id: AccountId,
     pub name: String,
     pub kind: crate::source::Kind,
+    pub appearance: crate::source::Appearance,
     pub color: SourceColor,
     pub state: SourceState,
     pub detail: Option<String>,
@@ -129,9 +133,9 @@ impl Described {
         kit::SourceInfo {
             id: self.id,
             name: &self.name,
-            kind: self.kind.name,
+            kind: &self.appearance.name,
             icon: self.kind.icon,
-            logo: self.kind.logo,
+            logo: self.appearance.logo,
             color: self.color,
             state: &self.state,
             detail: self.detail.as_deref(),
@@ -145,7 +149,7 @@ pub fn describe(entry: &SourceEntry, runtime: Option<&SourceSession>, work_offli
     let kind = crate::source::Kind::of(entry.kind);
     let state = runtime.map_or(SourceState::SignedOut, |s| s.state(work_offline));
     let detail = runtime.and_then(|s| line(entry, s, &state, kind, detail));
-    Described { id: entry.id, name: name_of(entry), kind, color: entry.color, state, detail }
+    Described { id: entry.id, name: name_of(entry), kind, appearance: crate::source::Appearance::of(entry), color: entry.color, state, detail }
 }
 
 /// The line under a source's name. `None` leaves the state's own words.
@@ -304,7 +308,16 @@ impl ViewCtx<'_> {
             .zip(&states)
             .map(|(m, state)| {
                 let kind = crate::source::Kind::of(m.kind);
-                kit::SourceInfo { id: m.id, name: &m.name, kind: kind.name, icon: kind.icon, logo: kind.logo, color: m.color, state, detail: None }
+                kit::SourceInfo {
+                    id: m.id,
+                    name: &m.name,
+                    kind: &m.appearance.name,
+                    icon: kind.icon,
+                    logo: m.appearance.logo,
+                    color: m.color,
+                    state,
+                    detail: None,
+                }
             })
             .collect();
         ui.add_space(4.0);

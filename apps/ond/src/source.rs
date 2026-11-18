@@ -1,8 +1,8 @@
 //! The music library as the app asks for it. Callers read capabilities and
 //! ask the source, never which kind it is: a Subsonic server (paged servers
-//! share sync.rs) or local folders (docs/sources.md). The one place that
-//! maps a configured kind to anything is [`Kind`], which says how each is
-//! named and what it can do before its source is connected.
+//! share sync.rs) or local folders (docs/sources.md). [`Kind`] says what a
+//! configured kind can do before it connects; [`Appearance`] names and draws
+//! the server it has actually reported.
 
 pub mod artists;
 pub mod copies;
@@ -107,6 +107,37 @@ impl Kind {
                 capabilities: Capabilities::local(),
             },
         }
+    }
+}
+
+/// A configured source's presentation after its server has identified itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Appearance {
+    pub name: String,
+    pub logo: shell::kit::ServerKind,
+}
+
+impl Appearance {
+    pub fn of(entry: &crate::settings::SourceEntry) -> Self {
+        let kind = Kind::of(entry.kind);
+        let Some(identity) = entry.server_identity.as_ref().filter(|_| entry.kind == crate::settings::SourceKind::Subsonic) else {
+            return Self { name: kind.name.into(), logo: kind.logo };
+        };
+        let name = match identity.server_type.as_deref() {
+            Some("navidrome") => return Self { name: "Navidrome".into(), logo: shell::kit::ServerKind::Navidrome },
+            Some("gonic") => "gonic".into(),
+            Some("airsonic" | "airsonic-advanced") => "Airsonic".into(),
+            Some("ampache") => "Ampache".into(),
+            Some("lms") => "LMS".into(),
+            Some("funkwhale") => "Funkwhale".into(),
+            Some(reported) => {
+                let mut chars = reported.chars();
+                chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_else(|| "Subsonic server".into())
+            }
+            None if identity.open_subsonic => "OpenSubsonic server".into(),
+            None => "Subsonic server".into(),
+        };
+        Self { name, logo: shell::kit::ServerKind::OpenSubsonic }
     }
 }
 

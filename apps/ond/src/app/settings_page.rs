@@ -670,6 +670,7 @@ impl OndApp {
         group(ui, "Sources", |ui| {
             for entry in &configured {
                 let kind = crate::source::Kind::of(entry.kind);
+                let appearance = crate::source::Appearance::of(entry);
                 let name = entry.name.clone().unwrap_or_else(|| super::sidebar::default_name(entry));
                 let removable = entry.kind == SourceKind::Local;
                 let in_use = Some(entry.id) == live;
@@ -683,9 +684,9 @@ impl OndApp {
                 let source = kit::SourceInfo {
                     id: entry.id,
                     name: &name,
-                    kind: kind.name,
+                    kind: &appearance.name,
                     icon: kind.icon,
-                    logo: kind.logo,
+                    logo: appearance.logo,
                     color: entry.color,
                     state: if in_use { &live_state } else { &idle },
                     detail: Some(&detail),
