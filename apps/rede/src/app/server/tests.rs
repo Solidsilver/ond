@@ -1,0 +1,100 @@
+use super::*;
+use crate::app::fixture;
+
+fn scan(id: &str) -> Task {
+    Task {
+        id: id.into(),
+        kind: TaskKind::LibraryScan,
+        library: Some("l".into()),
+        library_name: Some("Books".into()),
+        item: None,
+        title: None,
+        description: None,
+        started: Some(sources::Stamp::EPOCH),
+        finished: None,
+        is_finished: false,
+        failed: false,
+        error: None,
+        progress: None,
+    }
+}
+
+fn snapshot(tasks: Vec<Task>) -> Snapshot {
+    Snapshot { overview: Overview::default(), tasks, listeners: sources::admin::Listeners { listening: vec![], online: vec![] }, libraries: vec![] }
+}
+
+#[test]
+fn finished_tasks_survive_refresh_and_a_duplicate_finish_does_not_sync_twice() {
+    let mut data = Data::default();
+    assert!(!data.refresh(snapshot(vec![scan("t")])));
+    let mut finished = scan("t");
+    finished.is_finished = true;
+    finished.failed = true;
+    finished.error = Some("Permission denied".into());
+    assert!(data.event(Event::TaskFinished(finished.clone())));
+    assert!(!data.event(Event::TaskFinished(finished)));
+    assert!(!data.refresh(snapshot(vec![])));
+    assert_eq!(data.tasks.len(), 1);
+    assert!(data.tasks[0].failed);
+    assert_eq!(data.tasks[0].error.as_deref(), Some("Permission denied"));
+}
+
+#[test]
+fn a_scan_that_disappears_while_disconnected_syncs_without_inventing_an_outcome() {
+    let mut data = Data::default();
+    data.refresh(snapshot(vec![scan("t")]));
+    assert!(data.refresh(snapshot(vec![])));
+    assert!(data.tasks[0].is_finished);
+    assert_eq!(data.tasks[0].finished, None);
+    assert!(!data.refresh(snapshot(vec![])));
+}
+
+#[test]
+fn an_unchanged_http_refresh_does_not_need_an_idle_frame() {
+    let mut data = Data::default();
+    data.refresh(snapshot(vec![]));
+    let old = data.clone();
+    data.refresh(snapshot(vec![]));
+    assert!(data.visible_eq(&old));
+    assert!(data.last_refresh >= old.last_refresh);
+    data.event(Event::Live(true));
+    assert!(!data.visible_eq(&old));
+}
+
+#[test]
+fn closed_pages_and_prior_sessions_reject_already_queued_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = fixture::app(&egui::Context::default(), dir.path(), 1);
+    app.server.open = true;
+    app.server.page = 7;
+    let mut data = Data { live: true, ..Default::default() };
+    data.tasks.push(scan("stale"));
+    let session = app.bridge.session();
+    app.handle(crate::bridge::Msg::Server {
+        session: session.wrapping_add(1),
+        page: Some(7),
+        event: ServerMsg::Data { data: Box::new(data.clone()), sync: false },
+    });
+    assert!(app.server.data.tasks.is_empty());
+    app.server_action(ServerAction::Close);
+    app.handle(crate::bridge::Msg::Server { session, page: Some(7), event: ServerMsg::Data { data: Box::new(data), sync: false } });
+    assert!(app.server.data.tasks.is_empty());
+    assert!(!app.server.data.live);
+}
+
+#[test]
+fn offline_and_teardown_stop_live_work_and_retain_only_the_right_accounts_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = fixture::app(&egui::Context::default(), dir.path(), 1);
+    app.server.open = true;
+    app.server.data.live = true;
+    app.server.data.tasks.push(scan("t"));
+    app.server_action(ServerAction::WorkOffline(true));
+    assert!(!app.server.data.live);
+    assert!(app.server.open && app.server.work_offline);
+    assert_eq!(app.server.data.tasks.len(), 1);
+    app.teardown_session();
+    assert!(!app.server.open);
+    assert!(app.server.admin.is_none());
+    assert!(app.server.data.tasks.is_empty());
+}

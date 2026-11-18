@@ -97,6 +97,10 @@ impl RedeApp {
         self.bridge.adopt_login();
         let account = Account { signed_out: false, ..account };
         self.session = Session { account: Some(account.clone()), source: Some(source.clone()), shelf: Some(shelf.clone()), connecting: false };
+        self.stop_server();
+        self.server =
+            super::server::State { admin: source.admin(), name: account.name.clone().unwrap_or_else(|| account.server.clone()), ..Default::default() };
+        self.bridge.server_access(source.clone());
         self.bridge.close_downloads(self.downloads.store.clone());
         self.downloads = Default::default();
         self.bridge.open_downloads(account.id, self.shown.downloads.limit, self.stream_dir.clone(), self.downloads.store.clone());
@@ -335,6 +339,8 @@ impl RedeApp {
     /// Stops playback, finishes the listening worker and clears the active
     /// account's in-memory state so either signing out or switching starts clean.
     pub(super) fn teardown_session(&mut self) -> Option<tokio::sync::oneshot::Receiver<()>> {
+        self.stop_server();
+        self.server = Default::default();
         self.set_mode(crate::window::Mode::Full);
         self.playback_control(crate::player::Control::Stop);
         self.playback_generation += 1;
@@ -398,7 +404,7 @@ impl RedeApp {
     }
 
     /// Signs out and says why: the server turned the saved login down.
-    fn signed_out_and_say(&mut self, why: &str) {
+    pub(super) fn signed_out_and_say(&mut self, why: &str) {
         self.sign_out();
         if let Some(form) = self.login.as_mut() {
             form.error = Some(why.to_owned());
@@ -432,7 +438,11 @@ impl RedeApp {
                 if self.sync.offline {
                     self.downloads.refreshed = false;
                 }
+                let reconnect_server = self.sync.offline;
                 self.sync.offline = false;
+                if reconnect_server {
+                    self.start_server();
+                }
                 self.sync.synced = Some(std::time::SystemTime::now());
                 // The libraries are the account's own: the shelf is read back
                 // by them at the next start, before the server answers.
