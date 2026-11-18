@@ -34,6 +34,7 @@ mod error;
 mod lenient;
 mod model;
 mod openid;
+pub mod realtime;
 pub use openid::{OpenId, OpenIdError};
 
 pub use auth::{AuthEvent, AuthHook, Tokens};
