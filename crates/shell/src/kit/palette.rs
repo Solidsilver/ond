@@ -7,7 +7,9 @@
 //! The app supplies the rows ([`PaletteRows`]): it searches when the query
 //! changes, says what groups there are, and paints each row's picture. Keys
 //! other than ↑ and ↓ (⏎ and whatever goes with it) are the app's, read
-//! before [`palette`] is drawn, since what they do is the app's.
+//! before [`palette`] is drawn, since what they do is the app's. An app
+//! that searches less than everything can say so under the results
+//! ([`PaletteRows::more`]), as a line that widens the search when clicked.
 
 use crate::icons::{self, Icon};
 use crate::theme::{Tokens, semibold};
@@ -80,6 +82,12 @@ pub trait PaletteRows {
     /// Paints the `n`th row's picture (counted through the groups) in
     /// `tile`, and says what the row reads.
     fn row(&mut self, ui: &mut egui::Ui, tile: Rect, n: usize) -> PaletteRow;
+    /// A muted line under the results about matches the search left out
+    /// ("3 more in other libraries"); clicking it is
+    /// [`PaletteOutcome::more`]. None by default.
+    fn more(&self) -> Option<String> {
+        None
+    }
 }
 
 /// What happened in the palette this frame.
@@ -89,6 +97,8 @@ pub struct PaletteOutcome {
     pub clicked: Option<(usize, bool)>,
     /// Esc, or a click outside: the palette should close.
     pub close: bool,
+    /// The [`PaletteRows::more`] line was clicked.
+    pub more: bool,
 }
 
 /// The palette over the window, under `id`. ↑ and ↓ move the selection;
@@ -137,14 +147,16 @@ pub fn palette(ctx: &egui::Context, id: &str, text: &PaletteText, state: &mut Pa
         } else {
             results_list(ui, &t, width, &groups, rows, state, list_max)
         };
+        let more = rows.more().is_some_and(|more| more_line(ui, &t, width, &more));
         hints_bar(ui, &t, width, text.footer);
-        clicked
+        (clicked, more)
     });
-    if let Some((n, _)) = modal.inner {
+    let (clicked, more) = modal.inner;
+    if let Some((n, _)) = clicked {
         // A click acts on what was clicked, not on the keyboard selection.
         state.selected = n;
     }
-    PaletteOutcome { clicked: modal.inner, close: modal.should_close() }
+    PaletteOutcome { clicked, close: modal.should_close(), more }
 }
 
 /// The search field, which keeps the keyboard; searches as it changes.
@@ -252,6 +264,20 @@ fn result_row(ui: &mut egui::Ui, t: &Tokens, width: f32, rows: &mut impl Palette
     }
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListBoxOption, true, selected, &title));
     resp
+}
+
+/// The line under the results about what the search left out: muted, and
+/// underlined on hover as a link is. True when clicked.
+fn more_line(ui: &mut egui::Ui, t: &Tokens, width: f32, text: &str) -> bool {
+    ui.add_space(2.0);
+    let clicked = ui
+        .horizontal(|ui| {
+            ui.add_space(18.0);
+            super::link_line(ui, text, FontId::proportional(12.0), t.muted, width - 36.0).clicked()
+        })
+        .inner;
+    ui.add_space(10.0);
+    clicked
 }
 
 /// A row's picture when it's a name rather than something with a cover (a

@@ -38,9 +38,11 @@
 //!   and [`sidebar_row`] (or [`sidebar_row_logo`], led by a server's logo).
 //! - [`menus`]: [`popover`] (or [`popover_at`]) in the theme's frame,
 //!   [`padded`] to line a block up with its rows, [`popover_title`],
-//!   [`popover_rule`], [`menu_row`] (a command), [`info_row`] (a fact),
-//!   [`switch_row`], and [`menu_label`] (a quiet button with a chevron that
-//!   opens one).
+//!   [`popover_rule`], [`menu_row`] (a command), [`check_row`] (one of a
+//!   set of choices) and [`nested_check_row`] (one under the row above it,
+//!   with a count), [`info_row`] (a fact), [`switch_row`], and [`menu_label`]
+//!   (a quiet button with a chevron that opens one) or [`menu_heading`] (a
+//!   section heading that does).
 //! - [`sheets`]: [`sheet_frame`] (the frame a sheet over the window is drawn
 //!   in), [`sheet_header`] (its title, and a × that closes it), a question
 //!   in one ([`confirm`], its verb in red, or [`ask`], filled), and the

@@ -10,6 +10,8 @@
 //! lands on the next; Rede then opens the next account, or the first-run
 //! sheet when none is left. Cover art and streamed audio are shared caches
 //! that evict what's no longer asked for, so they're left to do that.
+//! `SourceAction::ShownLibrary` remembers one library (or All) per account;
+//! it changes only preferences, so switching works offline without a shelf read.
 
 use super::{Action, RedeApp, sheets::Sheet};
 use accounts::{AccountId, SourceColor};
@@ -20,6 +22,8 @@ use shell::kit::OnboardingStep;
 pub enum SourceAction {
     Rename(AccountId, String),
     Color(AccountId, SourceColor),
+    /// Show one library of the account, or all of them (`None`).
+    ShownLibrary(AccountId, Option<sources::LibraryId>),
     /// Ask before signing out of an account that isn't in view.
     AskSignOut(AccountId),
     /// Sign out of an account that isn't in view.
@@ -46,6 +50,14 @@ impl RedeApp {
                 self.prefs.edit(|s| s.set_color(id, color));
                 self.refresh_account(id);
             }
+            SourceAction::ShownLibrary(id, library) => {
+                self.prefs.edit(|s| {
+                    if let Some(account) = s.account_by_id_mut(id) {
+                        account.shown_library = library;
+                    }
+                });
+                self.refresh_account(id);
+            }
             SourceAction::AskSignOut(id) => self.sheet = Some(Sheet::SignOutOf(id)),
             SourceAction::SignOut(id) => {
                 self.sheet = Some(Sheet::Settings);
@@ -68,6 +80,7 @@ impl RedeApp {
             self.server.name = saved.name.clone().unwrap_or_else(|| saved.server.clone());
             live.name = saved.name;
             live.color = saved.color;
+            live.shown_library = saved.shown_library;
         }
         self.shown = super::PrefsView::read(&self.prefs);
         self.ctx.request_repaint();

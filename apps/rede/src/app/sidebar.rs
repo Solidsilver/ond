@@ -10,9 +10,14 @@
 //!
 //! The places are a list so Authors and Collections join Home, Library,
 //! Series, Downloads and Stats as rows when they come. Downloads carries a ring
-//! while books are on their way, as Ond's Offline place does. The account's libraries are listed
-//! together on one shelf, so the heading names them rather than switching
-//! between them; a switcher comes with per-library browsing.
+//! while books are on their way, as Ond's Offline place does.
+//!
+//! The account's book libraries share one shelf, and Rede shows one of them
+//! or all of them (see `view_ctx`). With more than one, the heading over the
+//! places is the picker: it reads the library shown, or "N libraries" for
+//! all, and opens the choice ([`LibraryChoice`]); the account menu offers the
+//! same choice under the account, which is where the rail, with no heading,
+//! keeps it. With one library the heading only names it.
 //!
 //! Under the places, while the account may manage its server, is the Server
 //! place, named for the server and drawn with its logo; the account menu
@@ -34,6 +39,7 @@ use egui::{FontId, Rect, Sense, Ui, pos2, vec2};
 use shell::icons::{self, Icon};
 use shell::kit;
 use shell::theme::{Tokens, semibold};
+use sources::LibraryId;
 
 /// The full column's width: Ond's sidebar at its default.
 pub const SIDEBAR_W: f32 = 216.0;
@@ -180,17 +186,24 @@ impl ViewCtx<'_> {
             self.actions.push(Action::OpenPalette);
         }
         ui.add_space(14.0);
-        // The heading names the libraries the shelf holds, with the button
-        // that folds the column away at its end.
+        // The heading names the library shown (and picks it, when there's a
+        // choice), with the button that folds the column away at its end.
+        let choice = self.library_choice();
         ui.horizontal(|ui| {
             ui.set_height(TOGGLE);
-            ui.add_space(8.0);
-            let (heading, all) = self.libraries_heading();
             let room = ui.available_width() - TOGGLE - 4.0;
-            let g = crate::widgets::elide(ui, &heading, FontId::new(11.0, semibold()), t.muted, room);
-            let resp = ui.add(egui::Label::new(g).selectable(false).sense(Sense::hover()));
-            if let Some(all) = all {
-                resp.on_hover_text(all);
+            match &choice {
+                Some(choice) => {
+                    let resp = kit::menu_heading(ui, &choice.heading(), room, TOGGLE).on_hover_text("Show one library, or all of them");
+                    if let Some(picked) = kit::popover(&resp, LIBRARY_MENU_W, |ui| choice.rows(ui, 0.0)).flatten() {
+                        self.actions.push(choice.action(picked));
+                    }
+                }
+                None => {
+                    ui.add_space(8.0);
+                    let g = crate::widgets::elide(ui, &self.libraries_heading(), FontId::new(11.0, semibold()), t.muted, room - 8.0);
+                    ui.add(egui::Label::new(g).selectable(false).sense(Sense::hover()));
+                }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if icons::sized_button(ui, Icon::Sidebar, "Collapse sidebar (⌥⌘S)", vec2(TOGGLE, TOGGLE), 13.0, Some(t.muted)).clicked() {
@@ -347,18 +360,24 @@ impl ViewCtx<'_> {
         PLACES.iter().position(|(_, r, _)| r == route)
     }
 
-    /// The heading over the places: the library's name, or that several are
-    /// shown together, with their names for the tooltip.
-    fn libraries_heading(&self) -> (String, Option<String>) {
-        let libraries = self.session.account.as_ref().map_or(&[][..], |a| a.libraries.as_slice());
-        match libraries {
-            [] => ("Library".to_owned(), None),
-            [one] => (one.name.clone(), None),
-            many => {
-                let names: Vec<&str> = many.iter().map(|l| l.name.as_str()).collect();
-                (format!("{} libraries", many.len()), Some(format!("Shown together: {}", names.join(", "))))
-            }
+    /// The heading over the places without a choice to make: the one
+    /// library's name, or Library before the first sync names it.
+    fn libraries_heading(&self) -> String {
+        match self.book_libraries() {
+            [one] => one.name.clone(),
+            _ => "Library".to_owned(),
         }
+    }
+
+    /// The library choice the pickers offer, while there's one to make.
+    pub(super) fn library_choice(&mut self) -> Option<LibraryChoice> {
+        if !self.has_library_picker() {
+            return None;
+        }
+        let account = self.shown_account?.id;
+        let counts = self.books.library_counts();
+        let libraries = self.book_libraries().iter().map(|l| (l.id.clone(), l.name.clone(), counts.get(&l.id).copied().unwrap_or(0))).collect();
+        Some(LibraryChoice { account, libraries, shown: self.effective_library.cloned() })
     }
 
     /// The account in view: the session's, else the one the scope names,
@@ -425,6 +444,7 @@ impl ViewCtx<'_> {
         };
         let state = self.account_state();
         let tooltip = state.tooltip(host(&account.server));
+        let choice = self.library_choice();
         let entries = self.source_entries();
         let sources: Vec<_> = entries.iter().map(SourceEntry::info).collect();
         let scope = Scope::only(account.id);
@@ -433,7 +453,7 @@ impl ViewCtx<'_> {
         let add = self.session.signed_in();
         let switcher =
             kit::SourceSwitcher { sources: &sources, scope: &scope, look: kit::SwitcherLook::Card, add, manage: true, toggles: false, tooltip: Some(&tooltip) };
-        let picked = kit::source_switcher(ui, &switcher, place, |ui| self.account_menu(ui, &account, &state));
+        let picked = kit::source_switcher(ui, &switcher, place, |ui| self.account_menu(ui, &account, &state, choice.as_ref()));
         match picked {
             Some(kit::SourcePick::App(row)) => self.actions.push(match row {
                 AccountRow::SyncNow => Action::SyncNow,
@@ -441,6 +461,10 @@ impl ViewCtx<'_> {
                 AccountRow::Settings => Action::OpenSettings(self.settings),
                 AccountRow::Shortcuts => Action::Shortcuts,
                 AccountRow::SignOut => Action::AskSignOut,
+                AccountRow::Library(picked) => match &choice {
+                    Some(choice) => choice.action(picked),
+                    None => return,
+                },
             }),
             Some(kit::SourcePick::Source(id)) => self.actions.push(Action::SwitchAccount(id)),
             Some(kit::SourcePick::Add) => self.actions.push(Action::AddSource),
@@ -453,8 +477,9 @@ impl ViewCtx<'_> {
     /// The account menu's rows under the switcher: who's signed in and
     /// where, the server's state, then Sync now, Settings (on the tab it was
     /// last on), the shortcuts, and Sign out…: Ond's server popover, from
-    /// the kit.
-    fn account_menu(&self, ui: &mut Ui, account: &crate::settings::Account, state: &AccountState) -> Option<AccountRow> {
+    /// the kit. With more than one library, the choice of which to show sits
+    /// under the account, its rows lined up with the account's name.
+    fn account_menu(&self, ui: &mut Ui, account: &crate::settings::Account, state: &AccountState, choice: Option<&LibraryChoice>) -> Option<AccountRow> {
         let t = Tokens::of(ui);
         let mut picked = None;
         kit::padded(ui, |ui| {
@@ -480,11 +505,13 @@ impl ViewCtx<'_> {
             AccountState::Offline => ("Can't reach the server · retrying".to_owned(), t.warn),
         };
         kit::info_row(ui, "Status", &status, color);
-        let libraries = account.libraries.len();
-        if libraries > 1 {
-            kit::info_row(ui, "Libraries", &libraries.to_string(), t.text);
-        }
         kit::popover_rule(ui, 6.0);
+        if let Some(choice) = choice {
+            if let Some(library) = choice.rows(ui, kit::POPOVER_PAD + AVATAR + 4.0 + 10.0 - CHECK_ROOM) {
+                picked = Some(AccountRow::Library(library));
+            }
+            kit::popover_rule(ui, 6.0);
+        }
         let can_sync = self.session.source.is_some() && !self.sync.running;
         if can_sync && kit::menu_row(ui, "Sync now") {
             picked = Some(AccountRow::SyncNow);
@@ -566,13 +593,69 @@ impl SourceEntry {
 }
 
 /// A row of the account menu, as it answers through the switcher.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum AccountRow {
+    /// A library to show, or `None` for all of them.
+    Library(Option<LibraryId>),
     SyncNow,
     ManageServer,
     Settings,
     Shortcuts,
     SignOut,
+}
+
+/// Where a nested check row's label starts, from its indent: the popover's
+/// inset and the check's gutter.
+const CHECK_ROOM: f32 = kit::POPOVER_PAD + 20.0;
+
+/// The heading's menu: wide enough for a library's name beside its count.
+const LIBRARY_MENU_W: f32 = 220.0;
+
+/// The choice of which library to show, as the heading's menu and the
+/// account menu offer it: All libraries, then each book library with its
+/// book count, the one shown checked.
+pub(super) struct LibraryChoice {
+    /// Whose choice it is.
+    pub account: accounts::AccountId,
+    /// Each book library: its id, its name and how many books it has.
+    pub libraries: Vec<(LibraryId, String, usize)>,
+    /// The library shown; `None` for all of them, which is also what a
+    /// remembered library that's gone reads as.
+    pub shown: Option<LibraryId>,
+}
+
+impl LibraryChoice {
+    /// What the heading reads: the library shown, or how many there are.
+    pub fn heading(&self) -> String {
+        match &self.shown {
+            Some(id) => self.name(id).unwrap_or("Library").to_owned(),
+            None => format!("{} libraries", self.libraries.len()),
+        }
+    }
+
+    pub fn name(&self, id: &LibraryId) -> Option<&str> {
+        self.libraries.iter().find(|(l, ..)| l == id).map(|(_, name, _)| name.as_str())
+    }
+
+    /// The rows, moved in by `indent`. What was picked: a library, or `None`
+    /// for all of them. The menu closes.
+    pub fn rows(&self, ui: &mut Ui, indent: f32) -> Option<Option<LibraryId>> {
+        let mut picked = None;
+        if kit::nested_check_row(ui, "All libraries", None, self.shown.is_none(), indent) {
+            picked = Some(None);
+        }
+        for (id, name, books) in &self.libraries {
+            if kit::nested_check_row(ui, name, Some(&books.to_string()), self.shown.as_ref() == Some(id), indent) {
+                picked = Some(Some(id.clone()));
+            }
+        }
+        picked
+    }
+
+    /// Showing `library` (or all of them, for `None`).
+    pub fn action(&self, library: Option<LibraryId>) -> Action {
+        Action::Source(super::manage::SourceAction::ShownLibrary(self.account, library))
+    }
 }
 
 /// The account's avatar in its menu: its initial in a quiet circle, as the

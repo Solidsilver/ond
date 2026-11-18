@@ -1,6 +1,7 @@
 //! The preferences a frame reads: one copy, taken once when the frame starts,
 //! so a view never locks [`crate::prefs::Prefs`] while drawing. Changes
-//! are asked for as actions and applied after the frame.
+//! are asked for as actions and applied after the frame. The library choice
+//! is read from the account the session shows, in [`super::view_ctx`].
 
 use crate::prefs::Prefs;
 use crate::settings::{Account, LibraryFilter, LibrarySort};

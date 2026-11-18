@@ -478,6 +478,7 @@ impl RedeApp {
                         }
                     });
                 }
+                self.shown = super::PrefsView::read(&self.prefs);
             }
             Outcome::Busy { retry_after } => {
                 let wait = retry_after.unwrap_or(Duration::from_secs(60)).clamp(Duration::from_secs(5), Duration::from_secs(15 * 60));

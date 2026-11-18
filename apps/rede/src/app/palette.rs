@@ -5,6 +5,11 @@
 //! ⏎ opens a book's page and ⌘⏎ plays or resumes it, as its page's button
 //! would. ⏎ on a series opens its page; an author or narrator has no page
 //! yet, so choosing one puts its name in the field, which lists its books.
+//!
+//! With more than one library, what's typed also finds "Show library: Kids"
+//! and "Show all libraries" (listed last, under Libraries), and a search
+//! narrowed to one library says under its results how many more books match
+//! in the others; clicking that shows all of them, keeping the query.
 
 use super::nav::Route;
 use super::search::{BookIndex, Hit, Results};
@@ -13,7 +18,7 @@ use super::{Action, library};
 use egui::Rect;
 use shell::icons::Icon;
 use shell::kit::{self, PaletteRow, PaletteState};
-use shell::search::Matcher;
+use shell::search::{Hay, Matcher, Query, scored};
 use sources::ItemSummary;
 use std::sync::Arc;
 
@@ -29,6 +34,35 @@ pub struct Palette {
     /// A name was chosen: once its books are listed, the first is selected,
     /// so ⏎ again opens it.
     to_book: bool,
+    /// The library commands what's typed finds, after the results.
+    commands: Vec<Command>,
+}
+
+/// A library command: what it reads, and the library it shows (`None` for
+/// all of them).
+#[derive(Debug, Clone, PartialEq)]
+struct Command {
+    title: String,
+    detail: String,
+    library: Option<sources::LibraryId>,
+}
+
+/// The library commands there are while the account has a choice to make:
+/// every library but the one shown, and all of them while narrowed.
+fn commands(choice: Option<&super::sidebar::LibraryChoice>) -> Vec<Command> {
+    let Some(choice) = choice else { return Vec::new() };
+    let books = |n: usize| if n == 1 { "1 book".to_owned() } else { format!("{n} books") };
+    let mut out: Vec<Command> = choice
+        .libraries
+        .iter()
+        .filter(|(id, ..)| choice.shown.as_ref() != Some(id))
+        .map(|(id, name, n)| Command { title: format!("Show library: {name}"), detail: format!("Library · {}", books(*n)), library: Some(id.clone()) })
+        .collect();
+    if choice.shown.is_some() {
+        let total = choice.libraries.iter().map(|(.., n)| n).sum();
+        out.push(Command { title: "Show all libraries".into(), detail: format!("{} libraries · {}", choice.libraries.len(), books(total)), library: None });
+    }
+    out
 }
 
 impl Palette {
@@ -57,6 +91,7 @@ enum Verb {
 const BOOK_KEYS: &str = "⏎ open    ⌘⏎ play";
 const NAME_KEYS: &str = "⏎ show books";
 const SERIES_KEYS: &str = "⏎ open";
+const LIBRARY_KEYS: &str = "⏎ show";
 
 const TEXT: kit::PaletteText = kit::PaletteText {
     placeholder: "Search books, authors, narrators and series",
@@ -66,12 +101,19 @@ const TEXT: kit::PaletteText = kit::PaletteText {
 
 impl ViewCtx<'_> {
     pub(super) fn palette_ui(&mut self, ctx: &egui::Context) {
+        if self.palette.is_none() {
+            return;
+        }
+        let choice = self.library_choice();
         let Some(palette) = self.palette.as_mut() else { return };
         let mut verb = palette_keys(ctx);
-        let index = self.books.index();
+        let index = self.books.index(self.effective_library);
         let books = Arc::clone(self.books.all());
-        let Palette { state, results, matcher, index: searched, to_book } = palette;
+        let Palette { state, results, matcher, index: searched, to_book, commands: found } = palette;
         let mut rows = Rows {
+            commands: commands(choice.as_ref()),
+            found,
+            narrowed: self.effective_library.is_some(),
             index: &index,
             books: &books,
             positions: self.positions,
@@ -85,7 +127,8 @@ impl ViewCtx<'_> {
         if !searched.as_ref().is_some_and(|i| Arc::ptr_eq(i, &index)) {
             *searched = Some(Arc::clone(&index));
             kit::PaletteRows::search(&mut rows, &state.query);
-            state.selected = state.selected.min(rows.results.len().saturating_sub(1));
+            let total: usize = kit::PaletteRows::groups(&rows).iter().map(|(_, n)| n).sum();
+            state.selected = state.selected.min(total.saturating_sub(1));
             if std::mem::take(to_book) {
                 let first = (0..rows.results.len()).find(|&n| matches!(rows.results.hit(n), Some(Hit::Book(_))));
                 state.selected = first.unwrap_or(0);
@@ -94,6 +137,18 @@ impl ViewCtx<'_> {
         let out = kit::palette(ctx, "rede-palette", &TEXT, state, &mut rows);
         if let Some((_, play)) = out.clicked {
             verb = Some(if play { Verb::Play } else { Verb::Open });
+        }
+        if let Some(choice) = &choice {
+            // Every library, with the query kept: the new index searches it again.
+            if out.more {
+                self.actions.push(choice.action(None));
+                return;
+            }
+            if let Some(command) = verb.and_then(|_| state.selected.checked_sub(rows.results.len())).and_then(|n| rows.found.get(n)) {
+                self.actions.push(Action::ClosePalette);
+                self.actions.push(choice.action(command.library.clone()));
+                return;
+            }
         }
         match (verb, rows.results.hit(state.selected)) {
             (Some(verb), Some(Hit::Book(i))) => {
@@ -135,6 +190,11 @@ fn palette_keys(ctx: &egui::Context) -> Option<Verb> {
 /// What the rows draw from: the listing and its index, where each book is,
 /// and the covers.
 struct Rows<'r> {
+    /// The library commands there are, and those what's typed found.
+    commands: Vec<Command>,
+    found: &'r mut Vec<Command>,
+    /// The search is narrowed to one library.
+    narrowed: bool,
     index: &'r BookIndex,
     books: &'r [ItemSummary],
     positions: &'r super::progress::Positions,
@@ -167,15 +227,34 @@ impl Rows<'_> {
 impl kit::PaletteRows for Rows<'_> {
     fn search(&mut self, query: &str) {
         *self.results = self.index.search(query, self.matcher, self.books, self.positions);
+        // Commands are found by what's typed, never listed for an empty
+        // field, and only by words as typed, not scattered letters.
+        self.found.clear();
+        if let Some(q) = Query::new(query) {
+            let hay: Vec<Hay> = self.commands.iter().map(|c| Hay::new(&c.title)).collect();
+            let hits = scored(&q, &hay, self.matcher, |_| 0);
+            self.found.extend(hits.iter().filter(|h| h.rank.literal()).map(|h| self.commands[h.index].clone()));
+        }
     }
 
     fn groups(&self) -> Vec<(&'static str, usize)> {
-        self.results.groups().to_vec()
+        let mut groups = self.results.groups().to_vec();
+        groups.push(("Libraries", self.found.len()));
+        groups
+    }
+
+    fn more(&self) -> Option<String> {
+        let n = self.results.other_libraries;
+        (self.narrowed && n > 0).then(|| format!("{n} more in other libraries"))
     }
 
     /// A book: its cover, its title over its author and how far in it is.
     /// A name: a quiet circle, the name over what it is and how many books.
     fn row(&mut self, ui: &mut egui::Ui, tile: Rect, n: usize) -> PaletteRow {
+        if let Some(command) = n.checked_sub(self.results.len()).and_then(|n| self.found.get(n)) {
+            kit::palette_icon_tile(ui, tile, Icon::Grid);
+            return PaletteRow { title: command.title.clone(), detail: command.detail.clone(), keys: LIBRARY_KEYS, dots: Vec::new() };
+        }
         match self.results.hit(n) {
             Some(Hit::Book(i)) => {
                 let book = &self.books[i];

@@ -573,9 +573,7 @@ fn scenes(h: &mut Harness<'_, Option<RedeApp>>, s: &Shooter) {
     });
     scene(h, s, "sidebar-libraries", || {
         let mut app = app(&ctx, dir.path(), BOOKS.len());
-        if let Some(account) = app.session.account.as_mut() {
-            account.libraries.push(crate::settings::KnownLibrary { id: "lib-kids".into(), name: "Kids".into() });
-        }
+        libraries(&mut app, false);
         app
     });
     *h.state_mut() = None;
@@ -1113,8 +1111,64 @@ fn scenes(h: &mut Harness<'_, Option<RedeApp>>, s: &Shooter) {
         app
     });
     h.set_size(egui::vec2(FULL[0], FULL[1]));
+    library_scenes(h, s);
     // Dropping the app (and its runtime) before the next theme.
     *h.state_mut() = None;
+}
+
+/// Choosing a library: the heading's menu and the account menu with two
+/// libraries, the library narrowed to Kids, one with no books (its pages,
+/// and Home without its shelf), a narrowed search with its line about the
+/// rest, the palette's library commands, and a remembered library that's
+/// gone, which reads as all of them. Last, so the scenes before keep their
+/// pictures. A folder of their own: the choice is saved.
+fn library_scenes(h: &mut Harness<'_, Option<RedeApp>>, s: &Shooter) {
+    let ctx = h.ctx.clone();
+    let dir = tempfile::tempdir().unwrap();
+    let build = |empty: bool, library: Option<&str>, route: Route| {
+        let mut app = app(&ctx, dir.path(), BOOKS.len());
+        libraries(&mut app, empty);
+        show_library(&mut app, library);
+        app.go(route);
+        app
+    };
+    // The last app lets go of its shelf before the next one opens it.
+    let shoot = |h: &mut Harness<'_, Option<RedeApp>>, name: &str, app: &dyn Fn() -> RedeApp, open: Option<&str>| {
+        *h.state_mut() = None;
+        *h.state_mut() = Some(app());
+        if let Some(label) = open {
+            h.run_steps(2);
+            h.get_by_label_contains(label).click();
+            h.run_steps(4);
+            h.event(egui::Event::PointerGone);
+        }
+        s.shoot(h, name);
+        egui::Popup::close_all(&ctx);
+    };
+    shoot(h, "libraries-heading-menu", &|| build(false, None, Route::Library), Some("2 libraries"));
+    shoot(h, "libraries-account-menu", &|| build(false, Some(KIDS), Route::Library), Some("sam, "));
+    shoot(h, "libraries-kids", &|| build(false, Some(KIDS), Route::Library), None);
+    shoot(h, "libraries-kids-series", &|| build(false, Some(KIDS), Route::AllSeries), None);
+    shoot(h, "libraries-empty", &|| build(true, Some("lib-pictures"), Route::Library), None);
+    shoot(h, "libraries-empty-series", &|| build(true, Some("lib-pictures"), Route::AllSeries), None);
+    let home = || {
+        let mut app = build(true, Some("lib-pictures"), Route::Home);
+        in_progress(&mut app);
+        app
+    };
+    shoot(h, "libraries-empty-home", &home, None);
+    for (name, query) in [("libraries-search", "le guin"), ("libraries-palette-commands", "show")] {
+        let search = || {
+            let mut app = build(false, Some(KIDS), Route::Library);
+            app.apply(Action::OpenPalette);
+            if let Some(p) = app.ui.palette.as_mut() {
+                p.typed(query);
+            }
+            app
+        };
+        shoot(h, name, &search, None);
+    }
+    shoot(h, "libraries-gone", &|| build(false, Some("lib-gone"), Route::Library), None);
 }
 
 /// The palette open over the library with `query` typed, a book playing
