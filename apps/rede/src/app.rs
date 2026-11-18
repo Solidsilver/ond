@@ -84,6 +84,7 @@ mod prefs_view;
 mod progress;
 mod search;
 mod series;
+pub(crate) mod server;
 mod session;
 mod settings_page;
 mod sheets;
@@ -147,6 +148,8 @@ impl Drop for AppRuntime {
 /// is drawn. Changes that belong to one part of the app are grouped under it
 /// ([`PrefsAction`]), and that part's module applies them.
 pub enum Action {
+    #[allow(dead_code, reason = "The Overview view is implemented separately.")]
+    Server(server::ServerAction),
     Go(Route),
     Back,
     Forward,
@@ -273,6 +276,7 @@ pub struct RedeApp {
 
     /// Who's signed in, and what their shelf is.
     session: Session,
+    pub server: server::State,
     login: Option<LoginForm>,
     /// Where the first-run sheet is, while it's up (first run, or after
     /// signing out).
@@ -394,6 +398,7 @@ impl RedeApp {
             shown,
             art,
             session: Session { connecting, ..Session::default() },
+            server: Default::default(),
             login,
             onboarding,
             openid: Default::default(),
@@ -432,6 +437,8 @@ impl RedeApp {
     /// sign-out are dropped: they belong to an account nobody is using.
     fn handle(&mut self, msg: impl Into<Msg>) {
         match msg.into() {
+            Msg::Server { session, page, event } if session == self.bridge.session() => self.server_message(page, event),
+            Msg::Server { .. } => {}
             Msg::Update(msg) => self.update_message(msg),
             Msg::Offline { session, event } if session == self.bridge.session() => self.download_event(event),
             Msg::Offline { .. } => {}
@@ -512,6 +519,7 @@ impl RedeApp {
         if e.is_network() {
             let offline = self.sync.offline;
             self.sync.offline = true;
+            self.stop_server();
             self.download_connectivity();
             if self.sync.retry_at.is_none() {
                 let wait = Duration::from_secs(30);
@@ -537,6 +545,7 @@ impl RedeApp {
     /// action never asks for another one later, it applies it at once.
     fn apply(&mut self, action: Action) {
         match action {
+            Action::Server(action) => self.server_action(action),
             Action::Go(route) => self.go(route),
             Action::Back => self.back(),
             Action::Forward => {

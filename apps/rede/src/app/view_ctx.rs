@@ -12,6 +12,8 @@ pub struct ViewCtx<'a> {
     pub accounts: &'a [Account],
     pub scope: &'a accounts::Scope,
     pub books: &'a mut Books,
+    #[allow(dead_code, reason = "The Overview view is implemented separately.")]
+    pub server: &'a super::server::State,
     pub session: &'a Session,
     pub sync: &'a SyncState,
     /// Where the window is, and whether it can go back.
@@ -64,6 +66,7 @@ impl RedeApp {
             bookmarks,
             books: &mut self.books,
             session: &self.session,
+            server: &self.server,
             sync: &self.sync,
             nav: &self.ui.nav,
             sort: self.shown.sort,

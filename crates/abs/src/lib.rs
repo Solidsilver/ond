@@ -28,11 +28,13 @@
 //! A server address may carry a reverse-proxy path prefix
 //! (`https://example.com/abs`); every path is joined onto it.
 
+pub mod admin;
 mod auth;
 mod error;
 mod lenient;
 mod model;
 mod openid;
+pub mod realtime;
 pub use openid::{OpenId, OpenIdError};
 
 pub use auth::{AuthEvent, AuthHook, Tokens};
@@ -75,6 +77,7 @@ struct Inner {
     http: reqwest::Client,
     call_timeout: Duration,
     auth: AuthState,
+    role: std::sync::Mutex<Option<admin::Role>>,
 }
 
 impl std::fmt::Debug for Client {
@@ -160,7 +163,15 @@ impl Client {
             .connect_timeout(CONNECT_TIMEOUT)
             .read_timeout(READ_TIMEOUT)
             .build()?;
-        Ok(Self { inner: Arc::new(Inner { base, device, http, call_timeout: CALL_TIMEOUT, auth: AuthState::new(None) }) })
+        Ok(Self { inner: Arc::new(Inner { base, device, http, call_timeout: CALL_TIMEOUT, auth: AuthState::new(None), role: Default::default() }) })
+    }
+
+    /// The normalized server address, without credentials or a query.
+    pub fn server_address(&self) -> String {
+        let mut url = self.inner.base.clone();
+        let _ = url.set_username("");
+        let _ = url.set_password(None);
+        url.to_string()
     }
 
     /// Starts from tokens the app kept from an earlier sign-in. Doesn't
@@ -234,6 +245,7 @@ impl Client {
         let reply: LoginReply = error::decode_secret(&bytes)?;
         let tokens = reply.tokens()?;
         self.inner.auth.replace(Some(tokens.clone())).await;
+        self.remember_user(&reply.user.user);
         tracing::debug!("signed in to Audiobookshelf");
         Ok(Login {
             tokens,
@@ -267,7 +279,9 @@ impl Client {
             return Err(AuthError::SignedOut.into());
         }
         let bytes = checked(resp).await?;
-        error::decode_secret::<LoginReply>(&bytes)?.tokens()
+        let reply: LoginReply = error::decode_secret(&bytes)?;
+        self.remember_user(&reply.user.user);
+        reply.tokens()
     }
 
     /// Signs out: ends this session on the server and forgets the tokens.
@@ -468,7 +482,9 @@ impl Client {
 
     /// `GET /api/me`: the user, with all their progress and bookmarks.
     pub async fn me(&self) -> Result<User> {
-        self.get(self.url("api/me", &[])).await
+        let user = self.get(self.url("api/me", &[])).await?;
+        self.remember_user(&user);
+        Ok(user)
     }
 
     /// Every progress row the user has, for every item and episode. Read

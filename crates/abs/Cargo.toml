@@ -16,7 +16,9 @@ serde = { version = "1.0.229", features = ["derive"] }
 # server sent: parsing and printing must round-trip every f64 bit.
 serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
 thiserror = "2.0.21"
-tokio = { version = "1.54.1", features = ["sync"] }
+tokio = { version = "1.54.1", features = ["sync", "net", "time", "rt", "macros"] }
+futures-util = { version = "0.3.34", features = ["sink"] }
+tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-native-roots"] }
 tracing = "0.1.44"
 url = "2.5.8"
 
@@ -24,5 +26,7 @@ url = "2.5.8"
 workspace = true
 
 [dev-dependencies]
+tracing-subscriber = { version = "0.3.23", features = ["fmt"] }
+tracing-log = "0.2.0"
 tokio = { version = "1.54.1", features = ["macros", "rt", "rt-multi-thread", "time"] }
 testkit = { path = "../testkit" }
