@@ -41,6 +41,17 @@ fn every_view_draws() {
             frame(&ctx, &mut app);
         }
     }
+    let trail = std::mem::take(&mut app.ui.nav);
+    // Narrowed to a library, then to one with no books, and back to all.
+    libraries(&mut app, true);
+    for library in [Some(KIDS), Some("lib-pictures"), None] {
+        show_library(&mut app, library);
+        for route in [Route::Home, Route::Library, Route::AllSeries, Route::Series("Hainish".into())] {
+            app.go(route);
+            frame(&ctx, &mut app);
+        }
+    }
+    app.ui.nav = trail;
     // Stats with a year of listening, then with this computer's alone.
     listening_history(&mut app);
     app.go(Route::Stats);

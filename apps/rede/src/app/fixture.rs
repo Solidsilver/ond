@@ -671,3 +671,35 @@ pub fn busy_server(app: &mut RedeApp) {
         ..Default::default()
     };
 }
+
+/// The second book library, Kids, holding the fixture's every third book.
+pub const KIDS: &str = "lib-kids";
+
+/// A second book library, Kids, with every third book moved into it, as a
+/// sync would list them; with `empty` a third, Picture books, with none.
+pub fn libraries(app: &mut RedeApp, empty: bool) {
+    let mut known = vec![crate::settings::KnownLibrary { id: KIDS.into(), name: "Kids".into() }];
+    if empty {
+        known.push(crate::settings::KnownLibrary { id: "lib-pictures".into(), name: "Picture books".into() });
+    }
+    let id = account().id;
+    app.prefs.edit(|s| {
+        if let Some(account) = s.account_by_id_mut(id) {
+            account.libraries.extend(known.iter().cloned());
+        }
+    });
+    if let Some(account) = app.session.account.as_mut() {
+        account.libraries.extend(known);
+    }
+    app.shown = PrefsView::read(&app.prefs);
+    let mut list = app.books.all().as_ref().clone();
+    for book in list.iter_mut().step_by(3) {
+        book.library = KIDS.into();
+    }
+    app.books.set(list);
+}
+
+/// Shows `library` (or all of them), as the pickers ask.
+pub fn show_library(app: &mut RedeApp, library: Option<&str>) {
+    app.apply(Action::Source(manage::SourceAction::ShownLibrary(account().id, library.map(str::to_owned))));
+}

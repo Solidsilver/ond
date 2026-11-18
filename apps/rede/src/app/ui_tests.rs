@@ -388,6 +388,38 @@ fn every_view_names_its_controls() {
     // Her name is also on the book page behind the palette.
     assert!(h.query_all_by_label("Ursula K. Le Guin").count() >= 2, "the author is a row of her own");
     app_mut(&mut h).apply(Action::ClosePalette);
+    // Several libraries: the heading that picks one and its menu, the
+    // account menu's choice, a narrowed search's line about the others,
+    // and a library with no books.
+    libraries(app_mut(&mut h), true);
+    app_mut(&mut h).go(Route::Library);
+    h.run_steps(3);
+    h.check_accessibility();
+    h.get_by_label("3 libraries").click();
+    h.run_steps(2);
+    h.check_accessibility();
+    menu_item(&h, "Picture books");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    h.get_by_label_contains("sam, ").click();
+    h.run_steps(2);
+    h.check_accessibility();
+    menu_item(&h, "All libraries");
+    h.key_press(egui::Key::Escape);
+    show_library(app_mut(&mut h), Some(KIDS));
+    app_mut(&mut h).apply(Action::OpenPalette);
+    h.run_steps(3);
+    type_in_palette(&mut h, "le guin");
+    h.check_accessibility();
+    h.get_by_label("1 more in other libraries");
+    app_mut(&mut h).apply(Action::ClosePalette);
+    show_library(app_mut(&mut h), Some("lib-pictures"));
+    for route in [Route::Library, Route::AllSeries] {
+        app_mut(&mut h).go(route);
+        h.run_steps(3);
+        h.check_accessibility();
+        h.get_by_label("Show all libraries");
+    }
     // The sign-in screen, and the same with an error under the button.
     *h.state_mut() = Some(signed_out(&h.ctx.clone(), dir.path()));
     h.run_steps(3);
@@ -2362,4 +2394,138 @@ fn the_server_page_opens_on_arrival_and_closes_by_every_way_out() {
     // Signing out ends it with the session.
     app_mut(&mut h).teardown_session();
     assert!(!open(&mut h));
+}
+
+/// The open menu's row labelled `label`.
+fn menu_item<'h>(h: &'h Harness<'static, Option<RedeApp>>, label: &'h str) -> egui_kittest::Node<'h> {
+    h.query_all_by_label(label).find(|n| n.accesskit_node().role() == egui::accesskit::Role::MenuItem).unwrap_or_else(|| panic!("no menu row {label}"))
+}
+
+/// The library the app shows, as saved for the account.
+fn shown_library(h: &mut Harness<'static, Option<RedeApp>>) -> Option<String> {
+    let id = account().id;
+    app_mut(h).prefs.get(|s| s.account_by_id(id).and_then(|a| a.shown_library.clone()))
+}
+
+#[test]
+fn picking_a_library_from_the_heading_or_the_switcher_shows_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = window(dir.path(), BOOKS.len());
+    libraries(app_mut(&mut h), false);
+    h.run_steps(2);
+    h.get_by_label("2 libraries").click();
+    h.run_steps(2);
+    h.get_by_label("Kids").click();
+    h.run_steps(3);
+    assert_eq!(shown_library(&mut h).as_deref(), Some(KIDS), "the heading's menu picks Kids");
+    assert!(app_mut(&mut h).ui.palette.is_none() && !egui::Popup::is_any_open(&h.ctx), "and closes");
+    // The heading reads the library shown, and its menu checks it.
+    h.get_by_label("Kids").click();
+    h.run_steps(2);
+    let checked = |h: &Harness<'static, Option<RedeApp>>, label: &str| {
+        h.query_all_by_label(label)
+            .any(|n| n.accesskit_node().role() == egui::accesskit::Role::MenuItem && n.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True))
+    };
+    assert!(checked(&h, "Kids") && !checked(&h, "All libraries"));
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    // The account menu offers the same choice under the account.
+    h.get_by_label("sam, books.example.com").click();
+    h.run_steps(2);
+    h.get_by_label("All libraries").click();
+    h.run_steps(3);
+    assert_eq!(shown_library(&mut h), None, "All libraries is no choice");
+    h.get_by_label("2 libraries");
+    h.get_by_label("sam, books.example.com").click();
+    h.run_steps(2);
+    menu_item(&h, "Books").click();
+    h.run_steps(3);
+    assert_eq!(shown_library(&mut h).as_deref(), Some(LIBRARY));
+    // Folded to the rail, the account menu still has it.
+    app_mut(&mut h).apply_prefs(PrefsAction::CollapseSidebar(true));
+    h.run_steps(3);
+    assert!(h.query_all_by_label("Books").all(|n| n.accesskit_node().role() != egui::accesskit::Role::Button), "the rail has no heading");
+    h.get_by_label("sam, books.example.com").click();
+    h.run_steps(2);
+    h.get_by_label("Kids").click();
+    h.run_steps(3);
+    assert_eq!(shown_library(&mut h).as_deref(), Some(KIDS));
+}
+
+#[test]
+fn an_account_with_one_library_shows_no_picker_anywhere() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = window(dir.path(), BOOKS.len());
+    h.run_steps(2);
+    assert!(h.query_all_by_label("Books").all(|n| n.accesskit_node().role() != egui::accesskit::Role::Button), "the heading only names the library");
+    h.get_by_label("sam, books.example.com").click();
+    h.run_steps(2);
+    assert!(h.query_by_label("All libraries").is_none(), "the account menu has no choice");
+    h.key_press(egui::Key::Escape);
+    app_mut(&mut h).apply(Action::OpenPalette);
+    h.run_steps(3);
+    type_in_palette(&mut h, "show");
+    assert!(h.query_by_label_contains("Show library").is_none() && h.query_by_label("Show all libraries").is_none());
+    assert!(h.query_by_label_contains("more in other libraries").is_none());
+}
+
+#[test]
+fn the_palette_shows_a_library_and_its_other_matches_widen_to_all() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = window(dir.path(), BOOKS.len());
+    libraries(app_mut(&mut h), false);
+    h.run_steps(2);
+    app_mut(&mut h).apply(Action::OpenPalette);
+    h.run_steps(3);
+    type_in_palette(&mut h, "show");
+    h.get_by_label("Show library: Kids");
+    h.get_by_label("Show library: Books");
+    assert!(h.query_by_label("Show all libraries").is_none(), "all of them are shown already");
+    h.get_by_label("Show library: Kids").click();
+    h.run_steps(3);
+    assert_eq!(shown_library(&mut h).as_deref(), Some(KIDS));
+    assert!(app_mut(&mut h).ui.palette.is_none(), "choosing it closes the palette");
+    // Narrowed: the current library isn't offered, All is, and a search
+    // says what it left out.
+    app_mut(&mut h).apply(Action::OpenPalette);
+    h.run_steps(3);
+    type_in_palette(&mut h, "show");
+    assert!(h.query_by_label("Show library: Kids").is_none());
+    h.get_by_label("Show all libraries");
+    // Le Guin has three books: Kids holds two of them.
+    for _ in 0.."show".len() {
+        h.key_press(egui::Key::Backspace);
+    }
+    type_in_palette(&mut h, "le guin");
+    h.get_by_label("The Left Hand of Darkness");
+    h.get_by_label("1 more in other libraries").click();
+    h.run_steps(4);
+    assert_eq!(shown_library(&mut h), None, "the line shows every library");
+    assert_eq!(app_mut(&mut h).ui.palette.as_ref().map(|p| p.state.query.as_str()), Some("le guin"), "keeping the query");
+    h.get_by_label("A Wizard of Earthsea");
+    assert!(h.query_by_label_contains("more in other libraries").is_none());
+}
+
+#[test]
+fn a_library_with_no_books_says_so_and_offers_all_of_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = window(dir.path(), BOOKS.len());
+    libraries(app_mut(&mut h), true);
+    show_library(app_mut(&mut h), Some("lib-pictures"));
+    for route in [Route::Library, Route::AllSeries] {
+        app_mut(&mut h).go(route);
+        h.run_steps(3);
+        h.get_by_label("No books in Picture books");
+    }
+    app_mut(&mut h).go(Route::Home);
+    in_progress(app_mut(&mut h));
+    h.run_steps(3);
+    assert!(h.query_by_label("Recently added").is_none(), "Home's shelf for the library goes");
+    h.get_by_label("Continue listening");
+    app_mut(&mut h).go(Route::Library);
+    h.run_steps(3);
+    h.get_by_label("Show all libraries").click();
+    h.run_steps(3);
+    assert_eq!(shown_library(&mut h), None);
+    assert!(h.query_by_label("No books in Picture books").is_none());
 }
