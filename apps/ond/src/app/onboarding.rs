@@ -17,14 +17,14 @@ use super::{Action, OndApp, toolbar};
 use crate::icons::Icon;
 use crate::theme::Tokens;
 use accounts::{AccountId, SourceColor, SourceState};
-use shell::kit::{self, OnboardingEvent, OnboardingStep, SourceKind};
+use shell::kit::{self, OnboardingEvent, OnboardingStep, ServerKind, SourceKind};
 
 /// The kinds of source the sheet offers, Navidrome first.
 pub(super) const KINDS: [SourceKind<'static>; 4] = [
-    SourceKind { name: "Navidrome", icon: Icon::Server, blurb: "Your own server, at home or away.", available: true },
-    SourceKind { name: "Music folder", icon: Icon::Folder, blurb: "Music on this computer. No server needed.", available: true },
-    SourceKind { name: "Jellyfin", icon: Icon::Server, blurb: "A Jellyfin server.", available: false },
-    SourceKind { name: "Plex", icon: Icon::Server, blurb: "A Plex server.", available: false },
+    SourceKind { name: "Navidrome", icon: Icon::Server, logo: ServerKind::Navidrome, blurb: "Your own server, at home or away.", available: true },
+    SourceKind { name: "Music folder", icon: Icon::Folder, logo: ServerKind::LocalFolder, blurb: "Music on this computer. No server needed.", available: true },
+    SourceKind { name: "Jellyfin", icon: Icon::Server, logo: ServerKind::Jellyfin, blurb: "A Jellyfin server.", available: false },
+    SourceKind { name: "Plex", icon: Icon::Server, logo: ServerKind::Plex, blurb: "A Plex server.", available: false },
 ];
 /// Navidrome's place in [`KINDS`]: the login form's kind.
 const NAVIDROME: usize = 0;
