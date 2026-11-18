@@ -2055,3 +2055,59 @@ fn removing_a_local_source_cleans_up_its_stars_ratings_and_playlist_entries() {
     let playlist = app.bridge.ond_store().playlist(playlist_id.trim_start_matches("ond:")).unwrap().unwrap();
     assert!(playlist.entries.is_empty());
 }
+
+#[test]
+fn a_ping_updates_only_its_sources_identity_and_an_unchanged_ping_writes_nothing() {
+    let fake = testkit::JsonFake::start(|request| {
+        assert_eq!(request.path(), "/rest/ping");
+        testkit::Answer::ok(r#"{"subsonic-response":{"status":"ok","version":"1.16.1","type":"  GoNiC  ","openSubsonic":true}}"#)
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = fixture::populated(&egui::Context::default(), dir.path());
+    let account = crate::test_tracks::account();
+    let other = accounts::AccountId::new();
+    app.prefs.set_login(fake.base(), "me", account);
+    app.prefs.edit(|s| s.sources.push(crate::settings::SourceEntry::subsonic(other, "https://other.example.com", "me")));
+    app.session.settings = Some(app.prefs.snapshot());
+    let client = subsonic::Client::new(fake.base(), subsonic::Credentials::new("me", "password")).unwrap();
+    let source: crate::source::Src = Arc::new(crate::source::subsonic::SubsonicSource::new(account, client));
+    let before = app.prefs.get(|s| crate::source::Appearance::of(s.source(account).unwrap()));
+    assert_eq!(before.name, "Navidrome");
+    assert!(before.logo.has_logo());
+    let ping = |app: &mut OndApp| {
+        app.bridge.measure_latency(source.clone());
+        let deadline = testkit::Deadline::new();
+        loop {
+            let message = app.inbox.recv_timeout(deadline.left()).expect("the ping result");
+            let done = matches!(&message, Msg::Scoped { message, .. } if matches!(**message, Msg::Latency(_)));
+            app.handle(message);
+            if done {
+                break;
+            }
+        }
+    };
+    ping(&mut app);
+    let entry = app.prefs.get(|s| s.source(account).unwrap().clone());
+    assert_eq!(entry.server_identity.as_ref().unwrap().server_type.as_deref(), Some("gonic"));
+    let described = source_look::describe(&entry, None, false, source_look::Detail::Long);
+    assert_eq!(described.info().kind, "gonic");
+    assert!(!described.info().logo.has_logo());
+    assert!(app.prefs.get(|s| s.source(other).unwrap().server_identity.is_none()));
+    app.prefs.flush();
+    let path = dir.path().join("settings.json");
+    let saved = Settings::from_json(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved.source(account).unwrap().server_identity, entry.server_identity);
+    std::fs::remove_file(&path).unwrap();
+    ping(&mut app);
+    app.prefs.flush();
+    assert!(!path.exists(), "an unchanged ping must not write settings");
+    app.bridge.end_session();
+    app.handle(Msg::Scoped {
+        session: app.bridge.session() - 1,
+        message: Box::new(Msg::ServerIdentity {
+            account,
+            identity: crate::settings::ServerIdentity { server_type: Some("navidrome".into()), open_subsonic: true },
+        }),
+    });
+    assert_eq!(app.prefs.get(|s| s.source(account).unwrap().server_identity.clone()), entry.server_identity);
+}

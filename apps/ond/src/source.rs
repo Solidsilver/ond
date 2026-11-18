@@ -141,6 +141,22 @@ impl Appearance {
     }
 }
 
+/// The description shown after a ping and any server identity it learned.
+#[derive(Debug)]
+pub struct Ping {
+    pub description: String,
+    pub identity: Option<crate::settings::ServerIdentity>,
+}
+
+impl From<::subsonic::ServerInfo> for Ping {
+    fn from(info: ::subsonic::ServerInfo) -> Self {
+        Self {
+            description: format!("{} {}", info.server_type.as_deref().unwrap_or("subsonic"), info.server_version.as_deref().unwrap_or(&info.version)),
+            identity: Some((&info).into()),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum StarKind {
     Song,
@@ -169,7 +185,7 @@ pub trait MusicSource: Send + Sync {
         None
     }
     /// The same friendly server description and failures used at sign-in.
-    async fn ping(&self) -> Result<String, Failure>;
+    async fn ping(&self) -> Result<crate::source::Ping, Failure>;
     async fn album(&self, id: &str) -> Result<(AlbumTracks, UserMeta), Failure>;
     async fn newest(&self, count: u32) -> Result<Vec<Album>, Failure>;
     async fn playlists(&self) -> Result<Vec<Playlist>, Failure>;

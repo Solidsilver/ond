@@ -37,7 +37,7 @@ impl MusicSource for Fake {
     fn paged(&self) -> Option<Arc<dyn Fetch>> {
         None
     }
-    async fn ping(&self) -> Result<String, Failure> {
+    async fn ping(&self) -> Result<crate::source::Ping, Failure> {
         panic!("unexpected ping")
     }
     async fn album(&self, _: &str) -> Result<(AlbumTracks, UserMeta), Failure> {

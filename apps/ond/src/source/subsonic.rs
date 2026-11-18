@@ -78,7 +78,7 @@ impl MusicSource for SubsonicSource {
         Some(Arc::new(self.clone()))
     }
 
-    async fn ping(&self) -> Result<String, Failure> {
+    async fn ping(&self) -> Result<crate::source::Ping, Failure> {
         let info = self.client.ping().await.map_err(|e| {
             let message = connect_error(&e);
             match e {
@@ -86,7 +86,7 @@ impl MusicSource for SubsonicSource {
                 _ => Failure::Server(message),
             }
         })?;
-        Ok(format!("{} {}", info.server_type.as_deref().unwrap_or("subsonic"), info.server_version.as_deref().unwrap_or(&info.version)))
+        Ok(info.into())
     }
 
     async fn album(&self, id: &str) -> Result<(AlbumTracks, UserMeta), Failure> {

@@ -643,6 +643,7 @@ impl OndApp {
             Msg::ConnectFailed { error, .. } => self.connect_failed(error),
             Msg::Unreachable { username, error, .. } => self.unreachable(username, error),
             Msg::Latency(rtt) => self.diagnostics.set_latency(rtt),
+            Msg::ServerIdentity { account, identity } => self.server_identified(account, identity),
             Msg::Library(m) => self.library_msg(m),
             Msg::Analysis(m) => self.analysis_msg(m),
             Msg::Engine(ev) => self.handle_engine(ev),

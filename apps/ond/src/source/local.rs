@@ -264,8 +264,12 @@ impl MusicSource for LocalSource {
         Some(self)
     }
 
-    async fn ping(&self) -> Result<String, Failure> {
-        if self.folders.iter().any(|r| r.path.exists()) { Ok("Local folders".into()) } else { Err(Failure::Local("Configured music folder not found".into())) }
+    async fn ping(&self) -> Result<crate::source::Ping, Failure> {
+        if self.folders.iter().any(|r| r.path.exists()) {
+            Ok(crate::source::Ping { description: "Local folders".into(), identity: None })
+        } else {
+            Err(Failure::Local("Configured music folder not found".into()))
+        }
     }
 
     async fn album(&self, id: &str) -> Result<(AlbumTracks, UserMeta), Failure> {

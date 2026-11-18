@@ -254,6 +254,9 @@ impl OndApp {
                     self.prefs.edit(|s| {
                         if let Some(existing) = s.sources.iter_mut().find(|e| e.id == account) {
                             existing.signed_out = false;
+                            if entry.server_identity.is_some() {
+                                existing.server_identity = entry.server_identity.clone();
+                            }
                         } else {
                             s.sources.push(entry.clone());
                         }

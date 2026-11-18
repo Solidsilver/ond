@@ -85,6 +85,11 @@ pub enum Msg {
     },
     /// A ping's round trip, or `None` when it got no answer.
     Latency(Option<Duration>),
+    /// A successful ping learned which server this source runs.
+    ServerIdentity {
+        account: accounts::AccountId,
+        identity: crate::settings::ServerIdentity,
+    },
     /// The library, its sync, and track lists that loaded.
     Library(LibraryMsg),
     /// Library analysis.
@@ -950,7 +955,7 @@ impl Bridge {
     ///
     /// With a saved login (`password` is `None`) an unreachable server isn't a
     /// login failure: the app opens offline and keeps retrying until it's back.
-    pub fn connect(&self, settings: Settings, password: Option<String>) {
+    pub fn connect(&self, mut settings: Settings, password: Option<String>) {
         if settings.primary().is_some_and(|e| e.kind == crate::settings::SourceKind::Local) {
             let folders = settings.primary().map(|e| e.scan_roots()).unwrap_or_default();
             self.connect_local(settings, folders);
@@ -982,7 +987,11 @@ impl Bridge {
                 return;
             }
             match pinged {
-                Ok(server) => {
+                Ok(ping) => {
+                    if let Some(entry) = settings.primary_mut() {
+                        entry.server_identity = ping.identity;
+                    }
+                    let server = ping.description;
                     // The account itself is recorded by the app (in its preferences)
                     // when `Connected` arrives for a live session.
                     let s = settings.clone();
@@ -1068,6 +1077,12 @@ impl Bridge {
         this.send(Msg::Connected { session, source, stores, settings: Box::new(settings), server, new_account: switched || new_account, password_saved });
     }
 
+    fn report_identity(&self, account: accounts::AccountId, ping: crate::source::Ping) {
+        if let Some(identity) = ping.identity {
+            self.send(Msg::ServerIdentity { account, identity });
+        }
+    }
+
     /// Times one ping (for the server popover and the diagnostics bar).
     pub fn measure_latency(&self, source: Src) {
         if !source.capabilities().network {
@@ -1077,7 +1092,11 @@ impl Bridge {
         let this = self.scoped();
         self.rt.spawn(async move {
             let start = std::time::Instant::now();
-            let ok = ping(&source).await.is_ok();
+            let pinged = ping(&source).await;
+            let ok = pinged.is_ok();
+            if let Ok(ping) = pinged {
+                this.report_identity(source.account(), ping);
+            }
             this.send(Msg::Latency(ok.then(|| start.elapsed())));
         });
     }
@@ -1091,11 +1110,13 @@ impl Bridge {
         let session = self.session();
         let this = self.scoped_to(session);
         self.rt.spawn(async move {
-            if let Err(PingError::Unreachable(e)) = ping(&source).await
-                && this.live(session)
-            {
-                this.send(Msg::Unreachable { session, username: settings.username().to_owned(), error: e });
-                this.reconnect(source, settings, session);
+            match ping(&source).await {
+                Ok(ping) => this.report_identity(source.account(), ping),
+                Err(PingError::Unreachable(e)) if this.live(session) => {
+                    this.send(Msg::Unreachable { session, username: settings.username().to_owned(), error: e });
+                    this.reconnect(source, settings, session);
+                }
+                Err(_) => {}
             }
         });
     }
@@ -1130,7 +1151,7 @@ impl Bridge {
 
     /// Pings with backoff (5 s, doubling to half a minute) until the server
     /// answers, or until the user signs out (`session` ends).
-    fn reconnect(&self, source: Src, settings: Settings, session: u64) {
+    fn reconnect(&self, source: Src, mut settings: Settings, session: u64) {
         if !self.live(session) || self.reconnecting.swap(true, Ordering::Relaxed) {
             return;
         }
@@ -1149,7 +1170,13 @@ impl Bridge {
                     return;
                 }
                 match pinged {
-                    Ok(server) => {
+                    Ok(ping) => {
+                        if let Some(identity) = ping.identity
+                            && let Some(entry) = settings.primary_mut()
+                        {
+                            entry.server_identity = Some(identity);
+                        }
+                        let server = ping.description;
                         this.reconnecting.store(false, Ordering::Relaxed);
                         return this.connected(session, source, settings, server, true).await;
                     }
@@ -1927,7 +1954,7 @@ enum PingError {
 }
 
 /// Bounds probes even when a source's server takes the connection but never answers.
-async fn ping(source: &Src) -> Result<String, PingError> {
+async fn ping(source: &Src) -> Result<crate::source::Ping, PingError> {
     match tokio::time::timeout(Duration::from_secs(10), source.ping()).await {
         Err(_) => Err(PingError::Unreachable("The server didn't answer".into())),
         Ok(Err(e)) if e.is_network() => {
@@ -1940,7 +1967,7 @@ async fn ping(source: &Src) -> Result<String, PingError> {
 }
 
 /// Pings with a timeout, so a black-holed server can't hang the connect.
-async fn sign_in_ping(client: &Client) -> Result<String, PingError> {
+async fn sign_in_ping(client: &Client) -> Result<crate::source::Ping, PingError> {
     match tokio::time::timeout(Duration::from_secs(10), client.ping()).await {
         Err(_) => Err(PingError::Unreachable("The server didn't answer".into())),
         Ok(Err(e @ subsonic::Error::Http(_))) => {
@@ -1948,7 +1975,7 @@ async fn sign_in_ping(client: &Client) -> Result<String, PingError> {
             Err(PingError::Unreachable(connect_error(&e)))
         }
         Ok(Err(e)) => Err(PingError::Refused(connect_error(&e))),
-        Ok(Ok(info)) => Ok(format!("{} {}", info.server_type.as_deref().unwrap_or("subsonic"), info.server_version.as_deref().unwrap_or(&info.version))),
+        Ok(Ok(info)) => Ok(info.into()),
     }
 }
 
@@ -1959,6 +1986,46 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
     use std::sync::mpsc::Receiver;
     use tokio::sync::Semaphore;
+
+    #[test]
+    fn a_probe_and_reconnect_keep_the_identity_from_the_successful_ping() {
+        let available = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let answers = available.clone();
+        let fake = testkit::JsonFake::start(move |_| {
+            if answers.load(Ordering::SeqCst) {
+                testkit::Answer::ok(r#"{"subsonic-response":{"status":"ok","version":"1.16.1","type":" GONIC ","openSubsonic":true}}"#)
+            } else {
+                testkit::Answer::new("503 Service Unavailable", "offline")
+            }
+        });
+        let (rt, bridge, rx) = rig(&[]);
+        let settings = Settings::default().sign_in(fake.base(), "me");
+        let account = settings.account().unwrap();
+        let client = Client::new(fake.base(), Credentials::new("me", "secret")).unwrap();
+        let source: Src = Arc::new(SubsonicSource::new(account, client));
+        bridge.probe(source.clone(), settings.clone());
+        let mut got = Vec::new();
+        until(&rt, &rx, &mut got, |messages| messages.iter().any(|m| matches!(m, Msg::ServerIdentity { .. })));
+        let Msg::ServerIdentity { account: identified, identity } = got.pop().unwrap() else { panic!("expected the server identity") };
+        assert_eq!(identified, account);
+        assert_eq!(identity.server_type.as_deref(), Some("gonic"));
+        available.store(false, Ordering::SeqCst);
+        bridge.probe(source, settings);
+        got.clear();
+        until(&rt, &rx, &mut got, |messages| messages.iter().any(|m| matches!(m, Msg::Unreachable { .. })));
+        available.store(true, Ordering::SeqCst);
+        bridge.retry_now();
+        got.clear();
+        until(&rt, &rx, &mut got, |messages| messages.iter().any(|m| matches!(m, Msg::Connected { .. })));
+        let settings = got
+            .iter()
+            .find_map(|m| match m {
+                Msg::Connected { settings, .. } => Some(settings),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(settings.primary().unwrap().server_identity.as_ref(), Some(&identity));
+    }
 
     #[test]
     fn signing_back_in_reuses_the_folder_and_another_account_replaces_it() {
@@ -2382,7 +2449,7 @@ mod tests {
             match rt.block_on(sign_in_ping(&client)) {
                 Err(PingError::Unreachable(e)) => e,
                 Err(PingError::Refused(e)) => panic!("refused: {e}"),
-                Ok(s) => panic!("connected to {s}"),
+                Ok(s) => panic!("connected to {s:?}"),
             }
         };
         assert_eq!(
