@@ -28,6 +28,7 @@ async fn send(socket: &mut Socket, text: &str) {
     socket.send(Message::Text(text.to_owned().into())).await.unwrap();
 }
 
+#[allow(clippy::result_large_err, reason = "Tungstenite fixes the handshake callback error type.")]
 async fn accept(listener: &TcpListener) -> Socket {
     let (tcp, _) = listener.accept().await.unwrap();
     let mut socket = accept_hdr_async(tcp, |request: &Request, response: Response| {
@@ -151,4 +152,43 @@ async fn credentials_never_appear_in_live_urls_debug_or_errors() {
     assert!(!shown.contains("token="));
     assert!(event("unrecognized", serde_json::json!({"secret":"SECRET"})).is_none());
     assert!(event("task_started", serde_json::json!({"id":{ "accessToken":"SECRET"}})).is_none());
+}
+
+#[tokio::test]
+async fn enabling_transport_trace_logs_cannot_print_the_auth_frame() {
+    use std::io::Write;
+    #[derive(Clone)]
+    struct Capture(Arc<std::sync::Mutex<Vec<u8>>>);
+    impl Write for Capture {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let _ = tracing_log::LogTracer::init();
+    let bytes = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let writer = Capture(bytes.clone());
+    let subscriber = tracing_subscriber::fmt().with_max_level(tracing::Level::TRACE).without_time().with_writer(move || writer.clone()).finish();
+    async {
+        let (listener, client) = setup().await;
+        let server = tokio::spawn(
+            async move {
+                let mut socket = accept(&listener).await;
+                send(&mut socket, r#"42["init",{}]"#).await;
+                let _ = socket.next().await;
+            }
+            .with_subscriber(tracing::subscriber::NoSubscriber::default()),
+        );
+        let mut connection = client.realtime();
+        assert!(matches!(next(&mut connection).await.unwrap(), Event::Connected(_)));
+        drop(connection);
+        tokio::time::timeout(Deadline::new().left(), server).await.unwrap().unwrap();
+    }
+    .with_subscriber(subscriber)
+    .await;
+    let log = String::from_utf8(bytes.lock().unwrap().clone()).unwrap();
+    assert!(!log.contains("SECRET"), "a credential reached the transport logger");
 }
