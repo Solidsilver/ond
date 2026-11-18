@@ -39,7 +39,7 @@ Status: [first beta, for macOS and Linux](README.md). Local folders, several acc
 | Network speakers | AirPlay through the system, as Ond does now. Chromecast and older Sonos later. |
 | Early audio features | Speed with pitch kept, voice boost, silence removal. |
 | Where playback controls live | In the title bar, as Ond's, and nothing else there: the transport at the left; a capsule centred on the window that widens with it (0.47 of it, 330 to 1000 pt) holding the cover (a click opens the Player), the book, the chapter with the book's time left, the chapter scrubber, and the speed and sleep chips stacked at its right end where Ond's heart sits; the chapters column's toggle at the right end. Chapters, bookmarks and info sit in Ond's right-hand panel slot. The account, the places and the shortcuts are the sidebar's; Mini is ⇧⌘M and a button in the Player. A bottom bar cost too much height on every screen; a bar holding the account and the mode buttons too was crowded and lopsided. |
-| Sidebar | Ond's: the places under the libraries' name (Library now; Series, Authors, Collections and Downloads join it), the account at the foot with its state (connected, syncing, connecting, offline) and menu, and the shortcuts beside it. Folds to a rail of icons (⌥⌘S, remembered), and a window too narrow for it shows the rail. The account's libraries share one shelf, so the heading names them; switching between them comes with per-library browsing. |
+| Sidebar | Ond's: the places under the libraries' name (Library now; Series, Authors, Collections and Downloads join it), the account at the foot with its state (connected, syncing, connecting, offline) and menu, and the shortcuts beside it. Folds to a rail of icons (⌥⌘S, remembered), and a window too narrow for it shows the rail. The account's libraries share one shelf, so the heading names them, and is the picker for showing one of them (see [Choosing a library](#choosing-a-library)). |
 | Sign-in | Password and OpenID. OpenID uses ABS's app flow with PKCE, redirecting to `rede://oauth`, falling back to `audiobookshelf://oauth` (the only URI a server allows by default). Done before M3, since most accounts use it. |
 
 ## The family and the repository
@@ -464,6 +464,26 @@ Podcasts, when they come, get their own Home (new episodes as an inbox), Shows a
 - The source's name is on the book page and in Downloads, where it matters.
 - The same book on two sources shows twice, each with its own dot, until matching exists.
 
+### Choosing a library
+
+Sync pages every book library of the account into its one shelf, and Rede shows them together. Most people with several libraries want one of them now and then ("just Kids") or everything, so Rede can show one library or all of them, never a chosen few. Picking several at once can come later if people ask for it.
+
+- **Where:** the source switcher's menu lists the libraries under the account in use, as one choice: All libraries (the default), then each book library with its book count. The sidebar's heading is the same picker: it opens the same choice, and reads the library's name while narrowed. With one library there's nothing to pick, and the picker doesn't show. Podcast libraries aren't listed until podcasts exist.
+- **What follows it:**
+
+| Follows the choice | Doesn't |
+|---|---|
+| Library | Continue listening on Home: a half-finished book shouldn't vanish. |
+| Series | Downloads: they're on this computer either way. |
+| Home's other shelves | Stats: they're about listening, not the library. |
+| Search, with a line under the results when other libraries have matches | The [Server page](server.md): it's about the server. |
+
+- **Remembered** per account, in `settings.json` as `shown_library: Option<LibraryId>` (`#[serde(default)]`, so older files read as All). A library that's gone from the server, or that the account can no longer see, falls back to All without a message.
+- **Sync doesn't change.** It still syncs every book library; the choice is a view over the shelf (`stored_books` already reads it by library). Switching is instant and works offline, downloads and progress aren't touched, and nothing stored changes shape.
+- **No shortcut yet:** the Server page plans ⌘1–⌘6 for its sections. The palette reaches it ("Show library: Kids").
+- **Empty:** a library with no books says so, and offers All libraries.
+- **Tests:** snapshot scenes for all libraries, one library, and a remembered library that's gone. The memo of the book list keys on the choice.
+
 ### Playback details
 
 - **Sleep timer:** after 5 to 120 minutes, or at the end of the current chapter. Fades out over the last 10 seconds. The engine's volume ramp is a fixed 15 ms glide, so this needs a long fade in the engine (or the app stepping the volume). Stopping saves progress at the faded-out point minus a few seconds, so you don't lose the last bit you half heard. Extend with one click from a notice before it ends.
@@ -552,7 +572,7 @@ full UUID's numeric value through `offline::account_store`; Ond's existing
 
 **M7: platform integration.** The first beta includes Linux x86_64/ARM64 bundles with password sign-in. Linux OpenID redirects and MPRIS/media keys, Windows integration and bundles, and Rede's Nix packaging remain to do.
 
-**Later:** podcasts (ABS podcast libraries, then RSS), live updates over socket.io, Chromecast and Sonos, matching the same book across sources, Jellyfin.
+**Later:** podcasts (ABS podcast libraries, then RSS), showing several chosen libraries together if asked for, live updates over socket.io, Chromecast and Sonos, matching the same book across sources, Jellyfin.
 
 ## Open questions
 
