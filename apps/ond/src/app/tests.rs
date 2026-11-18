@@ -2111,3 +2111,35 @@ fn a_ping_updates_only_its_sources_identity_and_an_unchanged_ping_writes_nothing
     });
     assert_eq!(app.prefs.get(|s| s.source(account).unwrap().server_identity.clone()), entry.server_identity);
 }
+
+#[test]
+fn unchanged_ping_metadata_preserves_a_freshly_minted_managed_account_without_writing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = fixture::populated(&egui::Context::default(), dir.path());
+    app.prefs.flush();
+    let path = dir.path().join("settings.json");
+    let old = crate::settings::SourceEntry::subsonic(crate::test_tracks::account(), "https://original.example.com", "me");
+    let mut managed = crate::settings::SourceEntry::subsonic(old.id, "https://managed.example.com", "me");
+    let identity = crate::settings::ServerIdentity { server_type: Some("gonic".into()), open_subsonic: true };
+    managed.server_identity = Some(identity.clone());
+    std::fs::write(&path, serde_json::to_vec(&serde_json::json!({ "sources": [old.clone()], "managed_sources": [managed.clone()] })).unwrap()).unwrap();
+    std::fs::write(
+        dir.path().join("managed.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "sources": [{ "id": managed.id, "server": managed.server, "username": managed.username }],
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    app.prefs = Prefs::open(&path).0;
+    let settings = app.prefs.snapshot();
+    let account = settings.account().unwrap();
+    assert_ne!(account, old.id);
+    assert_eq!(settings.primary().unwrap().server_identity.as_ref(), Some(&identity));
+    app.session.settings = Some(settings);
+    std::fs::remove_file(&path).unwrap();
+    app.handle(Msg::Scoped { session: app.bridge.session(), message: Box::new(Msg::ServerIdentity { account, identity }) });
+    app.prefs.flush();
+    assert_eq!(app.prefs.snapshot().account(), Some(account), "an unchanged ping must not reapply managed ids");
+    assert!(!path.exists(), "an unchanged ping must not write settings");
+}

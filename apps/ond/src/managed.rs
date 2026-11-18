@@ -155,8 +155,18 @@ impl Managed {
         for (path, value) in &self.leaves {
             set(&mut v, path, value.clone());
         }
-        match serde_json::from_value(v) {
-            Ok(managed) => *s = managed,
+        match serde_json::from_value::<Settings>(v) {
+            Ok(mut managed) => {
+                for entry in &mut managed.sources {
+                    // A managed list owns configuration, not what a ping learned.
+                    entry.server_identity = s
+                        .sources
+                        .iter()
+                        .find(|old| old.kind == entry.kind && old.server == entry.server && old.username == entry.username)
+                        .and_then(|e| e.server_identity.clone());
+                }
+                *s = managed;
+            }
             Err(e) => tracing::warn!("applying managed settings: {e}"),
         }
     }

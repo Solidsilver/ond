@@ -117,6 +117,22 @@ impl Prefs {
             && let Some(entry) = settings.subsonic_mut()
         {
             entry.id = accounts::AccountId::new();
+            entry.server_identity = None;
+        }
+        // Managed lists replace configuration wholesale; their learned metadata
+        // lives beside the user's own list so taking the overlay away restores it.
+        // Match the login rather than its id, which startup may have just minted.
+        if managed.has("sources") {
+            let saved = std::fs::read(&path).ok().and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+            if let Some(entries) = saved.as_ref().and_then(|v| v.get("managed_sources")).and_then(serde_json::Value::as_array) {
+                for entry in &mut settings.sources {
+                    entry.server_identity = entries
+                        .iter()
+                        .filter_map(|v| serde_json::from_value::<crate::settings::SourceEntry>(v.clone()).ok())
+                        .find(|old| old.kind == entry.kind && old.server == entry.server && old.username == entry.username)
+                        .and_then(|old| old.server_identity);
+                }
+            }
         }
         let offline_was = adopted.iter().find(|(key, _)| key == "offline_dir").map(|(_, old)| serde_json::from_value(old.clone()).ok().flatten());
         let prefs = Self::with(settings, path, Overlay { managed, users, offline_was }, debounce);
@@ -312,6 +328,12 @@ fn write(path: &Path, settings: &Settings, overlay: &Overlay) -> anyhow::Result<
     }
     let mut v = serde_json::to_value(settings)?;
     overlay.managed.restore(&mut v, &overlay.users);
+    if overlay.managed.has("sources") {
+        let learned: Vec<_> = settings.sources.iter().filter(|e| e.server_identity.is_some()).map(serde_json::to_value).collect::<Result<Vec<_>, _>>()?;
+        if !learned.is_empty() {
+            v["managed_sources"] = serde_json::Value::Array(learned);
+        }
+    }
     replace_file(path, &path.with_extension("json.tmp"), &serde_json::to_vec_pretty(&v)?)?;
     Ok(())
 }
@@ -358,6 +380,66 @@ mod tests {
 
     fn read(path: &Path) -> Settings {
         serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_changed_managed_server_or_user_gets_a_new_account_and_no_old_branding() {
+        for (server, username) in [("https://other.example.com", "me"), ("https://music.example.com", "someone-else")] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("settings.json");
+            let mut old = crate::settings::SourceEntry::subsonic(accounts::AccountId::new(), "https://music.example.com", "me");
+            old.server_identity = Some(crate::settings::ServerIdentity { server_type: Some("gonic".into()), open_subsonic: true });
+            let users = serde_json::json!({ "sources": [old.clone()], "managed_sources": [old.clone()] });
+            std::fs::write(&path, serde_json::to_vec(&users).unwrap()).unwrap();
+            let managed = serde_json::json!({ "sources": [{ "id": old.id, "server": server, "username": username }] });
+            std::fs::write(dir.path().join("managed.json"), serde_json::to_vec(&managed).unwrap()).unwrap();
+            let (prefs, _) = Prefs::open(&path);
+            let settings = prefs.snapshot();
+            let source = settings.primary().unwrap();
+            assert_ne!(source.id, old.id, "a changed login must not reuse the old account's files");
+            assert_eq!((source.server.as_str(), source.username.as_str()), (server, username));
+            assert_eq!(source.server_identity, None, "branding must not follow an id reused by managed config");
+        }
+    }
+
+    #[test]
+    fn a_managed_source_keeps_its_learned_identity_without_managing_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let managed = dir.path().join("managed.json");
+        std::fs::write(&managed, r#"{"sources":[{"server":"https://music.example.com","username":"me"}]}"#).unwrap();
+        let identity = crate::settings::ServerIdentity { server_type: Some("gonic".into()), open_subsonic: true };
+        let account = {
+            let (prefs, _) = Prefs::open(&path);
+            assert_eq!(prefs.snapshot().primary().unwrap().server_identity, None);
+            prefs.edit(|s| s.primary_mut().unwrap().server_identity = Some(identity.clone()));
+            prefs.edit(|s| s.volume = 0.5);
+            assert_eq!(prefs.snapshot().primary().unwrap().server_identity.as_ref(), Some(&identity));
+            prefs.flush();
+            let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            assert!(raw.get("sources").is_none(), "the user's own sources are preserved");
+            assert_eq!(raw["managed_sources"][0]["server_identity"]["server_type"], "gonic");
+            prefs.snapshot().account().unwrap()
+        };
+        let saved = std::fs::read(&path).unwrap();
+        {
+            let (prefs, _) = Prefs::open(&path);
+            let settings = prefs.snapshot();
+            assert_ne!(settings.account(), Some(account), "startup still mints an account for a different managed login");
+            assert_eq!(settings.primary().unwrap().server_identity.as_ref(), Some(&identity));
+            assert_eq!(crate::source::Appearance::of(settings.primary().unwrap()).name, "gonic");
+            prefs.edit(|s| s.volume = 0.6);
+            assert_eq!(prefs.snapshot().primary().unwrap().server_identity.as_ref(), Some(&identity));
+            prefs.flush();
+            std::fs::remove_file(&path).unwrap();
+            prefs.edit(|s| s.primary_mut().unwrap().server_identity = Some(identity.clone()));
+            prefs.flush();
+            assert!(!path.exists(), "the same identity isn't another settings write");
+        }
+        std::fs::write(&path, saved).unwrap();
+        std::fs::remove_file(&managed).unwrap();
+        let (prefs, _) = Prefs::open(&path);
+        assert!(prefs.snapshot().sources.is_empty(), "removing managed config restores the user's sources");
     }
 
     #[test]
