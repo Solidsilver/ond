@@ -676,9 +676,9 @@ impl OndApp {
                 let detail = if in_use { self.source_detail(entry, &state) } else { "Not in use".to_owned() };
                 let menu = if in_use {
                     let syncs = self.session.source.is_some() && self.session.online && !self.session.sync.tracks;
-                    kit::SourceRowMenu { rename: true, color: true, sync: syncs.then_some(kind.sync), sign_out: caps.network, remove: removable }
+                    kit::SourceRowMenu { rename: true, color: true, sync: syncs.then_some(kind.sync), manage: None, sign_out: caps.network, remove: removable }
                 } else {
-                    kit::SourceRowMenu { rename: true, color: true, sync: None, sign_out: false, remove: removable }
+                    kit::SourceRowMenu { rename: true, color: true, sync: None, manage: None, sign_out: false, remove: removable }
                 };
                 let source = kit::SourceInfo {
                     id: entry.id,
@@ -699,12 +699,14 @@ impl OndApp {
                 self.actions.push(Action::Onboarding(kit::OnboardingEvent::AddAnother));
             }
         });
-        self.actions.extend(picked.map(|(id, event)| match event {
-            kit::SourceRowEvent::Rename(name) => PrefsAction::SourceName(id, name).into(),
-            kit::SourceRowEvent::Color(color) => PrefsAction::SourceColor(id, color).into(),
-            kit::SourceRowEvent::Sync => Action::SyncNow,
-            kit::SourceRowEvent::SignOut => Action::AskSignOut,
-            kit::SourceRowEvent::Remove => SourceAction::AskRemove(id).into(),
+        // Ond offers no Manage server… yet.
+        self.actions.extend(picked.and_then(|(id, event)| match event {
+            kit::SourceRowEvent::Rename(name) => Some(PrefsAction::SourceName(id, name).into()),
+            kit::SourceRowEvent::Color(color) => Some(PrefsAction::SourceColor(id, color).into()),
+            kit::SourceRowEvent::Sync => Some(Action::SyncNow),
+            kit::SourceRowEvent::SignOut => Some(Action::AskSignOut),
+            kit::SourceRowEvent::Remove => Some(SourceAction::AskRemove(id).into()),
+            kit::SourceRowEvent::Manage => None,
         }));
         // The folders of a folder source in use.
         let Some(entry) = configured.iter().find(|e| Some(e.id) == live && e.kind == SourceKind::Local) else { return };
@@ -764,7 +766,14 @@ impl OndApp {
                     }
                 }
                 let sync = runtime.is_some_and(|s| s.online && !s.sync.albums && !s.sync.tracks);
-                let menu = kit::SourceRowMenu { rename: true, color: true, sync: sync.then_some(kind.sync), sign_out: kind.capabilities.network, remove: true };
+                let menu = kit::SourceRowMenu {
+                    rename: true,
+                    color: true,
+                    sync: sync.then_some(kind.sync),
+                    manage: None,
+                    sign_out: kind.capabilities.network,
+                    remove: true,
+                };
                 if let Some(event) = kit::source_row(ui, &kit::SourceRow { source: described.info(), menu, locked }) {
                     let action = match event {
                         kit::SourceRowEvent::Rename(name) => PrefsAction::SourceName(entry.id, name).into(),
@@ -772,6 +781,7 @@ impl OndApp {
                         kit::SourceRowEvent::Sync => Action::ForSource(entry.id, Box::new(Action::SyncNow)),
                         kit::SourceRowEvent::SignOut => Action::ForSource(entry.id, Box::new(Action::AskSignOut)),
                         kit::SourceRowEvent::Remove => SourceAction::AskRemove(entry.id).into(),
+                        kit::SourceRowEvent::Manage => continue,
                     };
                     self.actions.push(action);
                 }

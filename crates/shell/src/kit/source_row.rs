@@ -1,10 +1,10 @@
 //! A source as Settings' Sources tab lists it: [`source_row`], its dot,
 //! its server's logo, name and kind over its state and the app's line about it, and a menu of
 //! what can be done to it (rename it in place, change its colour with the
-//! [`source_color_picker`], sync it, sign out, remove it). The app says
-//! which of these apply in a [`SourceRowMenu`], and gets back what was
-//! chosen as a [`SourceRowEvent`]; asking before signing out or removing,
-//! and doing either, are the app's.
+//! [`source_color_picker`], sync it, manage its server, sign out, remove
+//! it). The app says which of these apply in a [`SourceRowMenu`], and gets
+//! back what was chosen as a [`SourceRowEvent`]; asking before signing out
+//! or removing, and doing either, are the app's.
 //!
 //! A source set outside the app (Ond's managed.json) is `locked`: the row
 //! carries the app's words for why, as a managed setting's row does, and
@@ -32,6 +32,9 @@ pub struct SourceRowMenu<'a> {
     /// The app's word for fetching what changed ("Sync now", "Rescan"), or
     /// `None` when it can't now.
     pub sync: Option<&'a str>,
+    /// The app's words for managing the server the source is on ("Manage
+    /// server…"), when this account may.
+    pub manage: Option<&'a str>,
     pub sign_out: bool,
     pub remove: bool,
 }
@@ -55,6 +58,8 @@ pub enum SourceRowEvent {
     Rename(String),
     Color(SourceColor),
     Sync,
+    /// The app's page for managing the source's server.
+    Manage,
     /// Sign out…: the app asks first.
     SignOut,
     /// Remove…: the app asks first, and says what goes with it.
@@ -95,7 +100,7 @@ pub fn source_row(ui: &mut Ui, row: &SourceRow<'_>) -> Option<SourceRowEvent> {
     let t = Tokens::of(ui);
     let s = &row.source;
     let menu = SourceRowMenu { rename: row.menu.rename && row.locked.is_none(), remove: row.menu.remove && row.locked.is_none(), ..row.menu };
-    let offers = menu.rename || menu.color || menu.sync.is_some() || menu.sign_out || menu.remove;
+    let offers = menu.rename || menu.color || menu.sync.is_some() || menu.manage.is_some() || menu.sign_out || menu.remove;
     divider(ui);
     let rename_id = egui::Id::unique("kit-source-rename").with(s.id);
     let mut renaming: Option<Renaming> = ui.data(|d| d.get_temp(rename_id));
@@ -180,7 +185,7 @@ enum Choice {
     Event(SourceRowEvent),
 }
 
-/// The menu: Rename and the app's sync, the colours, then Sign out… and
+/// The menu: Rename, the app's sync and Manage server…, the colours, then Sign out… and
 /// Remove… apart from them.
 fn row_menu(ui: &mut Ui, color: SourceColor, menu: &SourceRowMenu<'_>) -> Option<Choice> {
     let mut picked = None;
@@ -192,8 +197,14 @@ fn row_menu(ui: &mut Ui, color: SourceColor, menu: &SourceRowMenu<'_>) -> Option
     {
         picked = Some(Choice::Event(SourceRowEvent::Sync));
     }
+    if let Some(manage) = menu.manage
+        && menu_row(ui, manage)
+    {
+        picked = Some(Choice::Event(SourceRowEvent::Manage));
+    }
+    let above = menu.rename || menu.sync.is_some() || menu.manage.is_some();
     if menu.color {
-        if menu.rename || menu.sync.is_some() {
+        if above {
             popover_rule(ui, 6.0);
         }
         let t = Tokens::of(ui);
@@ -215,7 +226,7 @@ fn row_menu(ui: &mut Ui, color: SourceColor, menu: &SourceRowMenu<'_>) -> Option
         ui.add_space(4.0);
     }
     if menu.sign_out || menu.remove {
-        if menu.rename || menu.sync.is_some() || menu.color {
+        if above || menu.color {
             popover_rule(ui, 6.0);
         }
         if menu.sign_out && menu_row(ui, "Sign out…") {
@@ -324,7 +335,7 @@ mod tests {
         }
     }
 
-    const ALL: SourceRowMenu<'static> = SourceRowMenu { rename: true, color: true, sync: Some("Sync now"), sign_out: true, remove: true };
+    const ALL: SourceRowMenu<'static> = SourceRowMenu { rename: true, color: true, sync: Some("Sync now"), manage: None, sign_out: true, remove: true };
 
     type Seen = Vec<SourceRowEvent>;
 
