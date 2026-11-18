@@ -1,9 +1,10 @@
 //! Popovers and what goes in them: [`popover`] (or [`popover_at`]) opens one
 //! in the theme's frame; [`padded`] lines a block up with its rows;
 //! [`popover_title`], [`popover_rule`], [`menu_row`] (a command),
-//! [`check_row`] (one of a set of choices, checked when it's the one),
-//! [`info_row`] (a fact) and [`switch_row`] (a setting that's on or off);
-//! and the [`menu_label`] that opens a menu.
+//! [`check_row`] (one of a set of choices, checked when it's the one, or
+//! [`nested_check_row`], one nested under the row above it with a count at
+//! its end), [`info_row`] (a fact) and [`switch_row`] (a setting that's on or
+//! off); and the [`menu_label`] and [`menu_heading`] that open a menu.
 
 use super::controls::switch;
 use super::focus_ring;
@@ -35,6 +36,18 @@ pub fn menu_row(ui: &mut Ui, label: &str) -> bool {
 /// a gutter at its left when it's the current one, so the labels line up
 /// whichever is. True when chosen, and the menu closes.
 pub fn check_row(ui: &mut Ui, label: &str, checked: bool) -> bool {
+    check_row_with(ui, label, checked, 0.0, None)
+}
+
+/// A [`check_row`] for a choice that belongs to the row above it (an
+/// account's libraries under the account): the check and label moved in by
+/// `indent`, and `count` (how many things the choice holds) muted at the
+/// right end. The label gives way to the count.
+pub fn nested_check_row(ui: &mut Ui, label: &str, count: Option<&str>, checked: bool, indent: f32) -> bool {
+    check_row_with(ui, label, checked, indent, Some(count.unwrap_or_default()))
+}
+
+fn check_row_with(ui: &mut Ui, label: &str, checked: bool, indent: f32, count: Option<&str>) -> bool {
     let t = Tokens::of(ui);
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
     if ui.is_rect_visible(rect) {
@@ -42,12 +55,25 @@ pub fn check_row(ui: &mut Ui, label: &str, checked: bool) -> bool {
             ui.painter().rect_filled(rect, 5.0, t.hover);
         }
         focus_ring(ui, &resp, rect.shrink(2.0), 3.0);
+        let left = rect.left() + indent;
         if checked {
-            let mark = Rect::from_center_size(egui::pos2(rect.left() + POPOVER_PAD + 6.0, rect.center().y), vec2(11.0, 11.0));
+            let mark = Rect::from_center_size(egui::pos2(left + POPOVER_PAD + 6.0, rect.center().y), vec2(11.0, 11.0));
             crate::icons::paint(ui.painter(), mark, crate::icons::Icon::Check, t.text);
         }
-        let at = egui::pos2(rect.left() + POPOVER_PAD + CHECK_GUTTER, rect.center().y);
-        ui.painter().text(at, egui::Align2::LEFT_CENTER, label, FontId::proportional(13.0), t.text);
+        let at = egui::pos2(left + POPOVER_PAD + CHECK_GUTTER, rect.center().y);
+        match count {
+            None => {
+                ui.painter().text(at, egui::Align2::LEFT_CENTER, label, FontId::proportional(13.0), t.text);
+            }
+            Some(count) => {
+                let right = rect.right() - POPOVER_PAD;
+                let n = ui.painter().layout_no_wrap(count.to_owned(), FontId::proportional(12.0), t.muted);
+                let room = right - at.x - if count.is_empty() { 0.0 } else { n.size().x + 12.0 };
+                let g = super::text::elide(ui, label, FontId::proportional(13.0), t.text, room.max(0.0));
+                ui.painter().galley(egui::pos2(at.x, at.y - g.size().y / 2.0), g, t.text);
+                ui.painter().galley(egui::pos2(right - n.size().x, at.y - n.size().y / 2.0), n, t.muted);
+            }
+        }
     }
     let label = label.to_owned();
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::MenuItem, true, checked, &label));
@@ -158,6 +184,40 @@ pub fn switch_row(ui: &mut Ui, label: &str, on: &mut bool) -> bool {
     flipped
 }
 
+/// A section heading that opens a menu (a sidebar's heading that picks
+/// what the sidebar shows): the heading's small semibold muted text, cut to
+/// fit `width`, then a small chevron, hovered as a row is and held lit
+/// while its menu is open. `height` is the heading line's.
+pub fn menu_heading(ui: &mut Ui, text: &str, width: f32, height: f32) -> Response {
+    let t = Tokens::of(ui);
+    let font = FontId::new(11.0, semibold());
+    let g = super::text::elide(ui, text, font, t.muted, (width - HEADING_CHEVRON_ROOM - 8.0).max(0.0));
+    let (rect, resp) = ui.allocate_exact_size(vec2((g.size().x + 8.0 + HEADING_CHEVRON_ROOM).min(width), height), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
+        let fill = if resp.is_pointer_button_down_on() || open {
+            t.selected
+        } else if resp.hovered() {
+            t.hover
+        } else {
+            Color32::TRANSPARENT
+        };
+        ui.painter().rect_filled(rect, 5.0, fill);
+        focus_ring(ui, &resp, rect, 5.0);
+        let text_w = g.size().x;
+        ui.painter().galley(egui::pos2(rect.left() + 8.0, rect.center().y - g.size().y / 2.0), g, t.muted);
+        let chev = Rect::from_center_size(egui::pos2(rect.left() + 8.0 + text_w + 4.0 + 4.0, rect.center().y + 0.5), vec2(8.0, 8.0));
+        crate::icons::paint(ui.painter(), chev, crate::icons::Icon::ChevronDown, t.muted);
+    }
+    let label = text.to_owned();
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+    resp
+}
+
+/// What a [`menu_heading`]'s chevron takes after its text: the gap, the
+/// chevron, and the room after it.
+const HEADING_CHEVRON_ROOM: f32 = 18.0;
+
 /// A quiet button that opens a menu: its text and a small chevron, hugging
 /// its content.
 pub fn menu_label(ui: &mut Ui, text: &str, color: Color32) -> Response {
@@ -198,6 +258,33 @@ mod tests {
         h.get_by_label("Title").click();
         h.run();
         assert_eq!(h.state().1, Some(0));
+    }
+
+    #[test]
+    fn a_nested_check_row_names_its_choice_and_reports_a_click() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let mut h = themed(None, |ui, picked: &mut Option<usize>| {
+            for (i, (label, count)) in [("All libraries", None), ("Kids", Some("3"))].into_iter().enumerate() {
+                if nested_check_row(ui, label, count, i == 0, 18.0) {
+                    *picked = Some(i);
+                }
+            }
+        });
+        h.run();
+        let checked = |label: &str| h.get_by_label(label).accesskit_node().toggled() == Some(egui::accesskit::Toggled::True);
+        assert!(checked("All libraries") && !checked("Kids"));
+        h.get_by_label("Kids").click();
+        h.run();
+        assert_eq!(h.state().1, Some(1));
+    }
+
+    #[test]
+    fn a_menu_heading_is_a_named_button_no_wider_than_its_room() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let mut h = themed(0.0, |ui, w: &mut f32| *w = menu_heading(ui, "A library with a very long name indeed", 120.0, 22.0).rect.width());
+        h.run();
+        assert_eq!(h.get_by_label("A library with a very long name indeed").accesskit_node().role(), egui::accesskit::Role::Button);
+        assert!(h.state().1 <= 120.0);
     }
 
     #[test]
