@@ -268,6 +268,7 @@ impl ViewCtx<'_> {
                 }
             });
         });
+        kit::group(ui, "Credits", kit::logo_credit);
     }
 }
 

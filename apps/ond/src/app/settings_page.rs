@@ -137,6 +137,7 @@ impl OndApp {
                 }
             });
         });
+        group(ui, "Credits", kit::logo_credit);
         group(ui, "Advanced", |ui| {
             let hint = "The signal path, buffer, downloads, sync and server timing, in a thin bar along the bottom (⌥⌘I).";
             self.pref_switch(ui, "diagnostics_bar", "Show diagnostics bar", hint, self.ui.prefs.diagnostics_bar, PrefsAction::Diagnostics);

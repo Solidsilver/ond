@@ -161,3 +161,5 @@ Ond is labelled [AI:X](https://0rwx.com) on the 0rwx scale, meaning AI made: age
 ## License
 
 Dual-licensed under [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), at your option.
+
+Server logos by [selfh.st/icons](https://selfh.st/icons/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); see [crates/shell/assets/servers](crates/shell/assets/servers/NOTICE).
