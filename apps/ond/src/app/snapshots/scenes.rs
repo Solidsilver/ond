@@ -1075,6 +1075,18 @@ fn scenes(h: &mut Harness<'_, Option<OndApp>>, s: &Shooter) {
     reset(h, FULL, Route::Recent);
     reset(h, FULL, Route::Playlists);
     s.shoot(h, "playlists");
+
+    reset(h, FULL, Route::Recent);
+    let original_sources = app_mut(h).prefs.get(|settings| settings.sources.clone());
+    app_mut(h).prefs.edit(|settings| {
+        settings.primary_mut().unwrap().server_identity = Some(crate::settings::ServerIdentity { server_type: Some("navidrome".into()), open_subsonic: true });
+        let mut gonic = crate::settings::SourceEntry::subsonic(accounts::AccountId::new(), "https://gonic.example.com", "demo");
+        gonic.server_identity = Some(crate::settings::ServerIdentity { server_type: Some("gonic".into()), open_subsonic: true });
+        settings.sources.push(gonic);
+    });
+    app_mut(h).actions.push(Action::OpenSettings(settings_page::Section::Sources));
+    s.shoot(h, "settings-sources-server-types");
+    app_mut(h).prefs.edit(|settings| settings.sources = original_sources);
 }
 
 /// The appearance settings, each on its own: colors from the album art, the
