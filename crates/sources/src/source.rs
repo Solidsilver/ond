@@ -35,6 +35,16 @@ use crate::model::{Capabilities, Changes, DeviceInfo, Item, ItemSummary, Library
 pub trait Source: Send + Sync {
     fn capabilities(&self) -> Capabilities;
 
+    /// The current account’s server-management capabilities, if known.
+    fn admin(&self) -> Option<std::sync::Arc<dyn crate::admin::Admin>> {
+        None
+    }
+
+    /// Rechecks rights after a refusal or after reconnecting a saved login.
+    async fn refresh_admin(&self) -> Result<()> {
+        Ok(())
+    }
+
     /// Ends the account's server login, if it has one. The app must forget
     /// its local credentials even when this fails.
     async fn logout(&self) -> Result<()> {

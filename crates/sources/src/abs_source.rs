@@ -76,13 +76,24 @@ impl AbsSource {
 
 #[async_trait]
 impl Source for AbsSource {
+    fn admin(&self) -> Option<std::sync::Arc<dyn crate::admin::Admin>> {
+        self.client
+            .role()
+            .filter(|role| role.can_admin())
+            .map(|_| std::sync::Arc::new(crate::abs_admin::AbsAdmin::new(self.client.clone())) as std::sync::Arc<dyn crate::admin::Admin>)
+    }
+
+    async fn refresh_admin(&self) -> Result<()> {
+        self.client.authorize().await?;
+        Ok(())
+    }
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             // The app's search runs over the local shelf; the client has no
             // call for the server's.
             server_search: false,
             bookmarks: true,
-            // socket.io isn't spoken yet; progress is pulled on start, on
+            // The admin socket serves only the Server page; progress is pulled on
             // focus and before playing.
             live_updates: false,
             // Podcast libraries are listed but their items are skipped.
@@ -293,7 +304,7 @@ fn abs_url_path(url: &str) -> Result<String> {
 
 /// A library in Rede's terms. A media type this build doesn't know has no side
 /// of the app to show on, so it's left out rather than guessed at.
-fn library(library: abs::Library) -> Option<Library> {
+pub(crate) fn library(library: abs::Library) -> Option<Library> {
     let kind = match library.media_type? {
         MediaType::Book => LibraryKind::Books,
         MediaType::Podcast => LibraryKind::Podcasts,

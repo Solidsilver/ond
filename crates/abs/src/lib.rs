@@ -166,6 +166,14 @@ impl Client {
         Ok(Self { inner: Arc::new(Inner { base, device, http, call_timeout: CALL_TIMEOUT, auth: AuthState::new(None), role: Default::default() }) })
     }
 
+    /// The normalized server address, without credentials or a query.
+    pub fn server_address(&self) -> String {
+        let mut url = self.inner.base.clone();
+        let _ = url.set_username("");
+        let _ = url.set_password(None);
+        url.to_string()
+    }
+
     /// Starts from tokens the app kept from an earlier sign-in. Doesn't
     /// announce them to the hook: they're already stored.
     pub fn with_tokens(self, tokens: Tokens) -> Self {
