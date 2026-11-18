@@ -177,6 +177,24 @@ fn every_view_names_its_controls() {
         h.check_accessibility();
     }
     app_mut(&mut h).onboarding = None;
+    // The Server place, busy, with the sidebar's entry for it, then its
+    // rail button; a library's menu open.
+    admin(app_mut(&mut h), EVERY_CAP);
+    busy_server(app_mut(&mut h));
+    for collapsed in [false, true] {
+        app_mut(&mut h).apply_prefs(PrefsAction::CollapseSidebar(collapsed));
+        app_mut(&mut h).go(Route::Server(super::server::Section::Overview));
+        h.run_steps(3);
+        h.check_accessibility();
+    }
+    app_mut(&mut h).apply_prefs(PrefsAction::CollapseSidebar(false));
+    h.run_steps(2);
+    h.get_by_label("More for Kids").click();
+    h.run_steps(2);
+    h.check_accessibility();
+    h.key_press(egui::Key::Escape);
+    app_mut(&mut h).server = Default::default();
+    app_mut(&mut h).go(Route::Library);
     // Stats with a year of listening: the tiles, the charts and the
     // rankings, the books among them opening their pages.
     listening_history(app_mut(&mut h));
@@ -2204,4 +2222,144 @@ fn the_sources_tab_lists_every_account_and_its_menu_renames_recolours_and_remove
     assert_eq!(app_mut(&mut h).prefs.get(|s| s.accounts.iter().map(|a| a.id).collect::<Vec<_>>()), [account().id]);
     assert!(h.query_by_label_contains("alex").is_none());
     assert!(app_mut(&mut h).session.signed_in(), "the account in view carries on");
+}
+
+/// The Server page alone, busy, so what it asks for stays in `actions` to
+/// be read instead of being applied.
+fn server_page(dir: &Path, live: bool, offline: bool) -> Harness<'static, Option<RedeApp>> {
+    let mut h = Harness::builder().with_size(egui::vec2(900.0, 1400.0)).with_pixels_per_point(2.0).with_os(egui::os::OperatingSystem::Mac).build_ui_state(
+        |ui, app: &mut Option<RedeApp>| {
+            if let Some(app) = app {
+                app.view().server_page(ui, super::server::Section::Overview);
+            }
+        },
+        None,
+    );
+    let ctx = h.ctx.clone();
+    let mut app = app(&ctx, dir, BOOKS.len());
+    admin(&mut app, EVERY_CAP);
+    busy_server(&mut app);
+    on_server(&mut app);
+    app.server.data.live = live;
+    app.sync.offline = offline;
+    app.actions.clear();
+    *h.state_mut() = Some(app);
+    h.run_steps(3);
+    h
+}
+
+fn server_actions(h: &mut Harness<'static, Option<RedeApp>>) -> Vec<super::server::ServerAction> {
+    std::mem::take(&mut app_mut(h).actions)
+        .into_iter()
+        .filter_map(|a| match a {
+            Action::Server(action) => Some(action),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn scan_rescan_and_scan_again_ask_for_their_own_library() {
+    use super::server::ServerAction::Scan;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = server_page(dir.path(), true, false);
+    // Books is being scanned, so its Scan can't be pressed twice; Kids' is
+    // the first that can.
+    h.get_by_label("Scanning…").click();
+    h.query_all_by_label("Scan").nth(1).expect("Kids' Scan").click();
+    h.run_steps(2);
+    assert_eq!(server_actions(&mut h), [Scan { library: "lib-kids".into(), full: false }]);
+    h.get_by_label("More for Kids").click();
+    h.run_steps(2);
+    h.get_by_label("Rescan everything").click();
+    h.run_steps(2);
+    assert_eq!(server_actions(&mut h), [Scan { library: "lib-kids".into(), full: true }]);
+    // The failed scan, from Needs attention.
+    h.get_by_label("Scan again").click();
+    h.run_steps(2);
+    assert_eq!(server_actions(&mut h), [Scan { library: "lib-podcasts".into(), full: false }]);
+}
+
+#[test]
+fn cancel_needs_the_live_connection_and_offline_nothing_can_be_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = server_page(dir.path(), false, false);
+    h.get_by_label("Cancel").click();
+    h.run_steps(2);
+    assert_eq!(server_actions(&mut h), [], "not while the live connection is down");
+    // One shelf open at a time.
+    drop(h);
+    let mut h = server_page(dir.path(), true, false);
+    h.get_by_label("Cancel").click();
+    h.run_steps(2);
+    assert_eq!(server_actions(&mut h), [super::server::ServerAction::CancelScan(LIBRARY.into())]);
+    drop(h);
+    let mut h = server_page(dir.path(), true, true);
+    h.get_by_label_contains("Needs a connection");
+    for label in ["Cancel", "Scan again", "More for Kids"] {
+        h.get_by_label(label).click();
+    }
+    h.query_all_by_label("Scan").nth(1).expect("Kids' Scan").click();
+    h.run_steps(2);
+    assert_eq!(server_actions(&mut h), [], "offline, the page shows what it last saw and asks for nothing");
+}
+
+#[test]
+fn the_server_place_is_there_only_for_an_admin() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = window(dir.path(), BOOKS.len());
+    h.run_steps(3);
+    assert!(h.query_by_label("books.example.com, server").is_none());
+    h.get_by_label("sam, books.example.com").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("Manage server…").is_none(), "nor its menu row");
+    h.key_press(egui::Key::Escape);
+    admin(app_mut(&mut h), EVERY_CAP);
+    h.run_steps(3);
+    h.get_by_label("books.example.com, server").click();
+    h.run_steps(3);
+    assert_eq!(app_mut(&mut h).ui.nav.current(), &Route::Server(super::server::Section::Overview));
+    assert!(app_mut(&mut h).server.open);
+    // The rights taken away: the place goes, and the page says why.
+    app_mut(&mut h).server_message(None, crate::bridge::ServerMsg::Access { admin: None, error: None });
+    h.run_steps(3);
+    assert!(!app_mut(&mut h).server.open);
+    assert!(h.query_by_label("books.example.com, server").is_none());
+    h.get_by_label("Can't manage this server");
+}
+
+#[test]
+fn the_server_page_opens_on_arrival_and_closes_by_every_way_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = window(dir.path(), BOOKS.len());
+    admin(app_mut(&mut h), EVERY_CAP);
+    h.run_steps(3);
+    let open = |h: &mut Harness<'static, Option<RedeApp>>| app_mut(h).server.open;
+    // From the account's menu.
+    h.get_by_label("sam, books.example.com").click();
+    h.run_steps(3);
+    h.get_by_label("Manage server…").click();
+    h.run_steps(3);
+    assert!(open(&mut h), "Manage server… opens it");
+    // By the sidebar, back, forward and an earlier breadcrumb.
+    h.get_by_label("Home").click();
+    h.run_steps(3);
+    assert!(!open(&mut h), "another place closes it");
+    for (action, expected) in [(Action::Back, true), (Action::Forward, false), (Action::BackBy(1), true), (Action::Go(book_route(0)), false)] {
+        app_mut(&mut h).apply(action);
+        h.run_steps(2);
+        assert_eq!(open(&mut h), expected, "{:?}", app_mut(&mut h).ui.nav.current());
+    }
+    // From Settings › Sources: the sheet closes on the way.
+    app_mut(&mut h).apply(Action::OpenSettings(super::settings_page::Tab::Sources));
+    h.run_steps(3);
+    h.get_by_label_contains("sam, Audiobookshelf").click();
+    h.run_steps(3);
+    h.get_by_label("Manage server…").click();
+    h.run_steps(3);
+    assert!(open(&mut h));
+    assert_eq!(app_mut(&mut h).sheet, None);
+    // Signing out ends it with the session.
+    app_mut(&mut h).teardown_session();
+    assert!(!open(&mut h));
 }

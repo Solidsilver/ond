@@ -132,6 +132,23 @@ fn every_view_draws() {
     app.apply_prefs(PrefsAction::Filter(crate::settings::LibraryFilter::Downloaded));
     frame(&ctx, &mut app);
     app.apply_prefs(PrefsAction::Filter(crate::settings::LibraryFilter::All));
+    // The Server place: for an account that can't manage its server (a
+    // stale link), then an admin's, waiting, quiet, busy and offline.
+    let server = Route::Server(super::server::Section::Overview);
+    app.go(server.clone());
+    frame(&ctx, &mut app);
+    app.go(Route::Library);
+    admin(&mut app, EVERY_CAP);
+    app.go(server.clone());
+    frame(&ctx, &mut app);
+    for fill in [quiet_server, busy_server] {
+        fill(&mut app);
+        frame(&ctx, &mut app);
+    }
+    app.sync.offline = true;
+    frame(&ctx, &mut app);
+    app.sync.offline = false;
+    app.go(Route::Library);
     // And the sign-in screen, with and without an error.
     let mut login = signed_out(&ctx, dir.path());
     frame(&ctx, &mut login);
@@ -333,6 +350,23 @@ fn an_idle_window_asks_for_no_frames() {
     idle(&mut h, "the Downloads place with a book on its way");
     app_mut(&mut h).go(book_route(2));
     idle(&mut h, "a book page downloading");
+    // The Server page: still with nothing running; with a scan running,
+    // still once it's out of sight or out of reach, and moving otherwise.
+    app_mut(&mut h).sync.offline = false;
+    admin(app_mut(&mut h), EVERY_CAP);
+    quiet_server(app_mut(&mut h));
+    app_mut(&mut h).go(Route::Server(super::server::Section::Overview));
+    idle(&mut h, "a quiet Server page");
+    busy_server(app_mut(&mut h));
+    app_mut(&mut h).go(Route::Library);
+    idle(&mut h, "a running scan with its page closed");
+    app_mut(&mut h).go(Route::Server(super::server::Section::Overview));
+    app_mut(&mut h).sync.offline = true;
+    idle(&mut h, "a running scan offline");
+    app_mut(&mut h).sync.offline = false;
+    h.step();
+    assert!(h.ctx.has_requested_repaint(), "a running scan's spinner and clock move");
+    app_mut(&mut h).go(Route::Library);
     // A running sync is something moving: its spinner turns (for at most
     // half a minute, which is more frames than this test steps).
     app_mut(&mut h).sync.running = true;
