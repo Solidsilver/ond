@@ -128,7 +128,6 @@ impl ViewCtx<'_> {
     }
 
     /// Whether the selected library has no books, before any progress filter.
-    #[cfg_attr(not(test), expect(dead_code, reason = "The empty pages will consume this data API."))]
     pub fn narrowed_library_is_empty(&mut self) -> bool {
         self.effective_library.is_some_and(|id| self.books.library_counts().get(id).copied().unwrap_or(0) == 0)
     }

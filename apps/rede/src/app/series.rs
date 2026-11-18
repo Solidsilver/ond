@@ -63,6 +63,9 @@ impl ViewCtx<'_> {
             self.no_books(ui);
             return;
         }
+        if self.narrowed_library_empty(ui) {
+            return;
+        }
         if all.is_empty() {
             shell::kit::empty_state(ui, Icon::List, "No series yet", "Books the server files under a series show up here, together and in order.");
             return;

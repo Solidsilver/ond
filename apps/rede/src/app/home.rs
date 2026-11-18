@@ -59,9 +59,14 @@ impl ViewCtx<'_> {
             } else {
                 self.continue_cards(ui, &in_progress);
             }
+            // A library chosen with no books has nothing recent: the shelf
+            // goes, and Continue listening (every library's) stays.
+            let recent = self.books.recent(self.effective_library);
+            if recent.is_empty() {
+                return;
+            }
             ui.add_space(32.0);
             section_heading(ui, &t, "Recently added", None);
-            let recent = self.books.recent(self.effective_library);
             let (cols, tile) = grid_metrics(ui.available_width());
             for row in recent.chunks(cols).take(RECENT_ROWS) {
                 self.book_row(ui, row, tile, tile, None);

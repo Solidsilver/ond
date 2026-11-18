@@ -476,6 +476,9 @@ impl ViewCtx<'_> {
         let loaded = if self.filter == LibraryFilter::All { None } else { self.loaded_stage() };
         let ids = self.books.shown(self.sort, self.filter, self.positions, loaded, self.downloads, self.effective_library);
         self.library_heading(ui, ids.len());
+        if self.narrowed_library_empty(ui) {
+            return;
+        }
         if ids.is_empty() {
             let (title, body) = filter_empty(self.filter);
             shell::kit::empty_state(ui, Icon::Headphones, title, body);
@@ -549,6 +552,27 @@ impl ViewCtx<'_> {
                 }
             }
         });
+    }
+
+    /// A library chosen with no books says so, and offers all of them. True
+    /// when it did, and the page has nothing more to draw.
+    pub(super) fn narrowed_library_empty(&mut self, ui: &mut Ui) -> bool {
+        if !self.narrowed_library_is_empty() {
+            return false;
+        }
+        let name = self.effective_library.and_then(|id| self.book_libraries().iter().find(|l| l.id == *id)).map_or("this library", |l| l.name.as_str());
+        let title = format!("No books in {name}");
+        shell::kit::empty_state(ui, Icon::Headphones, &title, "Books added to it on the server show up here.");
+        ui.add_space(16.0);
+        let account = self.shown_account.map(|a| a.id);
+        ui.vertical_centered(|ui| {
+            if shell::kit::secondary(ui, "Show all libraries").clicked()
+                && let Some(account) = account
+            {
+                self.actions.push(Action::Source(super::manage::SourceAction::ShownLibrary(account, None)));
+            }
+        });
+        true
     }
 
     /// What a page of books says with none: loading, or how they come.
