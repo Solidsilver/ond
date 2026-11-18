@@ -504,6 +504,7 @@ impl SourceEntry {
             name: &self.name,
             kind: "Audiobookshelf",
             icon: Icon::Headphones,
+            logo: kit::ServerKind::Audiobookshelf,
             color: self.color,
             state: &self.state,
             detail: Some(&self.detail),

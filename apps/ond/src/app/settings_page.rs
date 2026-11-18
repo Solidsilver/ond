@@ -684,6 +684,7 @@ impl OndApp {
                     name: &name,
                     kind: kind.name,
                     icon: kind.icon,
+                    logo: kind.logo,
                     color: entry.color,
                     state: if in_use { &live_state } else { &idle },
                     detail: Some(&detail),

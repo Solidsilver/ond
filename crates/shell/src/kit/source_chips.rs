@@ -92,7 +92,7 @@ fn chip(ui: &mut Ui, source: Option<&SourceInfo<'_>>, text: &str, on: bool, trou
 mod tests {
     use super::*;
     use crate::icons::Icon;
-    use crate::kit::{canvas, themed};
+    use crate::kit::{ServerKind, canvas, themed};
     use crate::theme;
     use accounts::{OfflineReason, SourceColor, SourceState};
     use egui_kittest::kittest::{NodeT, Queryable};
@@ -111,6 +111,7 @@ mod tests {
             name,
             kind: "Server",
             icon: Icon::Disc,
+            logo: ServerKind::Navidrome,
             color: SourceColor::new(color),
             state,
             detail: None,

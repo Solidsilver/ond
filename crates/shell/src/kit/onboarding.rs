@@ -429,6 +429,7 @@ mod tests {
             name: "Home server",
             kind: "Server",
             icon: Icon::Server,
+            logo: ServerKind::Navidrome,
             color: SourceColor::new(0),
             state: &ONLINE,
             detail: None,

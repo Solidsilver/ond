@@ -56,7 +56,7 @@
 //!   [`SwitcherPlace`]) and a menu to change it, which says what was picked
 //!   as a [`SourcePick`].
 //! - [`source_row`](mod@source_row): a source in Settings' Sources tab,
-//!   [`source_row`](fn@source_row) ([`SourceRow`]): its dot, name, kind and
+//!   [`source_row`](fn@source_row) ([`SourceRow`]): its dot, its server's logo, name, kind and
 //!   state, and a menu ([`SourceRowMenu`]) to rename it in place, recolour
 //!   it with the [`source_color_picker`], sync it, sign out or remove it,
 //!   which says what was chosen as a [`SourceRowEvent`].

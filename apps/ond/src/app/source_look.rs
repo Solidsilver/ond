@@ -131,6 +131,7 @@ impl Described {
             name: &self.name,
             kind: self.kind.name,
             icon: self.kind.icon,
+            logo: self.kind.logo,
             color: self.color,
             state: &self.state,
             detail: self.detail.as_deref(),
@@ -303,7 +304,7 @@ impl ViewCtx<'_> {
             .zip(&states)
             .map(|(m, state)| {
                 let kind = crate::source::Kind::of(m.kind);
-                kit::SourceInfo { id: m.id, name: &m.name, kind: kind.name, icon: kind.icon, color: m.color, state, detail: None }
+                kit::SourceInfo { id: m.id, name: &m.name, kind: kind.name, icon: kind.icon, logo: kind.logo, color: m.color, state, detail: None }
             })
             .collect();
         ui.add_space(4.0);

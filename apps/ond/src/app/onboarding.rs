@@ -90,6 +90,7 @@ impl OndApp {
                     name: host,
                     kind: KINDS[NAVIDROME].name,
                     icon: KINDS[NAVIDROME].icon,
+                    logo: KINDS[NAVIDROME].logo,
                     color: SourceColor::default(),
                     state: &SourceState::Online,
                     detail: None,

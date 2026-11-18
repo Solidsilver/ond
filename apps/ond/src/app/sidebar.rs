@@ -189,7 +189,8 @@ impl OndApp {
         let id = self.source_id();
         let (name, color) = self.source_look(&state);
         let kind = self.session.kind();
-        let sources = [kit::SourceInfo { id, name: &name, kind: kind.name, icon: kind.icon, color, state: &source_state, detail: Some(state.label()) }];
+        let sources =
+            [kit::SourceInfo { id, name: &name, kind: kind.name, icon: kind.icon, logo: kind.logo, color, state: &source_state, detail: Some(state.label()) }];
         let scope = Scope::only(id);
         let tooltip = state.tooltip(self.session.caps().network);
         let switcher = kit::SourceSwitcher {

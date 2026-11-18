@@ -75,6 +75,7 @@ impl RedeApp {
                     name,
                     kind: KINDS[AUDIOBOOKSHELF].name,
                     icon: KINDS[AUDIOBOOKSHELF].icon,
+                    logo: KINDS[AUDIOBOOKSHELF].logo,
                     color: *color,
                     state,
                     detail: None,

@@ -76,6 +76,9 @@ pub struct Kind {
     /// "Navidrome", "Music folder": a source's kind in Settings.
     pub name: &'static str,
     pub icon: crate::icons::Icon,
+    /// The server whose logo stands for it; a folder has none and shows
+    /// `icon`.
+    pub logo: shell::kit::ServerKind,
     /// The word for fetching what changed: "Sync now", "Rescan".
     pub sync: &'static str,
     /// A sync reads files on this computer: it's called a scan.
@@ -87,12 +90,22 @@ impl Kind {
     pub const fn of(kind: crate::settings::SourceKind) -> Self {
         use crate::settings::SourceKind;
         match kind {
-            SourceKind::Subsonic => {
-                Self { name: "Navidrome", icon: crate::icons::Icon::Disc, sync: "Sync now", scans: false, capabilities: Capabilities::subsonic() }
-            }
-            SourceKind::Local => {
-                Self { name: "Music folder", icon: crate::icons::Icon::Folder, sync: "Rescan", scans: true, capabilities: Capabilities::local() }
-            }
+            SourceKind::Subsonic => Self {
+                name: "Navidrome",
+                icon: crate::icons::Icon::Disc,
+                logo: shell::kit::ServerKind::Navidrome,
+                sync: "Sync now",
+                scans: false,
+                capabilities: Capabilities::subsonic(),
+            },
+            SourceKind::Local => Self {
+                name: "Music folder",
+                icon: crate::icons::Icon::Folder,
+                logo: shell::kit::ServerKind::LocalFolder,
+                sync: "Rescan",
+                scans: true,
+                capabilities: Capabilities::local(),
+            },
         }
     }
 }
