@@ -1,6 +1,6 @@
 # Rede: managing the server
 
-Status: planned, nothing built. Written 18 November 2026 for the next Rede beta. Claims about Audiobookshelf were checked against its source at 2.37.2; file references are to `server/` in that tree. Rede's overall plan is in [the design](design.md); the API Rede already uses is in [abs-api.md](abs-api.md).
+Status: stage 1 backend implemented; Overview UI and later stages planned. See [the backend handoff](admin-backend.md) for the integration API. Written 18 November 2026 for the next Rede beta. Claims about Audiobookshelf were checked against its source at 2.37.2; file references are to `server/` in that tree. Rede's overall plan is in [the design](design.md); the API Rede already uses is in [abs-api.md](abs-api.md).
 
 An Audiobookshelf admin today runs the server from its web page. This plan puts the day-to-day running of the server in Rede: what the server is doing now, its libraries, its users, its backups, its logs and its settings. It covers the server, not the books: editing metadata, matching, covers, chapters and uploads stay in the web page for now (see [Later](#later)).
 
