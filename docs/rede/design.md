@@ -20,7 +20,7 @@ Status: [first beta, for macOS and Linux](README.md). Local folders, several acc
 
 - Mobile. The ABS mobile apps are good; Rede is for the desktop.
 - Ebooks and read-along (EPUB with synced audio).
-- Managing files: Rede reads local folders in place. Editing metadata and chapters, importing and organising belong to ABS.
+- Managing files: Rede reads local folders in place. Editing metadata and chapters, importing and organising belong to ABS for now. Running the server itself (libraries, users, backups, logs, settings) is planned for admins; see [Managing the server](server.md).
 - Bit-perfect playback. Rede processes the signal anyway (speed, voice boost, silence removal).
 - A music mode. Music stays in Ond.
 
