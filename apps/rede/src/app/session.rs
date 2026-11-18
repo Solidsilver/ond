@@ -138,6 +138,11 @@ impl RedeApp {
         if *self.ui.nav.current() == super::Route::Stats {
             self.load_stats();
         }
+        // Back on the same account with the Server page shown: it reopens
+        // (once the account's rights are known, when they aren't yet).
+        if matches!(self.ui.nav.current(), super::Route::Server(_)) {
+            self.server_action(super::server::ServerAction::Open);
+        }
     }
 
     /// The sign-in failed. From the form: back to it, with the plain reason.

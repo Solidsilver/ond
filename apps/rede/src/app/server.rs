@@ -4,7 +4,9 @@
 //! `Close` on every exit (including navigation), `Refresh`, `Scan` or
 //! `CancelScan`. `Open` is idempotent. `State::admin` gates the Server place;
 //! `name` is the account's label, falling back to its address. Views ask the
-//! handle's capabilities rather than inspecting roles.
+//! handle's capabilities rather than inspecting roles. Navigation sends
+//! `Open` and `Close` (`RedeApp::travel`), so the view never does; the
+//! place's parts are `Section`s, drawn by `page` and `overview`.
 //!
 //! Each opening has a page generation in addition to the sign-in scope, so
 //! results queued before closing cannot land on a later opening. Closing,
@@ -29,7 +31,6 @@ use sources::admin::{Admin, Event, LibrarySummary, Listener, OnlineUser, Overvie
 use std::sync::Arc;
 use std::time::SystemTime;
 
-#[allow(dead_code, reason = "The Overview view is implemented separately.")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ServerAction {
     Open,
@@ -39,16 +40,43 @@ pub enum ServerAction {
     CancelScan(sources::LibraryId),
 }
 
+/// The parts of the Server place, in its picker's order. Libraries, Users,
+/// Backups, Logs and Settings join Overview in later stages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Section {
+    Overview,
+}
+
+impl Section {
+    pub const ALL: [Section; 1] = [Section::Overview];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Section::Overview => "Overview",
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct State {
     /// Presence gates the sidebar's Server entry; do not inspect account roles.
     pub admin: Option<Arc<dyn Admin>>,
     /// The account's server label (the address when it has no custom name).
-    #[allow(dead_code, reason = "The Overview view is implemented separately.")]
     pub name: String,
     pub open: bool,
     pub data: Data,
     pub(super) page: u64,
+}
+
+impl State {
+    /// What the sidebar and the page call the server: the account's name
+    /// for it, or its address without the scheme.
+    pub fn label(&self) -> &str {
+        match self.name.split_once("://") {
+            Some((_, rest)) => rest.trim_end_matches('/'),
+            None => &self.name,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -226,6 +254,9 @@ impl RedeApp {
                 self.server_action(ServerAction::Close);
             } else if checked && self.server.open {
                 self.start_server();
+            } else if matches!(self.ui.nav.current(), super::Route::Server(_)) {
+                // The page was shown before the rights were known.
+                self.server_action(ServerAction::Open);
             }
             return;
         }
@@ -257,5 +288,7 @@ impl RedeApp {
     }
 }
 
+mod overview;
+mod page;
 #[cfg(test)]
 mod tests;
