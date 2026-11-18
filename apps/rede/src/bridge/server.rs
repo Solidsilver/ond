@@ -16,6 +16,10 @@ pub struct ServerFailure {
 }
 
 impl ServerFailure {
+    fn stops_worker(&self) -> bool {
+        self.failure.is_network() || self.forbidden || self.signed_out
+    }
+
     pub fn local(message: &str) -> Self {
         Self { failure: Failure::Local(message.into()), forbidden: false, signed_out: false }
     }
@@ -128,6 +132,7 @@ enum Job {
 }
 
 async fn worker(this: Bridge, page: u64, admin: Arc<dyn Admin>, mut data: Data, mut commands: mpsc::Receiver<Command>) {
+    data.last_error = None;
     let mut events = match admin.events().await {
         Ok(events) => Some(events),
         Err(error) => {
@@ -135,6 +140,10 @@ async fn worker(this: Bridge, page: u64, admin: Arc<dyn Admin>, mut data: Data, 
             None
         }
     };
+    if data.last_error.as_ref().is_some_and(ServerFailure::stops_worker) {
+        this.server_data(page, &data, false, true);
+        return;
+    }
     let mut jobs = tokio::task::JoinSet::new();
     let mut refresh = true;
     let mut refreshing = false;
@@ -209,7 +218,7 @@ async fn worker(this: Bridge, page: u64, admin: Arc<dyn Admin>, mut data: Data, 
         if data != previous || sync {
             this.server_data(page, &data, sync, !data.visible_eq(&previous));
         }
-        if data.last_error.as_ref().is_some_and(|e| e.forbidden || e.signed_out) {
+        if data.last_error.as_ref().is_some_and(ServerFailure::stops_worker) {
             return;
         }
     }

@@ -208,7 +208,12 @@ impl RedeApp {
             let checked = error.is_none();
             self.server.admin = admin;
             if let Some(error) = error {
-                self.server.data.last_error = Some(error);
+                if error.failure.is_network() {
+                    self.server.data.last_error = None;
+                    self.show_failure(error.failure);
+                } else {
+                    self.server.data.last_error = Some(error);
+                }
             }
             if self.server.admin.is_none() {
                 self.server_action(ServerAction::Close);
@@ -227,6 +232,10 @@ impl RedeApp {
             if signed_out {
                 self.signed_out_and_say(crate::failure::SIGNED_OUT);
                 return;
+            }
+            if self.server.data.last_error.as_ref().is_some_and(|e| e.failure.is_network()) {
+                let error = self.server.data.last_error.take().expect("the network error was checked");
+                self.show_failure(error.failure);
             }
             if sync {
                 self.sync_after_changes();

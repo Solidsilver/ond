@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize};
 use testkit::{Deadline, wait_until};
 
 struct FakeAdmin {
+    fail: Option<&'static str>,
     events: Mutex<Option<mpsc::Receiver<sources::Result<Event>>>>,
     dropped: Arc<AtomicBool>,
 }
@@ -28,6 +29,9 @@ impl sources::admin::Events for FakeEvents {
 #[async_trait]
 impl Admin for FakeAdmin {
     async fn overview(&self) -> sources::Result<Overview> {
+        if self.fail == Some("snapshot") {
+            return Err(sources::Error::Network("down".into()));
+        }
         Ok(Overview::default())
     }
     async fn tasks(&self) -> sources::Result<Vec<Task>> {
@@ -39,7 +43,13 @@ impl Admin for FakeAdmin {
     async fn libraries_summary(&self) -> sources::Result<Vec<LibrarySummary>> {
         Ok(vec![])
     }
+    async fn scan(&self, _: &String, _: bool) -> sources::Result<()> {
+        Err(sources::Error::Network("down".into()))
+    }
     async fn events(&self) -> sources::Result<EventStream> {
+        if self.fail == Some("connect") {
+            return Err(sources::Error::Network("down".into()));
+        }
         Ok(Box::new(FakeEvents { rx: self.events.lock().unwrap().take().unwrap(), dropped: self.dropped.clone() }))
     }
 }
@@ -63,7 +73,7 @@ fn closing_or_ending_a_session_drops_the_stream_and_closed_pages_never_notify() 
         );
         let (events, incoming) = mpsc::channel(8);
         let dropped = Arc::new(AtomicBool::new(false));
-        let admin = Arc::new(FakeAdmin { events: Mutex::new(Some(incoming)), dropped: dropped.clone() });
+        let admin = Arc::new(FakeAdmin { fail: None, events: Mutex::new(Some(incoming)), dropped: dropped.clone() });
         bridge.open_server(admin, Data::default());
         let deadline = Deadline::new();
         loop {
@@ -91,4 +101,47 @@ fn forbidden_is_distinct_from_a_network_or_other_server_failure() {
     assert!(!forbidden.failure.is_network());
     assert!(!ServerFailure::from(sources::Error::Network("down".into())).forbidden);
     assert!(!ServerFailure::from(sources::Error::Server { status: 500, message: None }).forbidden);
+}
+
+#[test]
+fn network_failures_from_reads_writes_and_sockets_end_page_work() {
+    for stage in ["snapshot", "write", "socket", "connect"] {
+        let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let bridge = Bridge::new(
+            rt.handle().clone(),
+            tx,
+            Arc::new(|| {}),
+            Keeper::start(),
+            Arc::new(Paths { config_file: dir.path().join("settings.json"), shelves: dir.path().join("shelves"), art_cache: dir.path().join("art") }),
+        );
+        let (events, incoming) = mpsc::channel(8);
+        let dropped = Arc::new(AtomicBool::new(false));
+        let admin = Arc::new(FakeAdmin { fail: Some(stage), events: Mutex::new(Some(incoming)), dropped: dropped.clone() });
+        bridge.open_server(admin, Data::default());
+        let deadline = Deadline::new();
+        if matches!(stage, "write" | "socket") {
+            loop {
+                if matches!(rx.recv_timeout(deadline.left()).unwrap(), Msg::Server { event: ServerMsg::Data { data, .. }, .. } if data.last_refresh.is_some()) {
+                    break;
+                }
+            }
+            if stage == "write" {
+                assert!(bridge.scan_server("l".into(), false));
+            } else {
+                events.blocking_send(Err(sources::Error::Network("down".into()))).unwrap();
+            }
+        }
+        loop {
+            if matches!(rx.recv_timeout(deadline.left()).unwrap(), Msg::Server { event: ServerMsg::Data { data, .. }, .. } if data.last_error.as_ref().is_some_and(|e| e.failure.is_network()))
+            {
+                break;
+            }
+        }
+        wait_until("page work to stop after the network failure", || !bridge.refresh_server());
+        if stage != "connect" {
+            assert!(dropped.load(Ordering::Acquire));
+        }
+    }
 }

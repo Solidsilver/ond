@@ -452,6 +452,11 @@ impl RedeApp {
                 let reconnect_server = self.sync.offline;
                 self.sync.offline = false;
                 if reconnect_server {
+                    if self.server.admin.is_none()
+                        && let Some(source) = self.session.source.clone()
+                    {
+                        self.bridge.server_access(source);
+                    }
                     self.start_server();
                 }
                 self.sync.synced = Some(std::time::SystemTime::now());

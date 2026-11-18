@@ -150,3 +150,53 @@ fn a_pending_catch_up_sync_respects_the_servers_retry_delay() {
     assert!(app.sync.pending);
     assert!(app.sync.retry_at.is_some());
 }
+
+#[test]
+fn server_network_failures_use_connectivity_retries_and_stay_quiet_offline() {
+    use crate::failure::Failure;
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = fixture::app(&egui::Context::default(), dir.path(), 1);
+    app.server.open = true;
+    let data = Data { live: true, last_error: Some(sources::Error::Network("down".into()).into()), ..Default::default() };
+    app.server_message(Some(app.server.page), ServerMsg::Data { data: Box::new(data.clone()), sync: false });
+    assert!(app.sync.offline);
+    assert!(app.sync.retry_at.is_some());
+    assert!(!app.server.data.live);
+    assert!(app.server.data.last_error.is_none());
+    assert!(app.server.open);
+    let retry = app.sync.retry_at;
+    app.ui.notice = None;
+    app.server_message(Some(app.server.page), ServerMsg::Data { data: Box::new(data), sync: false });
+    assert_eq!(app.sync.retry_at, retry);
+    assert!(app.ui.notice.is_none());
+    assert!(app.server.data.last_error.is_none());
+    for failure in [Failure::Server("refused".into()), Failure::Local("not connected".into())] {
+        let data = Data { last_error: Some(ServerFailure { failure: failure.clone(), forbidden: false, signed_out: false }), ..Default::default() };
+        app.server_message(Some(app.server.page), ServerMsg::Data { data: Box::new(data), sync: false });
+        assert_eq!(app.server.data.last_error.as_ref().unwrap().failure, failure);
+    }
+}
+
+#[test]
+fn a_cold_offline_account_gets_its_admin_handle_only_after_reconnecting() {
+    use testkit::{Answer, JsonFake, wait_until};
+    let fake = JsonFake::start(|request| {
+        assert_eq!(request.path(), "/api/authorize");
+        Answer::ok(r#"{"user":{"id":"u","type":"admin"}}"#)
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = fixture::app(&egui::Context::default(), dir.path(), 1);
+    let client = abs::Client::new(fake.base(), abs::DeviceInfo::new("test", "0")).unwrap().with_tokens(abs::Tokens::new("a", "r"));
+    app.session.source = Some(Arc::new(sources::AbsSource::new(app.session.account.as_ref().unwrap().id, client, vec![])));
+    app.sync.offline = true;
+    assert!(app.server.admin.is_none());
+    app.sync_done(crate::sync::Outcome::Done(Default::default()));
+    wait_until("the recovered account's role", || {
+        while let Ok(message) = app.inbox.try_recv() {
+            app.handle(message);
+        }
+        app.server.admin.is_some()
+    });
+    assert!(!app.server.open);
+    assert_eq!(fake.count("/api/authorize"), 1);
+}
