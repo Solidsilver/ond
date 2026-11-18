@@ -98,3 +98,55 @@ fn offline_and_teardown_stop_live_work_and_retain_only_the_right_accounts_data()
     assert!(app.server.admin.is_none());
     assert!(app.server.data.tasks.is_empty());
 }
+
+#[test]
+fn scan_finishes_during_a_sync_coalesce_into_one_catch_up_pass() {
+    use std::sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use testkit::{Answer, Deadline, JsonFake, wait_until};
+    let (release, released) = std::sync::mpsc::channel();
+    let released = Mutex::new(released);
+    let calls = AtomicUsize::new(0);
+    let fake = JsonFake::start(move |request| {
+        assert_eq!(request.path(), "/api/libraries");
+        if calls.fetch_add(1, Ordering::AcqRel) == 0 {
+            released.lock().unwrap().recv_timeout(Deadline::new().left()).unwrap();
+        }
+        Answer::ok(r#"{"libraries":[]}"#)
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = fixture::app(&egui::Context::default(), dir.path(), 1);
+    let account = app.session.account.as_ref().unwrap().id;
+    let client = abs::Client::new(fake.base(), abs::DeviceInfo::new("test", "0")).unwrap().with_tokens(abs::Tokens::new("a", "r"));
+    app.session.source = Some(Arc::new(sources::AbsSource::new(account, client, vec![])));
+    app.server.open = true;
+    app.sync_now();
+    wait_until("the first sync to list libraries", || fake.count("/api/libraries") == 1);
+    for _ in 0..2 {
+        app.server_message(Some(app.server.page), ServerMsg::Data { data: Box::new(Data::default()), sync: true });
+    }
+    release.send(()).unwrap();
+    wait_until("both sync passes to finish", || {
+        while let Ok(message) = app.inbox.try_recv() {
+            app.handle(message);
+        }
+        !app.sync.running
+    });
+    assert_eq!(fake.count("/api/libraries"), 2);
+    assert!(!app.sync.pending);
+}
+
+#[test]
+fn a_pending_catch_up_sync_respects_the_servers_retry_delay() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = fixture::app(&egui::Context::default(), dir.path(), 1);
+    app.sync.running = true;
+    app.server.open = true;
+    app.server_message(Some(app.server.page), ServerMsg::Data { data: Box::new(Data::default()), sync: true });
+    app.sync_done(crate::sync::Outcome::Busy { retry_after: None });
+    assert!(!app.sync.running);
+    assert!(app.sync.pending);
+    assert!(app.sync.retry_at.is_some());
+}

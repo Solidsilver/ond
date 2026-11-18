@@ -411,6 +411,16 @@ impl RedeApp {
         }
     }
 
+    /// Server-side changes may arrive after the running sync listed its books.
+    /// Coalesce them into one catch-up pass without bypassing retry backoff.
+    pub(super) fn sync_after_changes(&mut self) {
+        if self.sync.running || self.sync.retry_at.is_some() {
+            self.sync.pending = true;
+        } else {
+            self.sync_now();
+        }
+    }
+
     /// Lists the libraries and writes what changed to the shelf. One sync runs
     /// at a time: a second asked for while one runs is dropped.
     pub(super) fn sync_now(&mut self) {
@@ -421,6 +431,7 @@ impl RedeApp {
         if let Some(listening) = &self.listening {
             listening.send(crate::listening::Request::Reconcile);
         }
+        self.sync.pending = false;
         self.sync.running = true;
         self.sync.applied = 0;
         self.sync.last = Some(Instant::now());
@@ -473,6 +484,9 @@ impl RedeApp {
             }
         }
         self.download_connectivity();
+        if self.sync.pending && self.sync.retry_at.is_none() && !self.sync.offline {
+            self.sync_now();
+        }
     }
 
     /// Tries again in `wait`, drawing the window once when the time comes

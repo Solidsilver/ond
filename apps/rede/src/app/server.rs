@@ -229,7 +229,7 @@ impl RedeApp {
                 return;
             }
             if sync {
-                self.sync_now();
+                self.sync_after_changes();
             }
             if forbidden {
                 self.stop_server();
