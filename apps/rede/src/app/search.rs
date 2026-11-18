@@ -208,8 +208,11 @@ impl BookIndex {
         // Filter before the scorer's literal-first pass, so a stronger match
         // outside the choice cannot suppress its fuzzy fallback.
         let mut found = scored_where(&q, &self.book_hay, matcher, |i| self.included[i], |_| 0);
+        // The hint offers to widen the search, so it counts only books that
+        // contain what was typed; a scattered fuzzy match would promise
+        // results the reader wouldn't recognise as matches.
         let mut other = scored_where(&q, &self.book_hay, matcher, |i| !self.included[i], |_| 0);
-        let other_floor = other.first().map_or(0, |s| s.rank.tier.min(2));
+        let other_floor = other.first().map_or(1, |s| s.rank.tier.clamp(1, 2));
         other.retain(|s| s.rank.tier >= other_floor);
         // People and series with more books win ties.
         let mut names: [Vec<Scored>; 3] = std::array::from_fn(|k| scored(&q, &self.name_hay[k], matcher, |i| self.names[k][i].books as i64));

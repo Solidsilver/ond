@@ -2492,6 +2492,7 @@ fn the_palette_shows_a_library_and_its_other_matches_widen_to_all() {
     type_in_palette(&mut h, "show");
     assert!(h.query_by_label("Show library: Kids").is_none());
     h.get_by_label("Show all libraries");
+    assert!(h.query_by_label_contains("more in other libraries").is_none(), "letters scattered through other books' titles aren't matches to offer");
     // Le Guin has three books: Kids holds two of them.
     for _ in 0.."show".len() {
         h.key_press(egui::Key::Backspace);
