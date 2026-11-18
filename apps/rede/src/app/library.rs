@@ -86,7 +86,6 @@ pub struct Books {
     descriptions: Memo<(String, String), Vec<shell::rich::Block>>,
     /// What the palette searches, per library version.
     index: Memo<LibraryKey, super::search::BookIndex>,
-    #[cfg_attr(not(test), expect(dead_code, reason = "The library picker UI will consume this data API."))]
     counts: Memo<u64, HashMap<LibraryId, usize>>,
     /// Each book's download, and the Downloads page's rows, per library
     /// version and downloads version.
@@ -255,7 +254,6 @@ impl Books {
 
     /// Counts from the in-memory listing, once per books version. Missing
     /// ids have zero books; use the account's book libraries for picker rows.
-    #[cfg_attr(not(test), expect(dead_code, reason = "The library picker UI will consume this data API."))]
     pub fn library_counts(&mut self) -> Arc<HashMap<LibraryId, usize>> {
         let books = &self.all;
         self.counts.get(self.version, || {

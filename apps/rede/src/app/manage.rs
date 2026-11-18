@@ -22,7 +22,7 @@ use shell::kit::OnboardingStep;
 pub enum SourceAction {
     Rename(AccountId, String),
     Color(AccountId, SourceColor),
-    #[cfg_attr(not(test), expect(dead_code, reason = "The library picker UI will consume this data API."))]
+    /// Show one library of the account, or all of them (`None`).
     ShownLibrary(AccountId, Option<sources::LibraryId>),
     /// Ask before signing out of an account that isn't in view.
     AskSignOut(AccountId),
