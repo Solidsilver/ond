@@ -25,11 +25,12 @@ An Audiobookshelf admin today runs the server from its web page. This plan puts 
 | | |
 |---|---|
 | Who sees it | Gated per capability, not per role. Audiobookshelf allows these jobs to root and admin users only (`isAdminOrUp` in each controller), so in practice it's admins; the app asks the source what this account may do rather than checking for "admin" itself. |
-| Where it lives | A **Server** place in the sidebar, under the account's other places, present only when the account in view may manage something. Also **Manage server…** in the source switcher's menu and the account's row in Settings › Sources. Rede's Settings stays about Rede. |
+| Where it lives | A **Server** entry in the sidebar, under the account's other places, present only when the account in view is on a kind of server Rede can manage and may manage something there. It's labelled with the server's name and drawn with that server's logo (see [Server logos](#server-logos)), so it reads as "this server" rather than a generic admin page, and a Jellyfin server later gets its own logo in the same place. Also **Manage server…** in the source switcher's menu and the account's row in Settings › Sources. Rede's Settings stays about Rede. |
 | Online only | Nothing here is queued for later. Changing a server from stale data overwrites someone else's change, so every write needs a connection and reports saved or failed at once. Offline, the place shows what it last saw, dimmed, with "Needs a connection". |
-| Live updates | Audiobookshelf's socket.io connection, authenticated with the access token. Polling is the fallback while it's down. |
+| Live updates | For the Server page only: Audiobookshelf's socket.io connection, authenticated with the access token, with polling as the fallback while it's down. Rede doesn't speak the socket today (`AbsSource` reports `live_updates: false`; "connected" in the sidebar means the server answers over HTTP). Books still change through sync, as now: when something here changes books (a scan finishes, a library is deleted, a backup is restored), Rede syncs that account. |
 | Models | Server-independent types in `sources::admin`; the Audiobookshelf mapping lives in `AbsSource`. Users, libraries, tasks, backups and logs are typed, because every server has them. Server settings and per-library options are *described* by the source (key, label, help, kind, value, section) and drawn by the app, because no two servers share them. |
 | Destructive actions | A confirming sheet that names the thing, the count, and what stays. Restoring a backup and deleting a library also ask for the name to be typed: both are irreversible and both hit every user. |
+| Server logos | The [selfh.st icons](https://selfh.st/icons/) (CC BY 4.0): Audiobookshelf, Navidrome, Jellyfin, Plex and Emby are all there, in colour and in light and dark one-colour versions. Bundled, never fetched: no request to a CDN at runtime, works offline, and nothing tells a third party which servers someone runs. |
 | Undo | Settings and library options: the toast offers Undo, which writes the previous values back. Creating a user offers Undo (deletes them). Deletions have no undo; that's what the confirmation is for. |
 
 ## The screens
@@ -140,9 +141,23 @@ fn admin(&self) -> Option<Arc<dyn Admin>> { None }
 - The socket runs only while the Server place is open or a task the user started is running, and stops on sign-out, account switch and Work Offline, as scoped work does. Its events repaint only when they change what's on screen. With the page closed, the sidebar's Server entry shows a dot for a running task or something needing attention, from the last poll.
 - After a scan finishes or a backup is restored, the account syncs, so the library the user sees catches up without waiting for the next sync.
 
+### Server logos
+
+The logos come from [selfh.st/icons](https://github.com/selfhst/icons), under CC BY 4.0, which asks for credit and a link to the licence. They go in `crates/shell/assets/servers/` with the licence beside them, credited in both apps' About and in the README. The SVGs are turned into PNGs once, when they're added (16, 32 and 64 pt at 1× and 2×), and the PNGs are committed, so the apps need no SVG renderer: `image` already reads PNG. The logos only ever name the server someone is connected to; they're never part of Ond's or Rede's own look.
+
+Where they appear, in both apps through `kit::server_logo(kind, style)`:
+
+- **The sidebar's Server entry** (Rede now; Ond when it can manage a server): the one-colour version in the sidebar's icon colour, so it sits with the other places' icons. The light or dark file is picked by theme.
+- **Onboarding**: the kind tiles ("Where are your books?" / "Where's your music?") show the colour logos, with Ond's Jellyfin and Plex tiles marked as coming later. This is the biggest win: people recognise a logo faster than a name.
+- **Settings › Sources** rows and the source switcher's menu: the colour logo, small, beside the source's dot. The dot stays: it's the source's colour, the logo is its kind.
+
+A kind without a logo (a plain OpenSubsonic server, a local folder) keeps the icon it has now.
+
 ### The kit (`crates/shell::kit`)
 
 New shared widgets, since Ond will want the same screens for a Navidrome or Jellyfin server later:
+
+- `kit::server_logo`: a kind's logo, colour or one-colour for the theme, at the sizes above.
 
 - `kit::described_setting`: draws one described setting with the form kit, including its lock when managed.
 - `kit::schedule_field`: presets plus a cron expression, with the next run spelled out ("Next: tomorrow at 3:00").
@@ -155,7 +170,7 @@ New shared widgets, since Ond will want the same screens for a Navidrome or Jell
 
 Each stage is a backend part (Codex Sol) and a UI part (Opus through Claude Code), reviewed by Claude, as before. Each is shippable on its own.
 
-1. **Overview.** `abs::admin` read routes, `abs::realtime`, `sources::admin` with `AbsSource`'s implementation, `Source::admin`. The Server place with Overview (running tasks with Cancel, listening now, needs attention) and Scan per library. Done when an admin sees a scan start, run and finish live, and a non-admin account has no Server place.
+1. **Overview.** Server logos in the kit, onboarding and Sources rows (both apps); `abs::admin` read routes, `abs::realtime`, `sources::admin` with `AbsSource`'s implementation, `Source::admin`. The Server place with Overview (running tasks with Cancel, listening now, needs attention) and Scan per library. Done when an admin sees a scan start, run and finish live, and a non-admin account has no Server place.
 2. **Libraries.** Create, edit, reorder and delete, the folder browser, described options, the schedule field, Remove items with issues. Done when a library can be made from a new folder on the server, scanned and deleted without the web page.
 3. **Users.** The list, the user sheet with permissions, library and tag access, OpenID unlink, per-user listening. Done when a new family member can be given an account limited to one library.
 4. **Backups, logs and settings.** Backups with download and restore, the live log, server settings with Undo. Done when an admin can back up, restore and read the logs of a test server without the web page.
@@ -166,9 +181,4 @@ Testing: every route against `JsonFake`, with payloads taken from a 2.37 server;
 
 ## Later
 
-In rough order: editing books (the metadata form, matching with a field-by-field diff, covers, a chapter editor that uses Rede's player and snaps marks to silences, bulk edits across many books), uploads, a "needs attention" list for books (no cover, no ASIN, no chapters, likely duplicates), live library updates for every account from the socket's item events, Jellyfin's admin through the same screens, and the settings left out above.
-
-## Open questions
-
-- Should the item events (`item_added`, `item_updated`, `item_removed`) update every Rede user's library live, admin or not, once the socket exists? It's cheap after stage 1, and would make syncs mostly unnecessary while connected.
-- Does Overview belong in the sidebar for admins as the first place (above Home), or stay under the account's places?
+In rough order: editing books (the metadata form, matching with a field-by-field diff, covers, a chapter editor that uses Rede's player and snaps marks to silences, bulk edits across many books), uploads, a "needs attention" list for books (no cover, no ASIN, no chapters, likely duplicates), Jellyfin's admin through the same screens, and the settings left out above.
