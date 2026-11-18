@@ -1,6 +1,27 @@
-//! State and actions for the future Server view. No drawing happens here.
-//! The view reads State through ViewCtx and opens/closes its worker explicitly.
-//! A page generation rejects already-queued results after closing or reopening.
+//! State and actions for the Server view; drawing belongs to the view.
+//!
+//! Views read `ViewCtx::server` and push `Action::Server`: `Open` on entry,
+//! `Close` on every exit (including navigation), `Refresh`, `Scan` or
+//! `CancelScan`. `Open` is idempotent. `State::admin` gates the Server place;
+//! `name` is the account's label, falling back to its address. Views ask the
+//! handle's capabilities rather than inspecting roles.
+//!
+//! Each opening has a page generation in addition to the sign-in scope, so
+//! results queued before closing cannot land on a later opening. Closing,
+//! sign-out and account switch abort the page's HTTP jobs and live stream.
+//! `sync.offline` suspends the worker; a successful sync resumes an open page.
+//! Network failures use the app's connectivity/retry path and are removed
+//! from the page's error state while offline. Server and Local failures stay
+//! visible. A 403 rechecks rights; refused credentials use normal sign-in.
+//!
+//! `Data` retains overview, tasks, listeners, online users, library summaries
+//! and the last successful refresh time. An unchanged refresh records its
+//! time without requesting a frame. Finished tasks stay for the account
+//! session, including across page reopenings. A task disappearing during a
+//! disconnect has an unknown outcome (`is_finished` with no `finished` stamp).
+//! Scan finishes, library changes and backup restores request a catch-up
+//! sync; requests during another sync coalesce and respect retry backoff.
+//! User-offline events re-read online users because ABS emits them per socket.
 
 use super::RedeApp;
 use crate::bridge::{ServerFailure, ServerMsg};

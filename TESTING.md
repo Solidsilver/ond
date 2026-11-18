@@ -509,8 +509,9 @@ client; the automated fake-server tests cannot check its scanner or devices.
   and the rotated refresh token survives restarting Rede. Inspect verbose logs
   and the WebSocket URL: no token appears in either.
 - [ ] Disconnect the server while the page is open, restore it, and verify
-  reconnect restores live tasks/listeners. With WebSockets blocked, Refresh
-  and the capped fallback polls still load Overview over HTTP.
+  reconnect restores live tasks/listeners. With WebSockets blocked, verify
+  the account goes offline and page work stops rather than continuing to poll.
+  Unblock the socket and verify a successful retry sync restores the live page.
 - [ ] Close Server: the socket closes and there are no further page polls or
   repaints. Repeat with sign-out and account switch. A network failure marks
   the account offline and stops the socket; a successful retry sync reconnects

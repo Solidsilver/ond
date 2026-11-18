@@ -1,7 +1,22 @@
 //! Server administration in the app's units, independent of a server API.
-//! Only Overview is supported here; capabilities describe actions the source
-//! actually implements. An event stream owns the live connection: drop it
-//! when the Server page closes. Writes are online-only and never replayed.
+//!
+//! Only Overview is supported here. `Admin` offers overview, tasks, listeners,
+//! library summaries, scan, cancel and events, each with a NotSupported
+//! default. Capabilities describe actions the source actually implements;
+//! no ABS type or account role belongs in the trait's surface. Timestamps are
+//! `Stamp`, positions and durations are `Position`, and ids are source-local.
+//!
+//! `Source::admin` defaults to None and gates the place itself;
+//! `Source::refresh_admin` rechecks rights after resume or refusal. ABS grants
+//! a handle only to root/admin. Its cached role lives in memory: a cold start
+//! offline has no handle until authorization succeeds after reconnecting.
+//! `Capabilities::live_updates` stays false: book changes use normal sync.
+//!
+//! An event stream owns the live connection: drop it when the Server page
+//! closes. Writes are online-only and never replayed. Task progress is a 0–1
+//! fraction, absent for library scans. Log controls and events remain in the
+//! ABS transport for the later Logs stage. Overview exposes watcher and
+//! automatic-backup enablement; backup age needs the later backup-list route.
 
 use crate::{Library, LibraryId, Position, Result, Stamp};
 use async_trait::async_trait;

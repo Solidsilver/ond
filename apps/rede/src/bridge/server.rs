@@ -1,6 +1,23 @@
 //! One abortable worker owns a Server page's reads, writes and live stream.
-//! It has both the sign-in scope and a page generation, so closing a page
-//! cancels its requests without ending the account's listening session.
+//!
+//! `server_access` rechecks account rights without opening a socket.
+//! `open_server(admin, data)` returns a page generation; `close_server`
+//! invalidates it and aborts the worker. `refresh_server`, `scan_server` and
+//! `cancel_server_scan` submit commands only to a running worker and report
+//! whether they were accepted. Views use Actions instead of these methods.
+//!
+//! Messages have both the sign-in scope and page generation, so closing a
+//! page cancels its requests without ending the account's listening session.
+//! The stream and HTTP jobs run concurrently; a revision prevents a stale
+//! HTTP snapshot from overwriting a newer event. Writes never wait for a
+//! future connection. Without live events, reads fall back to a 30-second
+//! poll, capped at eight failed reads. A quiet live page does not poll.
+//!
+//! Network failures end page work and reach the app's existing connectivity
+//! path through `ServerFailure`; sync's probe and retry restore the worker.
+//! `forbidden` preserves HTTP 403 for a rights recheck, and `signed_out`
+//! preserves refused credentials. Only changes to visible data or a requested
+//! book sync notify the UI; timestamp-only updates are queued without a frame.
 
 use super::*;
 use crate::app::server::{Data, Snapshot};

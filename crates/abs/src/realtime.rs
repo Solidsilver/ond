@@ -1,11 +1,21 @@
-//! The Server page's Engine.IO v4 / socket.io default namespace, over a
-//! direct WebSocket. rust_socketio 0.6 requires reqwest 0.12, so this small
-//! transport shares Tokio and TLS with the HTTP client instead.
+//! The Server page's Engine.IO v4 / socket.io default namespace over a
+//! direct WebSocket, including any configured reverse-proxy base path.
+//! rust_socketio 0.6 requires reqwest 0.12, so this small transport uses
+//! tokio-tungstenite on the existing Tokio runtime instead.
+//!
+//! `Connection` owns a bounded typed event receiver and worker. Its `commands`
+//! sender supports CancelScan, SetLogListener and RemoveLogListener without
+//! keeping the worker alive. Commands while disconnected fail immediately;
+//! they are never queued for a later connection. Unknown events are ignored.
+//!
+//! Authentication sends an `auth` frame with the access token, then waits for
+//! `init` or `auth_failed`. The exact ABS message `Token expired` uses the HTTP
+//! client's single-flight refresh and reauthenticates the same socket. Tokens
+//! never enter the URL. Reconnect backoff is capped from 250 ms to 30 s.
 //!
 //! Dropping the connection aborts its worker, including reconnect sleeps and
-//! refresh requests. Commands are never queued for a later connection. Raw
-//! transport logging is disabled on the worker: tungstenite's trace logs
-//! include frame payloads, and `auth` carries credentials.
+//! refresh requests. Raw transport logging is disabled on the worker because
+//! tungstenite's trace logs include frame payloads and `auth` carries secrets.
 
 use std::sync::{
     Arc,
