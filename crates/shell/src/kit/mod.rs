@@ -27,6 +27,9 @@
 //!   quieter one, either able to say it's waiting), the [`or_divider`]
 //!   between two ways in, a [`notice`] to read, and a [`folder_list`] (the
 //!   folders a source reads, each with a ×, and Choose folder…).
+//! - [`logos`]: [`server_logo`], the bundled logo of the server a source
+//!   is on ([`ServerKind`]), in colour or one colour for the theme
+//!   ([`LogoStyle`]), and About's [`logo_credit`] for them.
 //! - [`rows`]: a [`group`] of [`setting`]s (or [`row_with`] and its
 //!   [`Head`]), hairlines between them ([`divider`]), [`managed`] to lock
 //!   one; [`kv_section`], [`kv_row`] and [`kv_text`] (a label and its value,
@@ -111,6 +114,7 @@ pub mod controls;
 pub mod covers;
 pub mod download;
 pub mod form;
+pub mod logos;
 pub mod menus;
 pub mod nav;
 pub mod onboarding;
@@ -131,6 +135,7 @@ pub use controls::*;
 pub use covers::*;
 pub use download::*;
 pub use form::*;
+pub use logos::*;
 pub use menus::*;
 pub use nav::*;
 pub use onboarding::*;
