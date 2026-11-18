@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize};
 use testkit::{Deadline, wait_until};
 
 struct FakeAdmin {
+    reads: AtomicUsize,
     fail: Option<&'static str>,
     events: Mutex<Option<mpsc::Receiver<sources::Result<Event>>>>,
     dropped: Arc<AtomicBool>,
@@ -29,6 +30,7 @@ impl sources::admin::Events for FakeEvents {
 #[async_trait]
 impl Admin for FakeAdmin {
     async fn overview(&self) -> sources::Result<Overview> {
+        self.reads.fetch_add(1, Ordering::AcqRel);
         if self.fail == Some("snapshot") {
             return Err(sources::Error::Network("down".into()));
         }
@@ -73,7 +75,7 @@ fn closing_or_ending_a_session_drops_the_stream_and_closed_pages_never_notify() 
         );
         let (events, incoming) = mpsc::channel(8);
         let dropped = Arc::new(AtomicBool::new(false));
-        let admin = Arc::new(FakeAdmin { fail: None, events: Mutex::new(Some(incoming)), dropped: dropped.clone() });
+        let admin = Arc::new(FakeAdmin { reads: AtomicUsize::new(0), fail: None, events: Mutex::new(Some(incoming)), dropped: dropped.clone() });
         bridge.open_server(admin, Data::default());
         let deadline = Deadline::new();
         loop {
@@ -118,7 +120,7 @@ fn network_failures_from_reads_writes_and_sockets_end_page_work() {
         );
         let (events, incoming) = mpsc::channel(8);
         let dropped = Arc::new(AtomicBool::new(false));
-        let admin = Arc::new(FakeAdmin { fail: Some(stage), events: Mutex::new(Some(incoming)), dropped: dropped.clone() });
+        let admin = Arc::new(FakeAdmin { reads: AtomicUsize::new(0), fail: Some(stage), events: Mutex::new(Some(incoming)), dropped: dropped.clone() });
         bridge.open_server(admin, Data::default());
         let deadline = Deadline::new();
         if matches!(stage, "write" | "socket") {
@@ -144,4 +146,35 @@ fn network_failures_from_reads_writes_and_sockets_end_page_work() {
             assert!(dropped.load(Ordering::Acquire));
         }
     }
+}
+
+#[test]
+fn library_changes_request_an_account_sync_and_refresh_the_summaries() {
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let bridge = Bridge::new(
+        rt.handle().clone(),
+        tx,
+        Arc::new(|| {}),
+        Keeper::start(),
+        Arc::new(Paths { config_file: dir.path().join("settings.json"), shelves: dir.path().join("shelves"), art_cache: dir.path().join("art") }),
+    );
+    let (events, incoming) = mpsc::channel(8);
+    let admin = Arc::new(FakeAdmin { reads: AtomicUsize::new(0), fail: None, events: Mutex::new(Some(incoming)), dropped: Arc::new(AtomicBool::new(false)) });
+    bridge.open_server(admin.clone(), Data::default());
+    let deadline = Deadline::new();
+    loop {
+        if matches!(rx.recv_timeout(deadline.left()).unwrap(), Msg::Server { event: ServerMsg::Data { data, .. }, .. } if data.last_refresh.is_some()) {
+            break;
+        }
+    }
+    events.blocking_send(Ok(Event::LibrariesChanged)).unwrap();
+    loop {
+        if matches!(rx.recv_timeout(deadline.left()).unwrap(), Msg::Server { event: ServerMsg::Data { sync: true, .. }, .. }) {
+            break;
+        }
+    }
+    wait_until("the library summaries to refresh", || admin.reads.load(Ordering::Acquire) >= 2);
+    bridge.close_server();
 }

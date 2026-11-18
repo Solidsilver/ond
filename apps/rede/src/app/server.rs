@@ -122,8 +122,8 @@ impl Data {
                 }
             }
             // Offline is per socket, not per user; the worker re-reads the list.
-            Event::UserOffline(_) | Event::LibrariesChanged => {}
-            Event::BackupApplied => return true,
+            Event::UserOffline(_) => {}
+            Event::LibrariesChanged | Event::BackupApplied => return true,
         }
         false
     }
