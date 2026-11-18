@@ -512,6 +512,6 @@ client; the automated fake-server tests cannot check its scanner or devices.
   reconnect restores live tasks/listeners. With WebSockets blocked, Refresh
   and the capped fallback polls still load Overview over HTTP.
 - [ ] Close Server: the socket closes and there are no further page polls or
-  repaints. Repeat with sign-out, account switch and Work Offline using the
-  `ServerAction::WorkOffline` connectivity hook. Going online while still on
-  Server reconnects; the last-seen timestamp remains visible while offline.
+  repaints. Repeat with sign-out and account switch. A network failure marks
+  the account offline and stops the socket; a successful retry sync reconnects
+  while Server remains open. The last-seen timestamp remains visible offline.

@@ -89,9 +89,9 @@ fn offline_and_teardown_stop_live_work_and_retain_only_the_right_accounts_data()
     app.server.open = true;
     app.server.data.live = true;
     app.server.data.tasks.push(scan("t"));
-    app.server_action(ServerAction::WorkOffline(true));
+    app.show_failure(crate::failure::Failure::Network("down".into()));
     assert!(!app.server.data.live);
-    assert!(app.server.open && app.server.work_offline);
+    assert!(app.server.open && app.sync.offline);
     assert_eq!(app.server.data.tasks.len(), 1);
     app.teardown_session();
     assert!(!app.server.open);

@@ -14,13 +14,8 @@ pub enum ServerAction {
     Open,
     Close,
     Refresh,
-    Scan {
-        library: sources::LibraryId,
-        full: bool,
-    },
+    Scan { library: sources::LibraryId, full: bool },
     CancelScan(sources::LibraryId),
-    /// Connectivity hook for Work Offline. Last-seen data remains readable.
-    WorkOffline(bool),
 }
 
 #[derive(Default)]
@@ -31,7 +26,6 @@ pub struct State {
     #[allow(dead_code, reason = "The Overview view is implemented separately.")]
     pub name: String,
     pub open: bool,
-    pub work_offline: bool,
     pub data: Data,
     pub(super) page: u64,
 }
@@ -159,7 +153,7 @@ impl RedeApp {
                 }
             }
             ServerAction::Scan { library, full } => {
-                if self.server.open && !self.server.work_offline && !self.sync.offline {
+                if self.server.open && !self.sync.offline {
                     if !self.bridge.scan_server(library, full) {
                         self.server.data.last_error = Some(ServerFailure::local("The server request could not be started"));
                     }
@@ -176,19 +170,11 @@ impl RedeApp {
                     self.server.data.last_error = Some(ServerFailure::local("Needs a live connection"));
                 }
             }
-            ServerAction::WorkOffline(offline) => {
-                self.server.work_offline = offline;
-                if offline {
-                    self.stop_server();
-                } else {
-                    self.start_server();
-                }
-            }
         }
     }
 
     pub(super) fn start_server(&mut self) {
-        if !self.server.open || self.server.work_offline || self.sync.offline {
+        if !self.server.open || self.sync.offline {
             return;
         }
         if let Some(admin) = self.server.admin.clone() {
