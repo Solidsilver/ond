@@ -84,6 +84,7 @@ mod prefs_view;
 mod progress;
 mod search;
 mod series;
+pub(crate) mod server;
 mod session;
 mod settings_page;
 mod sheets;
@@ -147,6 +148,10 @@ impl Drop for AppRuntime {
 /// is drawn. Changes that belong to one part of the app are grouped under it
 /// ([`PrefsAction`]), and that part's module applies them.
 pub enum Action {
+    Server(server::ServerAction),
+    /// Manage server…, from a menu: Settings or the palette closed, and the
+    /// Server place's Overview in the full window.
+    ManageServer,
     Go(Route),
     Back,
     Forward,
@@ -273,6 +278,7 @@ pub struct RedeApp {
 
     /// Who's signed in, and what their shelf is.
     session: Session,
+    pub server: server::State,
     login: Option<LoginForm>,
     /// Where the first-run sheet is, while it's up (first run, or after
     /// signing out).
@@ -394,6 +400,7 @@ impl RedeApp {
             shown,
             art,
             session: Session { connecting, ..Session::default() },
+            server: Default::default(),
             login,
             onboarding,
             openid: Default::default(),
@@ -432,6 +439,8 @@ impl RedeApp {
     /// sign-out are dropped: they belong to an account nobody is using.
     fn handle(&mut self, msg: impl Into<Msg>) {
         match msg.into() {
+            Msg::Server { session, page, event } if session == self.bridge.session() => self.server_message(page, event),
+            Msg::Server { .. } => {}
             Msg::Update(msg) => self.update_message(msg),
             Msg::Offline { session, event } if session == self.bridge.session() => self.download_event(event),
             Msg::Offline { .. } => {}
@@ -512,6 +521,7 @@ impl RedeApp {
         if e.is_network() {
             let offline = self.sync.offline;
             self.sync.offline = true;
+            self.stop_server();
             self.download_connectivity();
             if self.sync.retry_at.is_none() {
                 let wait = Duration::from_secs(30);
@@ -537,18 +547,17 @@ impl RedeApp {
     /// action never asks for another one later, it applies it at once.
     fn apply(&mut self, action: Action) {
         match action {
+            Action::Server(action) => self.server_action(action),
+            Action::ManageServer => {
+                self.ui.palette = None;
+                self.sheet = None;
+                self.set_mode(crate::window::Mode::Full);
+                self.go(Route::Server(server::Section::Overview));
+            }
             Action::Go(route) => self.go(route),
             Action::Back => self.back(),
-            Action::Forward => {
-                self.ui.landing = false;
-                self.ui.nav.forward();
-                self.on_arrive();
-            }
-            Action::BackBy(steps) => {
-                self.ui.landing = false;
-                self.ui.nav.back_by(steps);
-                self.on_arrive();
-            }
+            Action::Forward => self.travel(Nav::forward),
+            Action::BackBy(steps) => self.travel(|nav| nav.back_by(steps)),
             Action::SignIn => self.sign_in(),
             Action::CheckServer => self.check_server(),
             Action::OpenId => self.begin_openid(),
@@ -750,14 +759,27 @@ impl RedeApp {
     }
 
     fn go(&mut self, route: Route) {
-        self.ui.landing = false;
-        self.ui.nav.go(route);
-        self.on_arrive();
+        self.travel(|nav| nav.go(route));
     }
 
     fn back(&mut self) {
+        self.travel(Nav::back);
+    }
+
+    /// Every move the user makes goes through here: the window stops
+    /// looking for a page to land on, and the place left and the place
+    /// reached hear of it. The Server page's live work runs only while it's
+    /// the page shown, so leaving it by any route closes it.
+    fn travel(&mut self, step: impl FnOnce(&mut Nav)) {
         self.ui.landing = false;
-        self.ui.nav.back();
+        let from = self.ui.nav.current().clone();
+        step(&mut self.ui.nav);
+        let here = matches!(self.ui.nav.current(), Route::Server(_));
+        match (matches!(from, Route::Server(_)), here) {
+            (true, false) => self.server_action(server::ServerAction::Close),
+            (false, true) => self.server_action(server::ServerAction::Open),
+            _ => {}
+        }
         self.on_arrive();
     }
 
@@ -899,6 +921,7 @@ impl RedeApp {
                                 let name = name.clone();
                                 self.view().series_page(ui, &name);
                             }
+                            Route::Server(section) => self.view().server_page(ui, *section),
                         }
                         // Floats over the foot of the page.
                         self.view().sleep_notice(ui, within);

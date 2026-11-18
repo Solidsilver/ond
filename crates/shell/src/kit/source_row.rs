@@ -1,10 +1,10 @@
 //! A source as Settings' Sources tab lists it: [`source_row`], its dot,
-//! name and kind over its state and the app's line about it, and a menu of
+//! its server's logo, name and kind over its state and the app's line about it, and a menu of
 //! what can be done to it (rename it in place, change its colour with the
-//! [`source_color_picker`], sync it, sign out, remove it). The app says
-//! which of these apply in a [`SourceRowMenu`], and gets back what was
-//! chosen as a [`SourceRowEvent`]; asking before signing out or removing,
-//! and doing either, are the app's.
+//! [`source_color_picker`], sync it, manage its server, sign out, remove
+//! it). The app says which of these apply in a [`SourceRowMenu`], and gets
+//! back what was chosen as a [`SourceRowEvent`]; asking before signing out
+//! or removing, and doing either, are the app's.
 //!
 //! A source set outside the app (Ond's managed.json) is `locked`: the row
 //! carries the app's words for why, as a managed setting's row does, and
@@ -17,7 +17,7 @@
 use super::focus_ring;
 use super::menus::{POPOVER_PAD, menu_row, popover_at, popover_rule};
 use super::rows::{ROW_PAD, divider};
-use super::sources::{Glyph, SourceInfo, dot_color, forget_spin, glyph, source_dot, spins};
+use super::sources::{Glyph, KIND_MARK, SourceInfo, dot_color, forget_spin, glyph, kind_mark, source_dot, spins};
 use super::text::elide;
 use crate::icons::{self, Icon};
 use crate::theme::{self, Tokens};
@@ -32,6 +32,9 @@ pub struct SourceRowMenu<'a> {
     /// The app's word for fetching what changed ("Sync now", "Rescan"), or
     /// `None` when it can't now.
     pub sync: Option<&'a str>,
+    /// The app's words for managing the server the source is on ("Manage
+    /// server…"), when this account may.
+    pub manage: Option<&'a str>,
     pub sign_out: bool,
     pub remove: bool,
 }
@@ -55,6 +58,8 @@ pub enum SourceRowEvent {
     Rename(String),
     Color(SourceColor),
     Sync,
+    /// The app's page for managing the source's server.
+    Manage,
     /// Sign out…: the app asks first.
     SignOut,
     /// Remove…: the app asks first, and says what goes with it.
@@ -65,8 +70,10 @@ pub enum SourceRowEvent {
 const ROW_H: f32 = 34.0 + 2.0 * ROW_PAD;
 /// Where the dot sits, from the row's left edge.
 const DOT_X: f32 = 6.0;
-/// Where the text starts.
-const TEXT_X: f32 = 20.0;
+/// Where the source's kind (its server's logo) sits, past the dot.
+const MARK_X: f32 = 14.0;
+/// Where the text starts, past the kind.
+const TEXT_X: f32 = MARK_X + KIND_MARK + 7.0;
 /// The … at the row's right end.
 const MORE: f32 = 24.0;
 /// The menu's width: room for the colours in a row.
@@ -83,7 +90,8 @@ struct Renaming {
     fresh: bool,
 }
 
-/// One source in Settings: its dot, its name with its kind beside it, and
+/// One source in Settings: its dot and its server's logo, its name with
+/// its kind beside it, and
 /// under them its state's glyph and line (the state itself when it needs
 /// attention, in the warning colour). A click, or the … at its end, opens
 /// its menu. Under a [`group`](super::group) it has the hairlines a setting
@@ -92,7 +100,7 @@ pub fn source_row(ui: &mut Ui, row: &SourceRow<'_>) -> Option<SourceRowEvent> {
     let t = Tokens::of(ui);
     let s = &row.source;
     let menu = SourceRowMenu { rename: row.menu.rename && row.locked.is_none(), remove: row.menu.remove && row.locked.is_none(), ..row.menu };
-    let offers = menu.rename || menu.color || menu.sync.is_some() || menu.sign_out || menu.remove;
+    let offers = menu.rename || menu.color || menu.sync.is_some() || menu.manage.is_some() || menu.sign_out || menu.remove;
     divider(ui);
     let rename_id = egui::Id::unique("kit-source-rename").with(s.id);
     let mut renaming: Option<Renaming> = ui.data(|d| d.get_temp(rename_id));
@@ -109,7 +117,9 @@ pub fn source_row(ui: &mut Ui, row: &SourceRow<'_>) -> Option<SourceRowEvent> {
         }
         focus_ring(ui, &resp, rect.shrink2(vec2(-2.0, 2.0)), 6.0);
         let name_g = elide(ui, s.name, FontId::proportional(13.0), t.text, room);
-        source_dot(ui, pos2(rect.left() + DOT_X, name_y + name_g.size().y / 2.0), s.color);
+        let name_cy = name_y + name_g.size().y / 2.0;
+        source_dot(ui, pos2(rect.left() + DOT_X, name_cy), s.color);
+        kind_mark(ui, Rect::from_min_size(pos2(rect.left() + MARK_X, name_cy - KIND_MARK / 2.0), vec2(KIND_MARK, KIND_MARK)), s);
         let name_w = name_g.size().x;
         if renaming.is_none() {
             ui.painter().galley(pos2(text_x, name_y), name_g.clone(), t.text);
@@ -175,7 +185,7 @@ enum Choice {
     Event(SourceRowEvent),
 }
 
-/// The menu: Rename and the app's sync, the colours, then Sign out… and
+/// The menu: Rename, the app's sync and Manage server…, the colours, then Sign out… and
 /// Remove… apart from them.
 fn row_menu(ui: &mut Ui, color: SourceColor, menu: &SourceRowMenu<'_>) -> Option<Choice> {
     let mut picked = None;
@@ -187,8 +197,14 @@ fn row_menu(ui: &mut Ui, color: SourceColor, menu: &SourceRowMenu<'_>) -> Option
     {
         picked = Some(Choice::Event(SourceRowEvent::Sync));
     }
+    if let Some(manage) = menu.manage
+        && menu_row(ui, manage)
+    {
+        picked = Some(Choice::Event(SourceRowEvent::Manage));
+    }
+    let above = menu.rename || menu.sync.is_some() || menu.manage.is_some();
     if menu.color {
-        if menu.rename || menu.sync.is_some() {
+        if above {
             popover_rule(ui, 6.0);
         }
         let t = Tokens::of(ui);
@@ -210,7 +226,7 @@ fn row_menu(ui: &mut Ui, color: SourceColor, menu: &SourceRowMenu<'_>) -> Option
         ui.add_space(4.0);
     }
     if menu.sign_out || menu.remove {
-        if menu.rename || menu.sync.is_some() || menu.color {
+        if above || menu.color {
             popover_rule(ui, 6.0);
         }
         if menu.sign_out && menu_row(ui, "Sign out…") {
@@ -294,7 +310,7 @@ fn rename_field(ui: &mut Ui, field: Rect, old: &str, edit: &mut Renaming) -> Opt
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kit::{canvas, group, themed};
+    use crate::kit::{ServerKind, canvas, group, themed};
     use accounts::{AccountId, OfflineReason, SourceState};
     use egui_kittest::kittest::{NodeT, Queryable};
 
@@ -307,10 +323,19 @@ mod tests {
     const AWAY: SourceState = SourceState::Offline(OfflineReason::Unreachable);
 
     fn info(n: u128, name: &'static str, color: u8, state: &'static SourceState, detail: &'static str) -> SourceInfo<'static> {
-        SourceInfo { id: id(n), name, kind: "Audiobookshelf", icon: Icon::Server, color: SourceColor::new(color), state, detail: Some(detail) }
+        SourceInfo {
+            id: id(n),
+            name,
+            kind: "Audiobookshelf",
+            icon: Icon::Server,
+            logo: ServerKind::Audiobookshelf,
+            color: SourceColor::new(color),
+            state,
+            detail: Some(detail),
+        }
     }
 
-    const ALL: SourceRowMenu<'static> = SourceRowMenu { rename: true, color: true, sync: Some("Sync now"), sign_out: true, remove: true };
+    const ALL: SourceRowMenu<'static> = SourceRowMenu { rename: true, color: true, sync: Some("Sync now"), manage: None, sign_out: true, remove: true };
 
     type Seen = Vec<SourceRowEvent>;
 
@@ -413,7 +438,8 @@ mod tests {
         std::fs::create_dir_all(&out).unwrap();
         let home = info(1, "Home server", 0, &ONLINE, "Synced 2 min ago");
         let office = info(2, "Office", 3, &ONLINE, "Synced yesterday");
-        let folder = SourceInfo { kind: "Local folder", ..info(3, "Music folder", 5, &ONLINE, "12 840 songs") };
+        let folder =
+            SourceInfo { kind: "Local folder", icon: Icon::Folder, logo: ServerKind::LocalFolder, ..info(3, "Music folder", 5, &ONLINE, "12 840 songs") };
         let scenes: [(&str, Vec<SourceRow<'static>>); 4] = [
             ("one", vec![SourceRow { source: home, menu: ALL, locked: None }]),
             ("three", [home, office, folder].map(|source| SourceRow { source, menu: ALL, locked: None }).to_vec()),
@@ -423,7 +449,14 @@ mod tests {
                     .map(|source| SourceRow { source, menu: ALL, locked: None })
                     .to_vec(),
             ),
-            ("locked", vec![SourceRow { source: SourceInfo { kind: "Navidrome", ..home }, menu: ALL, locked: Some("Set in your Nix config") }]),
+            (
+                "locked",
+                vec![SourceRow {
+                    source: SourceInfo { kind: "Navidrome", logo: ServerKind::Navidrome, ..home },
+                    menu: ALL,
+                    locked: Some("Set in your Nix config"),
+                }],
+            ),
         ];
         for (theme, pref) in [("light", theme::ThemePref::Light), ("dark", theme::ThemePref::Dark)] {
             for (name, rows) in &scenes {

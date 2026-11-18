@@ -1,0 +1,21 @@
+Server logos
+
+The logos in this folder come from selfh.st/icons, a collection of logos
+for self-hosted software made by selfh.st:
+
+    https://selfh.st/icons/
+    https://github.com/selfhst/icons
+
+They are used under the Creative Commons Attribution 4.0 International
+licence (CC BY 4.0), whose text is in LICENSE beside this file and at
+https://creativecommons.org/licenses/by/4.0/. The names and logos belong
+to their projects; they appear in Ond and Rede only to name the server
+someone is connected to.
+
+Changes: the SVGs (Audiobookshelf, Navidrome, Jellyfin, Plex and Emby, in
+colour and in the light and dark one-colour versions) were rendered once to
+PNG at 16, 32, 64 and 128 pixels square with rsvg-convert, then losslessly
+compressed with oxipng. Nothing else was altered.
+
+Files are named <server>-<style>-<pixels>.png, where style is "color",
+"light" (white, for a dark background) or "dark" (black, for a light one).

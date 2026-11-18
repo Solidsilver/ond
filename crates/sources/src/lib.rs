@@ -13,9 +13,11 @@
 //! - [`source`]: the trait and its capabilities.
 //! - `abs_source`: Audiobookshelf, mapped onto the models.
 
+pub mod admin;
 pub mod model;
 pub mod source;
 
+mod abs_admin;
 mod abs_source;
 mod error;
 

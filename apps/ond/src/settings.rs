@@ -190,6 +190,22 @@ impl<'de> Deserialize<'de> for FolderEntry {
     }
 }
 
+/// The identity learned from a successful server ping. The outer option on
+/// [`SourceEntry`] distinguishes an uncontacted server from one with no type.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerIdentity {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_type: Option<String>,
+    #[serde(default)]
+    pub open_subsonic: bool,
+}
+
+impl From<&subsonic::ServerInfo> for ServerIdentity {
+    fn from(info: &subsonic::ServerInfo) -> Self {
+        Self { server_type: info.server_type.as_deref().map(|s| s.trim().to_lowercase()), open_subsonic: info.open_subsonic }
+    }
+}
+
 /// One configured music source in `settings.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceEntry {
@@ -199,6 +215,8 @@ pub struct SourceEntry {
     pub id: accounts::AccountId,
     #[serde(default)]
     pub kind: SourceKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_identity: Option<ServerIdentity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "is_first_color")]
@@ -217,6 +235,7 @@ impl SourceEntry {
             id,
             signed_out: false,
             kind: SourceKind::Subsonic,
+            server_identity: None,
             name: None,
             color: accounts::SourceColor::default(),
             server: server.into(),
@@ -226,7 +245,7 @@ impl SourceEntry {
     }
 
     pub fn local(id: accounts::AccountId, name: Option<String>, color: accounts::SourceColor, folders: Vec<FolderEntry>) -> Self {
-        Self { id, signed_out: false, kind: SourceKind::Local, name, color, server: String::new(), username: String::new(), folders }
+        Self { id, signed_out: false, kind: SourceKind::Local, server_identity: None, name, color, server: String::new(), username: String::new(), folders }
     }
 
     /// Configured folder paths without keys, for display and forms.
@@ -833,6 +852,36 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sources_server_identity_round_trips_and_old_settings_keep_navidrome() {
+        use crate::source::Appearance;
+        use shell::kit::ServerKind;
+        let mut settings = Settings::from_json(br#"{"sources":[{"server":"https://music.example.com","username":"me"}]}"#).unwrap();
+        let entry = settings.primary_mut().unwrap();
+        assert_eq!(entry.server_identity, None);
+        assert_eq!(Appearance::of(entry).name, "Navidrome");
+        assert_eq!(Appearance::of(entry).logo, ServerKind::Navidrome);
+        for (reported, open, label, logo) in [
+            (Some("navidrome"), true, "Navidrome", ServerKind::Navidrome),
+            (Some("gonic"), true, "gonic", ServerKind::OpenSubsonic),
+            (Some("airsonic"), false, "Airsonic", ServerKind::OpenSubsonic),
+            (Some("airsonic-advanced"), true, "Airsonic", ServerKind::OpenSubsonic),
+            (Some("ampache"), true, "Ampache", ServerKind::OpenSubsonic),
+            (Some("lms"), true, "LMS", ServerKind::OpenSubsonic),
+            (Some("funkwhale"), true, "Funkwhale", ServerKind::OpenSubsonic),
+            (Some("another server"), false, "Another server", ServerKind::OpenSubsonic),
+            (None, true, "OpenSubsonic server", ServerKind::OpenSubsonic),
+            (None, false, "Subsonic server", ServerKind::OpenSubsonic),
+        ] {
+            entry.server_identity = Some(ServerIdentity { server_type: reported.map(str::to_owned), open_subsonic: open });
+            let appearance = Appearance::of(entry);
+            assert_eq!((appearance.name.as_str(), appearance.logo), (label, logo));
+            assert_eq!(logo.has_logo(), logo == ServerKind::Navidrome);
+            let saved = serde_json::to_vec(&*entry).unwrap();
+            assert_eq!(&serde_json::from_slice::<SourceEntry>(&saved).unwrap(), entry);
+        }
+    }
 
     #[test]
     fn update_preferences_round_trip_betas_and_unknown_channels_follow_the_build() {

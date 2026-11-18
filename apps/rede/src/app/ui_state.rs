@@ -31,6 +31,8 @@ impl Notice {
 pub struct SyncState {
     /// A sync is running (until its outcome arrives, whatever it is).
     pub running: bool,
+    /// Server changes observed during a sync need one more pass after it.
+    pub pending: bool,
     /// Books the running sync has written.
     pub applied: usize,
     /// When a sync last started: the clock the [`SYNC_EVERY`] wait runs on.

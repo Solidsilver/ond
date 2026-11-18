@@ -14,6 +14,10 @@
 //! together on one shelf, so the heading names them rather than switching
 //! between them; a switcher comes with per-library browsing.
 //!
+//! Under the places, while the account may manage its server, is the Server
+//! place, named for the server and drawn with its logo; the account menu
+//! offers Manage server… too.
+//!
 //! While a newer Rede is out, a notice sits above the foot, as on Ond's
 //! sidebar, and the rail's gear wears a dot; either opens Settings › About.
 //!
@@ -22,6 +26,7 @@
 //! column shows the rail whatever the preference, so nothing goes missing.
 
 use super::nav::Route;
+use super::server::Section;
 use super::view_ctx::ViewCtx;
 use super::{Action, PrefsAction, RedeApp};
 use accounts::{OfflineReason, Scope, SourceState};
@@ -212,6 +217,7 @@ impl ViewCtx<'_> {
                 self.actions.push(Action::Go(route));
             }
         }
+        self.server_place(ui);
         // The foot: the account, and the shortcuts and Settings beside it. Its row is
         // given its height up front: a `horizontal` in a bottom-up layout
         // starts a control's height tall and grows downwards, which put the
@@ -266,12 +272,55 @@ impl ViewCtx<'_> {
                     self.actions.push(Action::Go(route));
                 }
             }
+            self.server_rail_button(ui, size);
         });
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
             self.rail_settings_button(ui);
             self.help_button(ui, FOOTER_BUTTON);
             self.account_switcher(ui, kit::SwitcherPlace::Rail);
         });
+    }
+
+    /// The Server place, under the others while the account may manage its
+    /// server: named for the server, with its logo.
+    fn server_place(&mut self, ui: &mut Ui) {
+        if self.server.admin.is_none() {
+            return;
+        }
+        let label = self.server.label();
+        let on = matches!(self.nav.place(), Route::Server(_));
+        let name = format!("{label}, server");
+        let resp = match kit::server_logo(ui, kit::ServerKind::Audiobookshelf, kit::LogoStyle::OneColor, kit::SIDEBAR_LOGO) {
+            Some(logo) => kit::sidebar_row_logo(ui, logo, label, on, 0.0, &name),
+            None => kit::sidebar_row(ui, label, on, 0.0, &name),
+        };
+        if resp.clicked() {
+            self.actions.push(Action::Go(Route::Server(Section::Overview)));
+        }
+    }
+
+    /// The Server place on the rail: the server's logo, named on hover.
+    fn server_rail_button(&mut self, ui: &mut Ui, size: egui::Vec2) {
+        if self.server.admin.is_none() {
+            return;
+        }
+        let t = Tokens::of(ui);
+        let label = self.server.label();
+        let on = matches!(self.nav.place(), Route::Server(_));
+        let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+        if ui.is_rect_visible(rect) {
+            ui.painter().rect_filled(rect, 6.0, kit::row_fill(&t, on, resp.hovered()));
+            kit::focus_ring(ui, &resp, rect, 6.0);
+            match kit::server_logo(ui, kit::ServerKind::Audiobookshelf, kit::LogoStyle::OneColor, 16.0) {
+                Some(logo) => logo.paint_at(ui, Rect::from_center_size(rect.center(), vec2(16.0, 16.0))),
+                None => icons::paint(ui.painter(), Rect::from_center_size(rect.center(), vec2(15.0, 15.0)), Icon::Server, if on { t.text } else { t.muted }),
+            }
+        }
+        let name = label.to_owned();
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &name));
+        if resp.on_hover_text(label).clicked() {
+            self.actions.push(Action::Go(Route::Server(Section::Overview)));
+        }
     }
 
     /// How far along the books on their way are, together, while any are:
@@ -388,6 +437,7 @@ impl ViewCtx<'_> {
         match picked {
             Some(kit::SourcePick::App(row)) => self.actions.push(match row {
                 AccountRow::SyncNow => Action::SyncNow,
+                AccountRow::ManageServer => Action::ManageServer,
                 AccountRow::Settings => Action::OpenSettings(self.settings),
                 AccountRow::Shortcuts => Action::Shortcuts,
                 AccountRow::SignOut => Action::AskSignOut,
@@ -438,6 +488,9 @@ impl ViewCtx<'_> {
         let can_sync = self.session.source.is_some() && !self.sync.running;
         if can_sync && kit::menu_row(ui, "Sync now") {
             picked = Some(AccountRow::SyncNow);
+        }
+        if self.server.admin.is_some() && kit::menu_row(ui, "Manage server…") {
+            picked = Some(AccountRow::ManageServer);
         }
         if kit::menu_row(ui, "Settings…") {
             picked = Some(AccountRow::Settings);
@@ -504,6 +557,7 @@ impl SourceEntry {
             name: &self.name,
             kind: "Audiobookshelf",
             icon: Icon::Headphones,
+            logo: kit::ServerKind::Audiobookshelf,
             color: self.color,
             state: &self.state,
             detail: Some(&self.detail),
@@ -515,6 +569,7 @@ impl SourceEntry {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AccountRow {
     SyncNow,
+    ManageServer,
     Settings,
     Shortcuts,
     SignOut,

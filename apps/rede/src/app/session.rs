@@ -97,6 +97,10 @@ impl RedeApp {
         self.bridge.adopt_login();
         let account = Account { signed_out: false, ..account };
         self.session = Session { account: Some(account.clone()), source: Some(source.clone()), shelf: Some(shelf.clone()), connecting: false };
+        self.stop_server();
+        self.server =
+            super::server::State { admin: source.admin(), name: account.name.clone().unwrap_or_else(|| account.server.clone()), ..Default::default() };
+        self.bridge.server_access(source.clone());
         self.bridge.close_downloads(self.downloads.store.clone());
         self.downloads = Default::default();
         self.bridge.open_downloads(account.id, self.shown.downloads.limit, self.stream_dir.clone(), self.downloads.store.clone());
@@ -133,6 +137,11 @@ impl RedeApp {
         // Opened on Stats before the account was back: ask now.
         if *self.ui.nav.current() == super::Route::Stats {
             self.load_stats();
+        }
+        // Back on the same account with the Server page shown: it reopens
+        // (once the account's rights are known, when they aren't yet).
+        if matches!(self.ui.nav.current(), super::Route::Server(_)) {
+            self.server_action(super::server::ServerAction::Open);
         }
     }
 
@@ -335,6 +344,8 @@ impl RedeApp {
     /// Stops playback, finishes the listening worker and clears the active
     /// account's in-memory state so either signing out or switching starts clean.
     pub(super) fn teardown_session(&mut self) -> Option<tokio::sync::oneshot::Receiver<()>> {
+        self.stop_server();
+        self.server = Default::default();
         self.set_mode(crate::window::Mode::Full);
         self.playback_control(crate::player::Control::Stop);
         self.playback_generation += 1;
@@ -398,10 +409,20 @@ impl RedeApp {
     }
 
     /// Signs out and says why: the server turned the saved login down.
-    fn signed_out_and_say(&mut self, why: &str) {
+    pub(super) fn signed_out_and_say(&mut self, why: &str) {
         self.sign_out();
         if let Some(form) = self.login.as_mut() {
             form.error = Some(why.to_owned());
+        }
+    }
+
+    /// Server-side changes may arrive after the running sync listed its books.
+    /// Coalesce them into one catch-up pass without bypassing retry backoff.
+    pub(super) fn sync_after_changes(&mut self) {
+        if self.sync.running || self.sync.retry_at.is_some() {
+            self.sync.pending = true;
+        } else {
+            self.sync_now();
         }
     }
 
@@ -415,6 +436,7 @@ impl RedeApp {
         if let Some(listening) = &self.listening {
             listening.send(crate::listening::Request::Reconcile);
         }
+        self.sync.pending = false;
         self.sync.running = true;
         self.sync.applied = 0;
         self.sync.last = Some(Instant::now());
@@ -432,7 +454,16 @@ impl RedeApp {
                 if self.sync.offline {
                     self.downloads.refreshed = false;
                 }
+                let reconnect_server = self.sync.offline;
                 self.sync.offline = false;
+                if reconnect_server {
+                    if self.server.admin.is_none()
+                        && let Some(source) = self.session.source.clone()
+                    {
+                        self.bridge.server_access(source);
+                    }
+                    self.start_server();
+                }
                 self.sync.synced = Some(std::time::SystemTime::now());
                 // The libraries are the account's own: the shelf is read back
                 // by them at the next start, before the server answers.
@@ -463,6 +494,9 @@ impl RedeApp {
             }
         }
         self.download_connectivity();
+        if self.sync.pending && self.sync.retry_at.is_none() && !self.sync.offline {
+            self.sync_now();
+        }
     }
 
     /// Tries again in `wait`, drawing the window once when the time comes

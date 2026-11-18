@@ -19,11 +19,19 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 
+mod server;
+pub use server::{ServerFailure, ServerMsg};
+
 /// What background work tells the UI. Messages for one part of the app are
 /// grouped under it ([`AccountMsg`], [`LibraryMsg`]), and that part's handler
 /// matches its own group whole, so a message added to a group can't be left
 /// unhandled.
 pub enum Msg {
+    Server {
+        session: u64,
+        page: Option<u64>,
+        event: ServerMsg,
+    },
     /// App releases are independent of the signed-in book account.
     Update(crate::updates::UpdateMsg),
     Account(AccountMsg),
@@ -173,6 +181,7 @@ type TokenLoader = Arc<dyn Fn(&Account) -> Option<abs::Tokens> + Send + Sync>;
 
 #[derive(Clone)]
 pub struct Bridge {
+    server_work: Arc<std::sync::Mutex<server::ServerWork>>,
     rt: tokio::runtime::Handle,
     openid_store: Arc<std::sync::Mutex<OpenIdSlot>>,
     tx: Sender<Msg>,
@@ -274,6 +283,7 @@ impl Bridge {
     pub fn new(rt: tokio::runtime::Handle, tx: Sender<Msg>, notify: Notify, keeper: Keeper, paths: Arc<Paths>) -> Self {
         Self {
             rt,
+            server_work: Default::default(),
             openid_store: Arc::new(std::sync::Mutex::new(OpenIdSlot { generation: 0, store: Box::new(crate::openid::Keyring) })),
             tx,
             notify,
@@ -510,6 +520,7 @@ impl Bridge {
     /// Signing out: sign-ins, syncs and fetches in flight give up, and anything
     /// they still deliver is recognised as stale.
     pub fn end_session(&self) {
+        self.close_server();
         self.session.fetch_add(1, Ordering::AcqRel);
     }
 

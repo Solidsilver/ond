@@ -1,8 +1,8 @@
 //! The music library as the app asks for it. Callers read capabilities and
 //! ask the source, never which kind it is: a Subsonic server (paged servers
-//! share sync.rs) or local folders (docs/sources.md). The one place that
-//! maps a configured kind to anything is [`Kind`], which says how each is
-//! named and what it can do before its source is connected.
+//! share sync.rs) or local folders (docs/sources.md). [`Kind`] says what a
+//! configured kind can do before it connects; [`Appearance`] names and draws
+//! the server it has actually reported.
 
 pub mod artists;
 pub mod copies;
@@ -76,6 +76,9 @@ pub struct Kind {
     /// "Navidrome", "Music folder": a source's kind in Settings.
     pub name: &'static str,
     pub icon: crate::icons::Icon,
+    /// The server whose logo stands for it; a folder has none and shows
+    /// `icon`.
+    pub logo: shell::kit::ServerKind,
     /// The word for fetching what changed: "Sync now", "Rescan".
     pub sync: &'static str,
     /// A sync reads files on this computer: it's called a scan.
@@ -87,12 +90,69 @@ impl Kind {
     pub const fn of(kind: crate::settings::SourceKind) -> Self {
         use crate::settings::SourceKind;
         match kind {
-            SourceKind::Subsonic => {
-                Self { name: "Navidrome", icon: crate::icons::Icon::Disc, sync: "Sync now", scans: false, capabilities: Capabilities::subsonic() }
+            SourceKind::Subsonic => Self {
+                name: "Navidrome",
+                icon: crate::icons::Icon::Disc,
+                logo: shell::kit::ServerKind::Navidrome,
+                sync: "Sync now",
+                scans: false,
+                capabilities: Capabilities::subsonic(),
+            },
+            SourceKind::Local => Self {
+                name: "Music folder",
+                icon: crate::icons::Icon::Folder,
+                logo: shell::kit::ServerKind::LocalFolder,
+                sync: "Rescan",
+                scans: true,
+                capabilities: Capabilities::local(),
+            },
+        }
+    }
+}
+
+/// A configured source's presentation after its server has identified itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Appearance {
+    pub name: String,
+    pub logo: shell::kit::ServerKind,
+}
+
+impl Appearance {
+    pub fn of(entry: &crate::settings::SourceEntry) -> Self {
+        let kind = Kind::of(entry.kind);
+        let Some(identity) = entry.server_identity.as_ref().filter(|_| entry.kind == crate::settings::SourceKind::Subsonic) else {
+            return Self { name: kind.name.into(), logo: kind.logo };
+        };
+        let name = match identity.server_type.as_deref() {
+            Some("navidrome") => return Self { name: "Navidrome".into(), logo: shell::kit::ServerKind::Navidrome },
+            Some("gonic") => "gonic".into(),
+            Some("airsonic" | "airsonic-advanced") => "Airsonic".into(),
+            Some("ampache") => "Ampache".into(),
+            Some("lms") => "LMS".into(),
+            Some("funkwhale") => "Funkwhale".into(),
+            Some(reported) => {
+                let mut chars = reported.chars();
+                chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_else(|| "Subsonic server".into())
             }
-            SourceKind::Local => {
-                Self { name: "Music folder", icon: crate::icons::Icon::Folder, sync: "Rescan", scans: true, capabilities: Capabilities::local() }
-            }
+            None if identity.open_subsonic => "OpenSubsonic server".into(),
+            None => "Subsonic server".into(),
+        };
+        Self { name, logo: shell::kit::ServerKind::OpenSubsonic }
+    }
+}
+
+/// The description shown after a ping and any server identity it learned.
+#[derive(Debug)]
+pub struct Ping {
+    pub description: String,
+    pub identity: Option<crate::settings::ServerIdentity>,
+}
+
+impl From<::subsonic::ServerInfo> for Ping {
+    fn from(info: ::subsonic::ServerInfo) -> Self {
+        Self {
+            description: format!("{} {}", info.server_type.as_deref().unwrap_or("subsonic"), info.server_version.as_deref().unwrap_or(&info.version)),
+            identity: Some((&info).into()),
         }
     }
 }
@@ -125,7 +185,7 @@ pub trait MusicSource: Send + Sync {
         None
     }
     /// The same friendly server description and failures used at sign-in.
-    async fn ping(&self) -> Result<String, Failure>;
+    async fn ping(&self) -> Result<crate::source::Ping, Failure>;
     async fn album(&self, id: &str) -> Result<(AlbumTracks, UserMeta), Failure>;
     async fn newest(&self, count: u32) -> Result<Vec<Album>, Failure>;
     async fn playlists(&self) -> Result<Vec<Playlist>, Failure>;

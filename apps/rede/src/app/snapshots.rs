@@ -586,6 +586,57 @@ fn scenes(h: &mut Harness<'_, Option<RedeApp>>, s: &Shooter) {
     h.event(egui::Event::PointerGone);
     s.shoot(h, "account-menu");
     egui::Popup::close_all(&ctx);
+    // The Server place: an admin's sidebar has it under the other places
+    // (and the rail a logo for it); an account that can't manage its
+    // server has neither. Its Overview with nothing to report, busy (and
+    // on an old version), and offline with what it last saw; and the
+    // account's menu with Manage server….
+    let server = |busy: bool, offline: bool| {
+        let mut app = app(&ctx, dir.path(), BOOKS.len());
+        admin(&mut app, EVERY_CAP);
+        if busy {
+            busy_server(&mut app)
+        } else {
+            quiet_server(&mut app)
+        }
+        if offline {
+            app.sync.offline = true;
+            app.server.data.live = false;
+            app.server.data.last_refresh = Some(std::time::SystemTime::now() - std::time::Duration::from_secs(5 * 60));
+        }
+        on_server(&mut app);
+        app
+    };
+    scene(h, s, "server-overview-empty", || server(false, false));
+    scene(h, s, "server-overview", || server(true, false));
+    scene(h, s, "server-overview-offline", || server(true, true));
+    // The busy Overview whole, in a window tall enough for all of it.
+    h.set_size(egui::vec2(FULL[0], 1800.0));
+    scene(h, s, "server-overview-tall", || server(true, false));
+    h.set_size(egui::vec2(FULL[0], FULL[1]));
+    scene(h, s, "sidebar-server", || {
+        let mut app = app(&ctx, dir.path(), BOOKS.len());
+        admin(&mut app, EVERY_CAP);
+        app
+    });
+    scene(h, s, "sidebar-server-collapsed", || {
+        let app = server(true, false);
+        app.prefs.edit(|p| p.sidebar_collapsed = true);
+        app
+    });
+    scene(h, s, "sidebar-not-admin", || app(&ctx, dir.path(), BOOKS.len()));
+    *h.state_mut() = None;
+    *h.state_mut() = Some({
+        let mut app = app(&ctx, dir.path(), BOOKS.len());
+        admin(&mut app, EVERY_CAP);
+        app
+    });
+    h.run_steps(2);
+    h.get_by_label("sam, books.example.com").click();
+    h.run_steps(4);
+    h.event(egui::Event::PointerGone);
+    s.shoot(h, "account-menu-admin");
+    egui::Popup::close_all(&ctx);
     // The keyboard shortcuts' sheet.
     scene(h, s, "sheet-shortcuts", || {
         let mut app = app(&ctx, dir.path(), BOOKS.len());

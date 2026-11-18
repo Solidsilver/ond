@@ -2,7 +2,8 @@
 //! [`setting`]s, or [`row_with`] and its [`Head`], hairlines between them,
 //! [`managed`] to lock one); the facts a panel lists, a [`kv_section`] of
 //! [`kv_row`]s (or [`kv_text`]); a list row's [`row_fill`]; and the
-//! [`sidebar_row`] a place in a sidebar is.
+//! [`sidebar_row`] a place in a sidebar is (or [`sidebar_row_logo`], led by
+//! a server's logo).
 
 use super::focus_ring;
 use super::text::{elide, elide_middle, section};
@@ -159,6 +160,19 @@ fn row_text(ui: &mut Ui, head: Head<'_>, at: egui::Pos2, room: f32) -> f32 {
 /// what the accessibility tree calls it (the label, and whatever the mark
 /// says).
 pub fn sidebar_row(ui: &mut Ui, label: &str, on: bool, trailing: f32, name: &str) -> Response {
+    sidebar_row_with(ui, None, label, on, trailing, name)
+}
+
+/// The room a [`sidebar_row_logo`]'s image takes before its label.
+pub const SIDEBAR_LOGO: f32 = 16.0;
+
+/// A [`sidebar_row`] led by `image`, [`SIDEBAR_LOGO`] square, as the
+/// place for a server is drawn with that server's logo.
+pub fn sidebar_row_logo(ui: &mut Ui, image: egui::Image<'_>, label: &str, on: bool, trailing: f32, name: &str) -> Response {
+    sidebar_row_with(ui, Some(image), label, on, trailing, name)
+}
+
+fn sidebar_row_with(ui: &mut Ui, lead: Option<egui::Image<'_>>, label: &str, on: bool, trailing: f32, name: &str) -> Response {
     let t = Tokens::of(ui);
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
     if ui.is_rect_visible(rect) {
@@ -171,14 +185,21 @@ pub fn sidebar_row(ui: &mut Ui, label: &str, on: bool, trailing: f32, name: &str
         };
         ui.painter().rect_filled(rect, 6.0, fill);
         focus_ring(ui, &resp, rect.shrink(2.0), 4.0);
+        let mut x = rect.left() + 8.0;
+        if let Some(image) = lead {
+            image.paint_at(ui, Rect::from_min_size(pos2(x, rect.center().y - SIDEBAR_LOGO / 2.0), vec2(SIDEBAR_LOGO, SIDEBAR_LOGO)));
+            x += SIDEBAR_LOGO + 8.0;
+        }
         let font = if on { FontId::new(13.0, semibold()) } else { FontId::proportional(13.0) };
         let mut job = egui::text::LayoutJob::simple_singleline(label.to_owned(), font, t.text);
-        job.wrap =
-            egui::text::TextWrapping {
-                max_width: (rect.width() - 16.0 - trailing).max(1.0), max_rows: 1, break_anywhere: true, overflow_character: Some('…')
-            };
+        job.wrap = egui::text::TextWrapping {
+            max_width: (rect.right() - 8.0 - x - trailing).max(1.0),
+            max_rows: 1,
+            break_anywhere: true,
+            overflow_character: Some('…'),
+        };
         let g = ui.painter().layout_job(job);
-        ui.painter().galley(egui::pos2(rect.left() + 8.0, rect.center().y - g.size().y / 2.0), g, t.text);
+        ui.painter().galley(egui::pos2(x, rect.center().y - g.size().y / 2.0), g, t.text);
     }
     let name = name.to_owned();
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListBoxOption, true, on, &name));

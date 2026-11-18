@@ -24,12 +24,12 @@
 use super::{Action, RedeApp};
 use accounts::{AccountId, SourceColor, SourceState};
 use shell::icons::Icon;
-use shell::kit::{self, OnboardingEvent, OnboardingStep, SourceKind};
+use shell::kit::{self, OnboardingEvent, OnboardingStep, ServerKind, SourceKind};
 use shell::theme::Tokens;
 
 /// The kinds of source the sheet offers.
 const KINDS: [SourceKind<'static>; 1] =
-    [SourceKind { name: "Audiobookshelf", icon: Icon::Server, blurb: "Your own server, at home or away.", available: true }];
+    [SourceKind { name: "Audiobookshelf", icon: Icon::Server, logo: ServerKind::Audiobookshelf, blurb: "Your own server, at home or away.", available: true }];
 /// Audiobookshelf's place in [`KINDS`]: the sign-in form's kind.
 const AUDIOBOOKSHELF: usize = 0;
 
@@ -75,6 +75,7 @@ impl RedeApp {
                     name,
                     kind: KINDS[AUDIOBOOKSHELF].name,
                     icon: KINDS[AUDIOBOOKSHELF].icon,
+                    logo: KINDS[AUDIOBOOKSHELF].logo,
                     color: *color,
                     state,
                     detail: None,

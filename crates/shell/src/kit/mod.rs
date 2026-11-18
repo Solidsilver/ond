@@ -27,12 +27,15 @@
 //!   quieter one, either able to say it's waiting), the [`or_divider`]
 //!   between two ways in, a [`notice`] to read, and a [`folder_list`] (the
 //!   folders a source reads, each with a ×, and Choose folder…).
+//! - [`logos`]: [`server_logo`], the bundled logo of the server a source
+//!   is on ([`ServerKind`]), in colour or one colour for the theme
+//!   ([`LogoStyle`]), and About's [`logo_credit`] for them.
 //! - [`rows`]: a [`group`] of [`setting`]s (or [`row_with`] and its
 //!   [`Head`]), hairlines between them ([`divider`]), [`managed`] to lock
 //!   one; [`kv_section`], [`kv_row`] and [`kv_text`] (a label and its value,
 //!   the values lined up, as an info panel lists facts); [`row_fill`] (a list
 //!   row's selection or hover); [`LIST_W`], the widest a list of rows grows;
-//!   and [`sidebar_row`].
+//!   and [`sidebar_row`] (or [`sidebar_row_logo`], led by a server's logo).
 //! - [`menus`]: [`popover`] (or [`popover_at`]) in the theme's frame,
 //!   [`padded`] to line a block up with its rows, [`popover_title`],
 //!   [`popover_rule`], [`menu_row`] (a command), [`info_row`] (a fact),
@@ -53,7 +56,7 @@
 //!   [`SwitcherPlace`]) and a menu to change it, which says what was picked
 //!   as a [`SourcePick`].
 //! - [`source_row`](mod@source_row): a source in Settings' Sources tab,
-//!   [`source_row`](fn@source_row) ([`SourceRow`]): its dot, name, kind and
+//!   [`source_row`](fn@source_row) ([`SourceRow`]): its dot, its server's logo, name, kind and
 //!   state, and a menu ([`SourceRowMenu`]) to rename it in place, recolour
 //!   it with the [`source_color_picker`], sync it, sign out or remove it,
 //!   which says what was chosen as a [`SourceRowEvent`].
@@ -93,6 +96,9 @@
 //! - [`nav`]: [`nav_row`], the row above a page's heading with back,
 //!   forward and the breadcrumb, which says what was clicked as a
 //!   [`NavClick`].
+//! - [`tasks`]: [`task_row`], a server's job ([`TaskRow`]) as a row: a
+//!   spinner, a bar or how it ended ([`TaskState`]), its line (an elapsed
+//!   time that ticks once a second), and one [`TaskAction`] (Cancel).
 //! - [`toasts`]: [`Toasts`], the messages over the foot of the window, in
 //!   one column of one width: notices fade, errors (with a Retry, through
 //!   [`Toasts::error`]) and offers stay until clicked away, and a
@@ -111,6 +117,7 @@ pub mod controls;
 pub mod covers;
 pub mod download;
 pub mod form;
+pub mod logos;
 pub mod menus;
 pub mod nav;
 pub mod onboarding;
@@ -121,6 +128,7 @@ pub mod sheets;
 pub mod source_chips;
 pub mod source_row;
 pub mod sources;
+pub mod tasks;
 pub mod text;
 pub mod toasts;
 pub mod updates;
@@ -131,6 +139,7 @@ pub use controls::*;
 pub use covers::*;
 pub use download::*;
 pub use form::*;
+pub use logos::*;
 pub use menus::*;
 pub use nav::*;
 pub use onboarding::*;
@@ -141,6 +150,7 @@ pub use sheets::*;
 pub use source_chips::*;
 pub use source_row::*;
 pub use sources::*;
+pub use tasks::*;
 pub use text::*;
 pub use toasts::Toasts;
 pub use updates::*;

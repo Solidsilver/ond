@@ -178,6 +178,7 @@ impl Client {
         let reply: LoginReply = error::decode_secret(&bytes).map_err(|_| OpenIdError::Server { status: 502 })?;
         let tokens = reply.tokens()?;
         self.inner.auth.replace(Some(tokens.clone())).await;
+        self.remember_user(&reply.user.user);
         Ok(Login {
             tokens,
             user: reply.user.user,

@@ -32,6 +32,7 @@
 //! app's.
 
 use super::form::form_button;
+use super::logos::{LogoStyle, ServerKind, server_logo};
 use super::sources::{SourceInfo, source_dot};
 use super::text::elide;
 use super::{focus_ring, quiet_button};
@@ -45,7 +46,10 @@ use egui::{FontId, Rect, Sense, Ui, pos2, vec2};
 pub struct SourceKind<'a> {
     /// "Navidrome", "Local folder".
     pub name: &'a str,
+    /// Drawn when the kind has no logo.
     pub icon: Icon,
+    /// The server it is, for its logo; a kind without one shows `icon`.
+    pub logo: ServerKind,
     /// A line on what it is, in the app's voice: "Your own server, at home
     /// or away."
     pub blurb: &'a str,
@@ -158,6 +162,9 @@ pub enum OnboardingEvent {
 pub const ONBOARDING_W: f32 = 320.0;
 const TILE_H: f32 = 92.0;
 const TILE_GAP: f32 = 8.0;
+/// A logo on a tile: a little larger than an icon, which leaves room
+/// inside its outline.
+const TILE_LOGO: f32 = 22.0;
 const ADDED_ROW_H: f32 = 42.0;
 /// The heading, and the space under it.
 const HEADING_H: f32 = 56.0;
@@ -194,7 +201,7 @@ pub fn onboarding(ui: &mut Ui, sheet: &Onboarding<'_>, form: impl FnOnce(&mut Ui
                             }
                             ui.add_space(4.0);
                         }
-                        heading(ui, Some(kind.icon), kind.name, compact);
+                        heading(ui, Some((kind.logo, kind.icon)), kind.name, compact);
                         if !sheet.added.is_empty() {
                             event = list(ui, sheet.added, pick).map(OnboardingEvent::Open).or(event);
                             ui.add_space(GAP);
@@ -261,15 +268,18 @@ fn content_height(sheet: &Onboarding<'_>, step: OnboardingStep) -> f32 {
         }
 }
 
-/// The sheet's heading, centred: the welcome, or a kind's icon and name
-/// over its form. A short window leaves the icon out, so the form's buttons
-/// stay in view.
-fn heading(ui: &mut Ui, icon: Option<Icon>, text: &str, compact: bool) {
+/// The sheet's heading, centred: the welcome, or a kind's logo (or its
+/// icon, without one) and name over its form. A short window leaves the
+/// mark out, so the form's buttons stay in view.
+fn heading(ui: &mut Ui, mark: Option<(ServerKind, Icon)>, text: &str, compact: bool) {
     let t = Tokens::of(ui);
     ui.vertical_centered(|ui| {
-        if let Some(icon) = icon.filter(|_| !compact) {
+        if let Some((logo, icon)) = mark.filter(|_| !compact) {
             let (rect, _) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
-            icons::paint(ui.painter(), rect, icon, t.accent);
+            match server_logo(ui, logo, LogoStyle::Color, 26.0) {
+                Some(logo) => logo.paint_at(ui, rect),
+                None => icons::paint(ui.painter(), rect, icon, t.accent),
+            }
             ui.add_space(6.0);
         }
         ui.label(egui::RichText::new(text).font(FontId::new(if compact { 18.0 } else { 22.0 }, semibold())).color(t.text));
@@ -298,8 +308,8 @@ fn tiles(ui: &mut Ui, kinds: &[SourceKind<'_>]) -> Option<usize> {
     picked
 }
 
-/// One kind: its icon, its name and its blurb, or "Coming later" dimmed.
-/// True when picked.
+/// One kind: its logo (or its icon, without one), its name and its blurb,
+/// or "Coming later" dimmed. True when picked.
 fn tile(ui: &mut Ui, rect: Rect, kind: &SourceKind<'_>) -> bool {
     let t = Tokens::of(ui);
     let id = ui.scope_id().with(("onboarding-kind", kind.name));
@@ -324,7 +334,13 @@ fn tile(ui: &mut Ui, rect: Rect, kind: &SourceKind<'_>) -> bool {
         focus_ring(ui, &resp, rect, 10.0);
         let (icon_ink, name_ink) = if kind.available { (t.accent, t.text) } else { (t.muted, t.muted) };
         let x = rect.left() + 14.0;
-        icons::paint(p, Rect::from_min_size(pos2(x, rect.top() + 14.0), vec2(18.0, 18.0)), kind.icon, icon_ink);
+        match server_logo(ui, kind.logo, LogoStyle::Color, TILE_LOGO) {
+            // Faded with the rest of a tile that can't be picked yet.
+            Some(logo) => logo
+                .tint(if kind.available { egui::Color32::WHITE } else { egui::Color32::from_white_alpha(110) })
+                .paint_at(ui, Rect::from_min_size(pos2(x - 1.0, rect.top() + 12.0), vec2(TILE_LOGO, TILE_LOGO))),
+            None => icons::paint(p, Rect::from_min_size(pos2(x, rect.top() + 14.0), vec2(18.0, 18.0)), kind.icon, icon_ink),
+        }
         let room = rect.width() - 28.0;
         let name = elide(ui, kind.name, FontId::new(13.0, semibold()), name_ink, room);
         let name_h = name.size().y;
@@ -401,10 +417,10 @@ mod tests {
     const SIGNED_OUT: SourceState = SourceState::SignedOut;
 
     const KINDS: [SourceKind<'static>; 4] = [
-        SourceKind { name: "Server", icon: Icon::Server, blurb: "Your own server, at home or away.", available: true },
-        SourceKind { name: "Local folder", icon: Icon::Folder, blurb: "Music on this computer.", available: false },
-        SourceKind { name: "Cloud", icon: Icon::Server, blurb: "", available: false },
-        SourceKind { name: "Other", icon: Icon::Server, blurb: "", available: false },
+        SourceKind { name: "Server", icon: Icon::Server, logo: ServerKind::Navidrome, blurb: "Your own server, at home or away.", available: true },
+        SourceKind { name: "Local folder", icon: Icon::Folder, logo: ServerKind::LocalFolder, blurb: "Music on this computer.", available: false },
+        SourceKind { name: "Cloud", icon: Icon::Server, logo: ServerKind::Jellyfin, blurb: "", available: false },
+        SourceKind { name: "Other", icon: Icon::Server, logo: ServerKind::OpenSubsonic, blurb: "", available: false },
     ];
 
     fn home() -> SourceInfo<'static> {
@@ -413,6 +429,7 @@ mod tests {
             name: "Home server",
             kind: "Server",
             icon: Icon::Server,
+            logo: ServerKind::Navidrome,
             color: SourceColor::new(0),
             state: &ONLINE,
             detail: None,

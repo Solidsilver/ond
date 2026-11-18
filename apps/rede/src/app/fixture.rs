@@ -530,3 +530,144 @@ pub fn listening_history(app: &mut RedeApp) {
     history.reverse();
     app.stats.arrived(Vec::new(), Some(Ok(history)));
 }
+
+/// A handle on the fixture's server that can do everything Overview offers
+/// and is never asked anything: the scenes give the page its data directly.
+pub struct FixtureAdmin(pub sources::admin::AdminCaps);
+
+impl sources::admin::Admin for FixtureAdmin {
+    fn can(&self) -> sources::admin::AdminCaps {
+        self.0
+    }
+}
+
+/// Everything Overview can do.
+pub const EVERY_CAP: sources::admin::AdminCaps =
+    sources::admin::AdminCaps { overview: true, tasks: true, listeners: true, libraries: true, scan: true, cancel_scan: true, live: true };
+
+/// The fixture's account as an admin of its server, with `caps`.
+pub fn admin(app: &mut RedeApp, caps: sources::admin::AdminCaps) {
+    app.server.admin = Some(std::sync::Arc::new(FixtureAdmin(caps)));
+    app.server.name = SERVER.into();
+}
+
+/// The Server page shown and open, as navigating there leaves it, without
+/// starting the worker that would ask the (absent) server for its data.
+pub fn on_server(app: &mut RedeApp) {
+    app.ui.nav.go(Route::Server(super::server::Section::Overview));
+    app.server.open = true;
+}
+
+fn stamp_before_clock(secs: i64) -> Stamp {
+    Stamp::from_millis(wall_clock().and_utc().timestamp_millis() - secs * 1000)
+}
+
+fn library_summary(id: &str, name: &str, kind: LibraryKind, items: u64, issues: u64, gb: u64, hours: f64) -> sources::admin::LibrarySummary {
+    sources::admin::LibrarySummary {
+        library: Library { id: id.into(), name: name.into(), kind },
+        items: Some(items),
+        issues: Some(issues),
+        bytes: Some(gb * 1_000_000_000),
+        duration: Some(sources::Position::from_secs(hours * 3600.0)),
+    }
+}
+
+/// A server with nothing running, nobody listening and nothing wrong.
+pub fn quiet_server(app: &mut RedeApp) {
+    use sources::admin::{Counts, Overview, ServerInfo};
+    app.server.data = super::server::Data {
+        overview: Some(Overview {
+            server: ServerInfo { name: String::new(), address: SERVER.into(), version: Some("2.37.2".into()) },
+            books: Some(Counts { items: Some(12), bytes: Some(9_400_000_000), audio_files: Some(214) }),
+            podcasts: None,
+            total: None,
+            watcher_enabled: Some(true),
+            automatic_backups: Some(true),
+        }),
+        libraries: vec![library_summary(LIBRARY, "Books", LibraryKind::Books, 12, 0, 9, 131.0)],
+        live: true,
+        last_refresh: Some(std::time::SystemTime::now()),
+        ..Default::default()
+    };
+}
+
+/// A busy server on an old version: a scan running, an encode partway, a
+/// scan that failed and one that finished, two people listening and one
+/// online, three libraries (one with missing files), and the watcher and
+/// automatic backups off.
+pub fn busy_server(app: &mut RedeApp) {
+    use sources::admin::{Counts, Listener, OnlineUser, Overview, ServerInfo, Task, TaskKind};
+    let task = |id: &str, kind: TaskKind, library: Option<(&str, &str)>, started: i64| Task {
+        id: id.into(),
+        kind,
+        library: library.map(|l| l.0.into()),
+        library_name: library.map(|l| l.1.into()),
+        item: None,
+        title: None,
+        description: None,
+        started: Some(stamp_before_clock(started)),
+        finished: None,
+        is_finished: false,
+        failed: false,
+        error: None,
+        progress: None,
+    };
+    let scan = task("scan-books", TaskKind::LibraryScan, Some((LIBRARY, "Books")), 134);
+    let encode = Task {
+        item: Some("book-4".into()),
+        description: Some("The Left Hand of Darkness".into()),
+        progress: Some(0.42),
+        ..task("encode", TaskKind::Encode, None, 611)
+    };
+    let failed = Task {
+        is_finished: true,
+        failed: true,
+        finished: Some(stamp_before_clock(1_500)),
+        error: Some("Permission denied reading /audiobooks/podcasts".into()),
+        ..task("scan-podcasts", TaskKind::LibraryScan, Some(("lib-podcasts", "Podcasts")), 1_520)
+    };
+    let done =
+        Task { is_finished: true, finished: Some(stamp_before_clock(2_952)), ..task("scan-kids", TaskKind::LibraryScan, Some(("lib-kids", "Kids")), 3_000) };
+    let listener = |user: &str, name: &str, book: usize, device: &str, at: f64| {
+        let b = &BOOKS[book];
+        Listener {
+            id: format!("session-{user}"),
+            user_id: Some(user.into()),
+            username: Some(name.into()),
+            library: Some(LIBRARY.into()),
+            item: Some(format!("book-{book}")),
+            title: Some(b.title.into()),
+            author: Some(b.author.into()),
+            cover: Some(format!("book-{book}")),
+            device: Some(device.into()),
+            client: None,
+            position: Some(sources::Position::from_secs(at)),
+            duration: Some(sources::Position::from_secs(b.duration)),
+            started: None,
+            updated: None,
+        }
+    };
+    let listeners = vec![listener("u-alex", "alex", 0, "Pixel 8", 23_100.0), listener("u-kim", "kim", 5, "Rede on macOS", 1_260.0)];
+    let online = |id: &str, name: &str| OnlineUser { id: id.into(), name: Some(name.into()), last_seen: None, connections: Some(1), listener: None };
+    app.server.data = super::server::Data {
+        overview: Some(Overview {
+            server: ServerInfo { name: String::new(), address: SERVER.into(), version: Some("2.35.1".into()) },
+            books: Some(Counts { items: Some(1_204), bytes: Some(1_310_000_000_000), audio_files: Some(3_310) }),
+            podcasts: Some(Counts { items: Some(12), bytes: Some(41_000_000_000), audio_files: Some(860) }),
+            total: None,
+            watcher_enabled: Some(false),
+            automatic_backups: Some(false),
+        }),
+        tasks: vec![done, failed, scan, encode],
+        listeners,
+        online_users: vec![online("u-alex", "alex"), online("u-kim", "kim"), online("u-jo", "jo")],
+        libraries: vec![
+            library_summary(LIBRARY, "Books", LibraryKind::Books, 1_180, 3, 1_280, 31_400.0),
+            library_summary("lib-kids", "Kids", LibraryKind::Books, 24, 0, 30, 140.0),
+            library_summary("lib-podcasts", "Podcasts", LibraryKind::Podcasts, 12, 0, 41, 2_100.0),
+        ],
+        live: true,
+        last_refresh: Some(std::time::SystemTime::now()),
+        ..Default::default()
+    };
+}

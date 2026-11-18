@@ -23,6 +23,7 @@
 //! offers Add or Manage. Dots appear once there's a second source.
 
 use super::focus_ring;
+use super::logos::{LogoStyle, ServerKind, server_logo};
 use super::menus::{POPOVER_PAD, menu_row, popover_at, popover_rule};
 use super::text::elide;
 use crate::icons::{self, Icon};
@@ -39,7 +40,11 @@ pub struct SourceInfo<'a> {
     pub name: &'a str,
     /// What sort of source it is: "Navidrome", "Local folder".
     pub kind: &'a str,
+    /// Drawn for its kind when its server has no logo.
     pub icon: Icon,
+    /// The server it's on, whose logo is drawn beside its dot in Settings'
+    /// rows and the switcher's menu.
+    pub logo: ServerKind,
     pub color: SourceColor,
     pub state: &'a SourceState,
     /// The line under the name, in the app's words: "Synced 2 min ago", a
@@ -139,8 +144,13 @@ const MENU_SOURCE_H: f32 = 36.0;
 /// Where a menu row's dot sits, from the row's left edge: past the check's
 /// gutter.
 const MENU_DOT_X: f32 = POPOVER_PAD + 20.0 + DOT_R;
-/// Where a menu row's text starts: past the widest stack of dots.
-const MENU_TEXT_X: f32 = POPOVER_PAD + 20.0 + 24.0;
+/// Where a menu row's kind starts, past its dot.
+const MENU_MARK_X: f32 = MENU_DOT_X + DOT_R + 5.0;
+/// Where a menu row's text starts: past its kind (and the widest stack of
+/// dots).
+const MENU_TEXT_X: f32 = MENU_MARK_X + KIND_MARK + 7.0;
+/// How big a source's kind is drawn beside its dot.
+pub(super) const KIND_MARK: f32 = 14.0;
 
 /// A spinner's frame interval.
 const SPIN_FRAME: Duration = Duration::from_millis(50);
@@ -592,7 +602,7 @@ enum RowPick {
 
 /// A source in the menu: a check when it's the one in scope (or, with
 /// `toggles`, a box at its leading edge, ticked when it's included), its
-/// dot, its name, and its line under it (in the warning colour when it's
+/// dot, its kind's logo, its name, and its line under it (in the warning colour when it's
 /// [`flagged`]).
 fn source_menu_row(ui: &mut Ui, s: &SourceInfo<'_>, on: bool, toggles: bool) -> Option<RowPick> {
     let t = Tokens::of(ui);
@@ -614,6 +624,7 @@ fn source_menu_row(ui: &mut Ui, s: &SourceInfo<'_>, on: bool, toggles: bool) -> 
             None => {}
         }
         source_dot(ui, pos2(rect.left() + MENU_DOT_X, rect.center().y), s.color);
+        kind_mark(ui, Rect::from_min_size(pos2(rect.left() + MENU_MARK_X, rect.center().y - KIND_MARK / 2.0), vec2(KIND_MARK, KIND_MARK)), s);
         let x = rect.left() + MENU_TEXT_X;
         let room = rect.right() - x - POPOVER_PAD;
         let name = elide(ui, s.name, FontId::proportional(13.0), t.text, room);
@@ -641,6 +652,15 @@ fn source_menu_row(ui: &mut Ui, s: &SourceInfo<'_>, on: bool, toggles: bool) -> 
         return Some(RowPick::Row);
     }
     None
+}
+
+/// A source's kind in `rect`, beside its dot: its server's colour logo, or
+/// its icon in muted ink when the server has none.
+pub(super) fn kind_mark(ui: &Ui, rect: Rect, s: &SourceInfo<'_>) {
+    match server_logo(ui, s.logo, LogoStyle::Color, rect.width()) {
+        Some(logo) => logo.paint_at(ui, rect),
+        None => icons::paint(ui.painter(), rect.shrink(1.0), s.icon, Tokens::of(ui).muted),
+    }
 }
 
 /// The box in a source row's gutter: an outline, filled with the accent
@@ -797,6 +817,7 @@ mod tests {
             name,
             kind: "Server",
             icon: Icon::Disc,
+            logo: ServerKind::Navidrome,
             color: SourceColor::new(color),
             state,
             detail: Some(detail),

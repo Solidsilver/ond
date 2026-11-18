@@ -166,6 +166,22 @@ impl SourceSession {
 }
 
 impl OndApp {
+    pub(super) fn server_identified(&mut self, account: accounts::AccountId, identity: crate::settings::ServerIdentity) {
+        // A no-op must not reapply managed source configuration or its ids.
+        if self.prefs.get(|s| s.source(account).is_some_and(|e| e.server_identity.as_ref() != Some(&identity))) {
+            self.prefs.edit(|s| {
+                if let Some(entry) = s.sources.iter_mut().find(|e| e.id == account) {
+                    entry.server_identity = Some(identity.clone());
+                }
+            });
+        }
+        if let Some(settings) = self.session.settings.as_mut()
+            && let Some(entry) = settings.sources.iter_mut().find(|e| e.id == account)
+        {
+            entry.server_identity = Some(identity);
+        }
+    }
+
     /// Signed in: the session starts (or resumes after an outage).
     pub(super) fn connected(
         &mut self,
@@ -255,6 +271,9 @@ impl OndApp {
                 s.signed_out = false;
             }),
             (None, None) => {}
+        }
+        if let Some(identity) = settings.primary().and_then(|e| e.server_identity.clone()) {
+            self.server_identified(source.account(), identity);
         }
         self.session.settings = Some(*settings);
         if !self.session.online {

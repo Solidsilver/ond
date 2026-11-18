@@ -180,6 +180,8 @@ impl ViewCtx<'_> {
                     rename: true,
                     color: true,
                     sync: (entry.live && can_sync).then_some("Sync now"),
+                    // Only the account in view's rights are known.
+                    manage: (entry.live && self.server.admin.is_some()).then_some("Manage server…"),
                     sign_out: !entry.signed_out,
                     remove: true,
                 };
@@ -188,6 +190,7 @@ impl ViewCtx<'_> {
                     Some(kit::SourceRowEvent::Rename(name)) => SourceAction::Rename(id, name).into(),
                     Some(kit::SourceRowEvent::Color(color)) => SourceAction::Color(id, color).into(),
                     Some(kit::SourceRowEvent::Sync) => Action::SyncNow,
+                    Some(kit::SourceRowEvent::Manage) => Action::ManageServer,
                     Some(kit::SourceRowEvent::SignOut) if entry.live => Action::AskSignOut,
                     Some(kit::SourceRowEvent::SignOut) => SourceAction::AskSignOut(id).into(),
                     Some(kit::SourceRowEvent::Remove) => SourceAction::AskRemove(id).into(),
@@ -268,6 +271,7 @@ impl ViewCtx<'_> {
                 }
             });
         });
+        kit::group(ui, "Credits", kit::logo_credit);
     }
 }
 

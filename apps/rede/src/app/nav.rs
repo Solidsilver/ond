@@ -19,12 +19,15 @@ pub enum Route {
     /// The books in a series, by its name: Audiobookshelf's listing names a
     /// book's series without an id, so the name is what ties them.
     Series(String),
+    /// Running the account's server, at one of its sections. Only there
+    /// while the account may manage it (`server::State::admin`).
+    Server(super::server::Section),
 }
 
 impl Route {
     /// The places the sidebar links to; going to one starts a fresh trail.
     pub fn is_root(&self) -> bool {
-        matches!(self, Route::Home | Route::Library | Route::AllSeries | Route::Downloads | Route::Stats)
+        matches!(self, Route::Home | Route::Library | Route::AllSeries | Route::Downloads | Route::Stats | Route::Server(_))
     }
 }
 
@@ -154,6 +157,7 @@ impl super::view_ctx::ViewCtx<'_> {
             Route::Stats => "Stats".into(),
             Route::Book(id) => self.books.by_id(id).map_or_else(|| "Book".into(), |b| b.title.clone()),
             Route::Series(name) => name.clone(),
+            Route::Server(_) => self.server.label().to_owned(),
         }
     }
 }

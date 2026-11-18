@@ -65,6 +65,7 @@ impl RedeApp {
         if let Some(saved) = self.prefs.get(|s| s.account_by_id(id).cloned())
             && let Some(live) = self.session.account.as_mut().filter(|a| a.id == id)
         {
+            self.server.name = saved.name.clone().unwrap_or_else(|| saved.server.clone());
             live.name = saved.name;
             live.color = saved.color;
         }

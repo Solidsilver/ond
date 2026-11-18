@@ -484,3 +484,35 @@ need a real server and a real history:
   the local session has synced.
 - An account with thousands of sessions should open the page in a few seconds,
   without the window stalling.
+
+## Rede: server Overview (admin backend)
+
+Run these against Audiobookshelf 2.37.2 with the Overview UI connected to
+`Action::Server` and `ViewCtx::server`. They need a real server and another
+client; the automated fake-server tests cannot check its scanner or devices.
+
+- [ ] Sign in as root or admin: the account has a Server place, labelled with
+  its server name. A user or guest account has none. Change an admin to a user
+  in the web client, refresh Overview (or attempt a scan), and verify the 403
+  removes the place after rechecking authorization.
+- [ ] Open Server, start a library scan and watch it start, run and finish live.
+  A scan has elapsed time without a progress percentage. Its finished result
+  stays after closing/reopening Server; its books and library counts sync.
+- [ ] Start another scan and cancel it. Verify it stops on the server; cancel
+  goes over the socket, with no HTTP cancel request. Also try Rescan everything
+  and verify the scan request has `force=1` only for that action.
+- [ ] Play on another client: its user, book, position and device appear in
+  Listening now. Stop playback and close that client. With two clients for
+  the same user, closing one must not remove the other from Online users.
+- [ ] Expire the access token while Server is open, then reconnect. Verify
+  `Token expired` refreshes and reauthenticates with the rotated access token,
+  and the rotated refresh token survives restarting Rede. Inspect verbose logs
+  and the WebSocket URL: no token appears in either.
+- [ ] Disconnect the server while the page is open, restore it, and verify
+  reconnect restores live tasks/listeners. With WebSockets blocked, verify
+  the account goes offline and page work stops rather than continuing to poll.
+  Unblock the socket and verify a successful retry sync restores the live page.
+- [ ] Close Server: the socket closes and there are no further page polls or
+  repaints. Repeat with sign-out and account switch. A network failure marks
+  the account offline and stops the socket; a successful retry sync reconnects
+  while Server remains open. The last-seen timestamp remains visible offline.
