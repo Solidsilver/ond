@@ -155,3 +155,7 @@ minutes paused; 0 disables it). These are editable in the player's speed menu.
 Rede also keeps `downloads.remove_when_finished` (false) and `downloads.limit`
 (null for unlimited, otherwise bytes) in its own settings. Settings › Downloads
 changes both.
+
+Rede remembers `shown_library` on each account (`null` for All libraries,
+otherwise the library id). This is a view preference, not a managed key;
+missing book libraries read as All without changing the saved choice.

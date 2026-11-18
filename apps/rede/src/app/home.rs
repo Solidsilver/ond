@@ -61,7 +61,7 @@ impl ViewCtx<'_> {
             }
             ui.add_space(32.0);
             section_heading(ui, &t, "Recently added", None);
-            let recent = self.books.recent();
+            let recent = self.books.recent(self.effective_library);
             let (cols, tile) = grid_metrics(ui.available_width());
             for row in recent.chunks(cols).take(RECENT_ROWS) {
                 self.book_row(ui, row, tile, tile, None);

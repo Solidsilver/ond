@@ -333,6 +333,10 @@ fn an_idle_window_asks_for_no_frames() {
     let ctx = h.ctx.clone();
     *h.state_mut() = Some(app(&ctx, dir.path(), BOOKS.len()));
     idle(&mut h, "an idle library");
+    app_mut(&mut h).apply(Action::Source(super::manage::SourceAction::ShownLibrary(account().id, Some(LIBRARY.into()))));
+    idle(&mut h, "a narrowed library");
+    app_mut(&mut h).apply(Action::Source(super::manage::SourceAction::ShownLibrary(account().id, None)));
+    idle(&mut h, "All libraries after switching back");
     // A book page too, once its details are there.
     app_mut(&mut h).go(book_route(0));
     idle(&mut h, "an idle book page");
@@ -757,7 +761,7 @@ fn home_lists_the_books_in_progress_last_heard_first_and_the_newest() {
     let ids = app.books.in_progress(&app.positions);
     assert_eq!(titles(&ids, &app), ["Piranesi", "Dune", "Kindred", "Wolf Hall"]);
     assert!(std::sync::Arc::ptr_eq(&ids, &app.books.in_progress(&app.positions)), "worked out once, not every frame");
-    let recent = app.books.recent();
+    let recent = app.books.recent(None);
     assert_eq!(titles(&recent[..2], &app), ["The Left Hand of Darkness", "Dune"]);
 }
 
@@ -1180,4 +1184,130 @@ fn renaming_and_recolouring_an_account_saves_it_and_shows_it_at_once() {
     assert_eq!(saved, [("Home".to_owned(), accounts::SourceColor::new(0)), ("Office".to_owned(), accounts::SourceColor::new(6))]);
     let shown: Vec<String> = app.view().source_entries().into_iter().map(|e| e.name).collect();
     assert_eq!(shown, ["Home", "Office"]);
+}
+
+#[test]
+fn choosing_a_library_narrows_the_memoised_views_without_reading_the_shelf() {
+    use crate::settings::{KnownLibrary, LibraryFilter};
+    use std::sync::Arc;
+
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut app = app(&ctx, dir.path(), BOOKS.len());
+    assert!(!app.view().has_library_picker(), "one book library needs no picker");
+    listened(&mut app);
+    downloaded(&mut app);
+    let kids = "kids".to_owned();
+    let empty = "empty".to_owned();
+    app.prefs.edit(|s| {
+        s.accounts[0].libraries.extend([KnownLibrary { id: kids.clone(), name: "Kids".into() }, KnownLibrary { id: empty.clone(), name: "Empty".into() }])
+    });
+    let mut list = app.books.all().as_ref().clone();
+    for (i, book) in list.iter_mut().enumerate() {
+        if i % 2 == 0 {
+            book.library = kids.clone();
+        }
+    }
+    app.books.set(list);
+    // Switching has no shelf or source to ask, and preserves the listing.
+    app.sync.offline = true;
+    app.session.shelf = None;
+    app.session.source = None;
+    let all = Arc::clone(app.books.all());
+    let version = app.books.version();
+    let progress = app.books.in_progress(&app.positions);
+    let downloads = app.books.download_rows(&app.downloads);
+    let counts = app.books.library_counts();
+    assert_eq!(counts.get(&kids), Some(&6));
+    assert_eq!(counts.get(LIBRARY), Some(&6));
+    assert_eq!(counts.get(&empty).copied().unwrap_or(0), 0);
+    let shown = |app: &mut RedeApp, filter| {
+        let view = app.view();
+        view.books.shown(view.sort, filter, view.positions, None, view.downloads, view.effective_library)
+    };
+    let everything = shown(&mut app, LibraryFilter::All);
+    let recent = app.books.recent(None);
+    let series = app.books.series("Hainish", None);
+    let all_series = app.books.all_series(None);
+    let index = app.books.index(None);
+    let not_started = shown(&mut app, LibraryFilter::NotStarted);
+    app.apply(Action::Source(super::manage::SourceAction::ShownLibrary(account().id, Some(kids.clone()))));
+    assert_eq!(app.prefs.get(|s| s.accounts[0].shown_library.clone()), Some(kids.clone()));
+    assert_eq!(app.session.account.as_ref().unwrap().shown_library, Some(kids.clone()));
+    {
+        let mut view = app.view();
+        assert_eq!(view.shown_library, Some(&kids));
+        assert_eq!(view.effective_library, Some(&kids));
+        assert!(view.has_library_picker());
+        assert_eq!(view.book_libraries().len(), 3);
+        assert!(!view.narrowed_library_is_empty());
+    }
+    let narrowed = shown(&mut app, LibraryFilter::All);
+    assert_eq!(narrowed.len(), 6);
+    assert!(narrowed.iter().all(|&i| all[i].library == kids));
+    assert!(!Arc::ptr_eq(&everything, &narrowed));
+    assert!(Arc::ptr_eq(&narrowed, &shown(&mut app, LibraryFilter::All)), "redrawing reuses the choice's memo");
+    let filtered = shown(&mut app, LibraryFilter::NotStarted);
+    assert!(!Arc::ptr_eq(&not_started, &filtered));
+    assert!(filtered.iter().all(|&i| all[i].library == kids));
+    assert!(Arc::ptr_eq(&filtered, &shown(&mut app, LibraryFilter::NotStarted)));
+    let kids_recent = app.books.recent(Some(&kids));
+    assert!(!Arc::ptr_eq(&recent, &kids_recent));
+    assert!(kids_recent.iter().all(|&i| all[i].library == kids));
+    assert_eq!(kids_recent[0], 0);
+    let kids_series = app.books.series("Hainish", Some(&kids));
+    assert!(!Arc::ptr_eq(&series, &kids_series));
+    assert_eq!(*kids_series, [0]);
+    let kids_all_series = app.books.all_series(Some(&kids));
+    assert!(!Arc::ptr_eq(&all_series, &kids_all_series));
+    assert!(kids_all_series.iter().flat_map(|s| &s.books).all(|&i| all[i].library == kids));
+    let kids_index = app.books.index(Some(&kids));
+    assert!(!Arc::ptr_eq(&index, &kids_index));
+    assert!(Arc::ptr_eq(&kids_index, &app.books.index(Some(&kids))));
+    assert!(Arc::ptr_eq(&counts, &app.books.library_counts()));
+    assert!(Arc::ptr_eq(&progress, &app.books.in_progress(&app.positions)), "Continue listening stays account-wide");
+    assert!(progress.iter().any(|&i| all[i].library != kids));
+    assert!(Arc::ptr_eq(&downloads, &app.books.download_rows(&app.downloads)), "Downloads stays account-wide");
+    assert!(Arc::ptr_eq(&all, app.books.all()));
+    assert_eq!(app.books.version(), version);
+    assert!(!app.sync.running);
+
+    app.apply(Action::Source(super::manage::SourceAction::ShownLibrary(account().id, Some(empty))));
+    assert!(app.view().narrowed_library_is_empty());
+    assert!(shown(&mut app, LibraryFilter::All).is_empty());
+    app.apply(Action::Source(super::manage::SourceAction::ShownLibrary(account().id, None)));
+    assert!(!app.view().narrowed_library_is_empty());
+    assert_eq!(shown(&mut app, LibraryFilter::All).len(), all.len());
+
+    app.books.set(vec![all[0].clone()]);
+    assert_eq!(app.books.library_counts().get(&kids), Some(&1), "counts follow a new books version");
+    app.books.clear();
+    assert!(app.books.library_counts().is_empty());
+}
+
+#[test]
+fn a_missing_or_non_book_library_reads_as_all_without_forgetting_the_choice() {
+    use sources::{Library, LibraryKind};
+
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut app = app(&ctx, dir.path(), BOOKS.len());
+    let remembered = LIBRARY.to_owned();
+    app.apply(Action::Source(super::manage::SourceAction::ShownLibrary(account().id, Some(remembered.clone()))));
+    let report = |libraries| crate::sync::Outcome::Done(crate::sync::Report { libraries, items: 0, removed: 0 });
+    for kind in [None, Some(LibraryKind::Podcasts)] {
+        let libraries: Vec<Library> = kind.into_iter().map(|kind| Library { id: remembered.clone(), name: "Books".into(), kind }).collect();
+        app.sync_done(report(crate::sync::book_libraries(&libraries)));
+        let view = app.view();
+        assert_eq!(view.shown_library, Some(&remembered));
+        assert_eq!(view.effective_library, None);
+        assert!(view.book_libraries().is_empty());
+        assert!(!view.has_library_picker());
+        let shown = view.books.order(view.sort, view.positions, view.effective_library);
+        assert_eq!(shown.len(), BOOKS.len());
+        assert_eq!(app.prefs.get(|s| s.accounts[0].shown_library.clone()), Some(remembered.clone()));
+    }
+    app.sync_done(report(vec![crate::settings::KnownLibrary { id: remembered.clone(), name: "Books".into() }]));
+    assert_eq!(app.view().effective_library, Some(&remembered), "a transient empty listing never erases the saved choice");
+    assert!(!app.view().has_library_picker());
 }

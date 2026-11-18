@@ -10,6 +10,7 @@ pub use shell::updates::{UpdateChannel, UpdateCheck};
 
 use accounts::{AccountId, Scope, SourceColor};
 use serde::{Deserialize, Serialize};
+use sources::LibraryId;
 use std::path::PathBuf;
 
 /// The keychain service, the same as the bundle id.
@@ -103,6 +104,10 @@ pub struct Account {
     /// The book libraries seen at the last sync.
     #[serde(default)]
     pub libraries: Vec<KnownLibrary>,
+    /// The one book library shown, or all of them. Kept even if a listing
+    /// temporarily loses it; frames resolve missing libraries to All.
+    #[serde(default)]
+    pub shown_library: Option<LibraryId>,
     /// How the account last signed in, for Settings to say. Unknown for an
     /// account saved before Rede kept it, until it signs in again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -148,6 +153,7 @@ impl Account {
             username: username.into(),
             device_id: uuid::Uuid::new_v4().to_string(),
             libraries: Vec::new(),
+            shown_library: None,
             sign_in: None,
             color: SourceColor::default(),
             name: None,
@@ -159,6 +165,13 @@ impl Account {
     /// username.
     pub fn display_name(&self) -> &str {
         self.name.as_deref().unwrap_or(&self.username)
+    }
+
+    /// The remembered choice only while it is still a book library. Reading
+    /// the fallback never rewrites settings, so a transient listing loses
+    /// neither the choice nor its offline usefulness when the library returns.
+    pub fn effective_library(&self) -> Option<&LibraryId> {
+        self.shown_library.as_ref().filter(|id| self.libraries.iter().any(|library| library.id == **id))
     }
 
     /// What the client tells the server about this device.
@@ -548,6 +561,25 @@ mod tests {
 
     fn login() -> Settings {
         Settings { accounts: vec![Account::new("https://books.example.com", "sam")], ..Default::default() }
+    }
+
+    #[test]
+    fn the_library_choice_round_trips_per_account_and_older_settings_show_all() {
+        let mut settings = login();
+        settings.accounts.push(Account::new("https://family.example.com", "sam"));
+        settings.accounts[0].shown_library = Some("kids".into());
+        let read = Settings::from_json(&serde_json::to_vec(&settings).unwrap()).unwrap();
+        assert_eq!(read, settings);
+        assert_eq!(read.accounts[0].shown_library.as_deref(), Some("kids"));
+        assert_eq!(read.accounts[1].shown_library, None);
+
+        let mut old = serde_json::to_value(settings).unwrap();
+        for account in old["accounts"].as_array_mut().unwrap() {
+            account.as_object_mut().unwrap().remove("shown_library");
+        }
+        let read = Settings::from_json(&serde_json::to_vec(&old).unwrap()).unwrap();
+        assert_eq!(read.accounts.len(), 2);
+        assert!(read.accounts.iter().all(|account| account.shown_library.is_none()));
     }
 
     #[test]

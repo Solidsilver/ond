@@ -68,7 +68,7 @@ impl ViewCtx<'_> {
     pub(super) fn palette_ui(&mut self, ctx: &egui::Context) {
         let Some(palette) = self.palette.as_mut() else { return };
         let mut verb = palette_keys(ctx);
-        let index = self.books.index();
+        let index = self.books.index(self.effective_library);
         let books = Arc::clone(self.books.all());
         let Palette { state, results, matcher, index: searched, to_book } = palette;
         let mut rows = Rows {

@@ -9,6 +9,12 @@
 //! order and filter, and per positions version where they depend on where the
 //! books are ([`crate::memo::Memo`]), so a frame lays out what it can rather
 //! than sorting.
+//!
+//! Narrowed lists take `library`, the frame's effective library choice, and
+//! include it in their versioned memo keys. `all`, `in_progress`, downloads,
+//! and their memos stay account-wide. `library_counts` counts the in-memory
+//! listing once per books version; picker rows combine it with the account's
+//! known book libraries (including empty ones). No choice reads the shelf.
 
 use super::Action;
 use super::downloads_page::BookDownload;
@@ -23,7 +29,7 @@ use crate::widgets::elide;
 use egui::{FontId, Rect, Sense, Ui, pos2, vec2};
 use shell::icons::Icon;
 use shell::theme::Tokens;
-use sources::{Item, ItemSummary};
+use sources::{Item, ItemSummary, LibraryId};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -67,11 +73,11 @@ pub struct Books {
     /// Home's lists: the books in progress, per library and positions
     /// version, and the newest, per library version.
     in_progress: Memo<(u64, u64), Vec<usize>>,
-    recent: Memo<u64, Vec<usize>>,
+    recent: Memo<LibraryKey, Vec<usize>>,
     /// The series page's books, per library version and series name.
-    series: Memo<(u64, String), Vec<usize>>,
+    series: Memo<(LibraryKey, String), Vec<usize>>,
     /// Every series and its books, for the Series place, per library version.
-    all_series: Memo<u64, Vec<SeriesEntry>>,
+    all_series: Memo<LibraryKey, Vec<SeriesEntry>>,
     /// A book's details once its page asked for them. By the book's own id:
     /// one account is shown for now.
     pub details: HashMap<String, Details>,
@@ -79,7 +85,9 @@ pub struct Books {
     /// page drawn every frame parses its markup once.
     descriptions: Memo<(String, String), Vec<shell::rich::Block>>,
     /// What the palette searches, per library version.
-    index: Memo<u64, super::search::BookIndex>,
+    index: Memo<LibraryKey, super::search::BookIndex>,
+    #[cfg_attr(not(test), expect(dead_code, reason = "The library picker UI will consume this data API."))]
+    counts: Memo<u64, HashMap<LibraryId, usize>>,
     /// Each book's download, and the Downloads page's rows, per library
     /// version and downloads version.
     downloads: Memo<(u64, u64), HashMap<String, BookDownload>>,
@@ -131,10 +139,14 @@ impl Books {
     }
 
     /// Indices into [`all`](Self::all), in the order `sort` draws them.
-    pub fn order(&mut self, sort: LibrarySort, positions: &Positions) -> Arc<Vec<usize>> {
-        let key = self.order_key(sort, positions);
+    pub fn order(&mut self, sort: LibrarySort, positions: &Positions, library: Option<&LibraryId>) -> Arc<Vec<usize>> {
+        let key = self.order_key(sort, positions, library);
         let books = &self.all;
-        self.order.get(key, || sorted_ids(books, sort, positions))
+        self.order.get(key, || {
+            let mut ids = sorted_ids(books, sort, positions);
+            ids.retain(|&i| in_library(&books[i], library));
+            ids
+        })
     }
 
     /// Indices into [`all`](Self::all) of the books `filter` lets through,
@@ -148,8 +160,9 @@ impl Books {
         positions: &Positions,
         loaded: Option<(String, Stage)>,
         downloads: &crate::downloads::State,
+        library: Option<&LibraryId>,
     ) -> Arc<Vec<usize>> {
-        let order = self.order(sort, positions);
+        let order = self.order(sort, positions, library);
         if filter == LibraryFilter::All {
             return order;
         }
@@ -157,7 +170,7 @@ impl Books {
         // progress doesn't filter the shelf again by stage.
         let downloads_version = if filter == LibraryFilter::Downloaded { downloads.version } else { 0 };
         let here = (filter == LibraryFilter::Downloaded).then(|| self.downloads(downloads));
-        let key = (self.order_key(sort, positions), positions.version(), filter, loaded, downloads_version);
+        let key = (self.order_key(sort, positions, library), positions.version(), filter, loaded, downloads_version);
         let books = &self.all;
         let loaded = key.3.clone();
         self.shown.get(key, || {
@@ -186,8 +199,8 @@ impl Books {
         self.download_rows.get((self.version, state.version), || super::downloads_page::download_rows(books, state, &downloads))
     }
 
-    fn order_key(&self, sort: LibrarySort, positions: &Positions) -> OrderKey {
-        (self.version, sort, if sort.by_position() { positions.version() } else { 0 })
+    fn order_key(&self, sort: LibrarySort, positions: &Positions, library: Option<&LibraryId>) -> OrderKey {
+        (self.library_key(library), sort, if sort.by_position() { positions.version() } else { 0 })
     }
 
     /// Indices into [`all`](Self::all) of the books in progress, the one
@@ -199,30 +212,63 @@ impl Books {
 
     /// Indices into [`all`](Self::all), newest first. Its own memo, so Home
     /// doesn't undo the library's order.
-    pub fn recent(&mut self) -> Arc<Vec<usize>> {
+    pub fn recent(&mut self, library: Option<&LibraryId>) -> Arc<Vec<usize>> {
         let books = &self.all;
-        self.recent.get(self.version, || sorted_ids(books, LibrarySort::Added, &Positions::default()))
+        self.recent.get((self.version, library.cloned()), || {
+            let mut ids = sorted_ids(books, LibrarySort::Added, &Positions::default());
+            ids.retain(|&i| in_library(&books[i], library));
+            ids
+        })
     }
 
     /// Indices into [`all`](Self::all) of the books in the series called
     /// `name`, in its order (see [`series_ids`]).
-    pub fn series(&mut self, name: &str) -> Arc<Vec<usize>> {
+    pub fn series(&mut self, name: &str, library: Option<&LibraryId>) -> Arc<Vec<usize>> {
         let books = &self.all;
-        self.series.get((self.version, name.to_owned()), || series_ids(books, name))
+        self.series.get(((self.version, library.cloned()), name.to_owned()), || {
+            let mut ids = series_ids(books, name);
+            ids.retain(|&i| in_library(&books[i], library));
+            ids
+        })
     }
 
     /// Every series the shelf's books are in, by name, each with its books
     /// in its order.
-    pub fn all_series(&mut self) -> Arc<Vec<SeriesEntry>> {
+    pub fn all_series(&mut self, library: Option<&LibraryId>) -> Arc<Vec<SeriesEntry>> {
         let books = &self.all;
-        self.all_series.get(self.version, || all_series(books))
+        self.all_series.get((self.version, library.cloned()), || {
+            let mut entries = all_series(books);
+            for entry in &mut entries {
+                entry.books.retain(|&i| in_library(&books[i], library));
+            }
+            entries.retain(|entry| !entry.books.is_empty());
+            entries
+        })
     }
 
     /// The palette's haystack for this listing, built once per version: a
     /// keystroke only scores it.
-    pub fn index(&mut self) -> Arc<super::search::BookIndex> {
+    pub fn index(&mut self, library: Option<&LibraryId>) -> Arc<super::search::BookIndex> {
         let books = &self.all;
-        self.index.get(self.version, || super::search::BookIndex::new(books))
+        self.index.get((self.version, library.cloned()), || super::search::BookIndex::new(books, library))
+    }
+
+    /// Counts from the in-memory listing, once per books version. Missing
+    /// ids have zero books; use the account's book libraries for picker rows.
+    #[cfg_attr(not(test), expect(dead_code, reason = "The library picker UI will consume this data API."))]
+    pub fn library_counts(&mut self) -> Arc<HashMap<LibraryId, usize>> {
+        let books = &self.all;
+        self.counts.get(self.version, || {
+            let mut counts = HashMap::new();
+            for book in books.iter() {
+                *counts.entry(book.library.clone()).or_default() += 1;
+            }
+            counts
+        })
+    }
+
+    fn library_key(&self, library: Option<&LibraryId>) -> LibraryKey {
+        (self.version, library.cloned())
     }
 
     pub fn loaded(&mut self, id: &str, item: Item) {
@@ -244,7 +290,14 @@ impl Books {
 /// The library version, the order, and the positions version when the order
 /// follows them (0 when it doesn't, so a position saved while playing doesn't
 /// sort the shelf by title again).
-type OrderKey = (u64, LibrarySort, u64);
+type OrderKey = (LibraryKey, LibrarySort, u64);
+
+/// A listing and the effective choice within it, never an Arc's address.
+type LibraryKey = (u64, Option<LibraryId>);
+
+pub(super) fn in_library(book: &ItemSummary, library: Option<&LibraryId>) -> bool {
+    library.is_none_or(|id| book.library == *id)
+}
 
 /// The order's key, the positions version, the filter, the loaded book
 /// with its stage while the player is ahead of what was saved for it, and
@@ -423,7 +476,7 @@ impl ViewCtx<'_> {
             return;
         }
         let loaded = if self.filter == LibraryFilter::All { None } else { self.loaded_stage() };
-        let ids = self.books.shown(self.sort, self.filter, self.positions, loaded, self.downloads);
+        let ids = self.books.shown(self.sort, self.filter, self.positions, loaded, self.downloads, self.effective_library);
         self.library_heading(ui, ids.len());
         if ids.is_empty() {
             let (title, body) = filter_empty(self.filter);
@@ -716,7 +769,7 @@ mod tests {
         let mut books = Books::default();
         books.set(list.clone());
         let none = crate::downloads::State::default();
-        let shown = |books: &mut Books, filter, positions: &Positions| books.shown(LibrarySort::Title, filter, positions, None, &none);
+        let shown = |books: &mut Books, filter, positions: &Positions| books.shown(LibrarySort::Title, filter, positions, None, &none, None);
         assert_eq!(named(&list, &shown(&mut books, LibraryFilter::InProgress, &positions)), ["Alpha", "Beta", "Delta"]);
         assert_eq!(named(&list, &shown(&mut books, LibraryFilter::NotStarted, &positions)), ["Epsilon", "Zeta"]);
         assert_eq!(named(&list, &shown(&mut books, LibraryFilter::Finished, &positions)), ["Gamma"]);
@@ -729,7 +782,7 @@ mod tests {
         // The book in the player, started before its first report, counts as
         // begun.
         let loaded = Some(("e".to_owned(), Stage::InProgress));
-        assert_eq!(named(&list, &books.shown(LibrarySort::Title, LibraryFilter::NotStarted, &positions, loaded, &none)), ["Zeta"]);
+        assert_eq!(named(&list, &books.shown(LibrarySort::Title, LibraryFilter::NotStarted, &positions, loaded, &none, None)), ["Zeta"]);
     }
 
     #[test]
@@ -753,8 +806,9 @@ mod tests {
             version: 1,
             ..Default::default()
         };
-        let shown =
-            |books: &mut Books, downloads: &crate::downloads::State| books.shown(LibrarySort::Title, LibraryFilter::Downloaded, &positions, None, downloads);
+        let shown = |books: &mut Books, downloads: &crate::downloads::State| {
+            books.shown(LibrarySort::Title, LibraryFilter::Downloaded, &positions, None, downloads, None)
+        };
         assert_eq!(named(&list, &shown(&mut books, &downloads)), ["Beta"], "a book still on its way isn't downloaded yet");
         let first = shown(&mut books, &downloads);
         assert!(Arc::ptr_eq(&first, &shown(&mut books, &downloads)));
@@ -768,12 +822,12 @@ mod tests {
         let (list, mut positions) = listened_shelf();
         let mut books = Books::default();
         books.set(list);
-        let by_title = books.order(LibrarySort::Title, &positions);
+        let by_title = books.order(LibrarySort::Title, &positions, None);
         heard(&mut positions, "e", 60.0, false, Some(1));
-        assert!(Arc::ptr_eq(&by_title, &books.order(LibrarySort::Title, &positions)));
-        let by_listening = books.order(LibrarySort::Listened, &positions);
+        assert!(Arc::ptr_eq(&by_title, &books.order(LibrarySort::Title, &positions, None)));
+        let by_listening = books.order(LibrarySort::Listened, &positions, None);
         heard(&mut positions, "f", 60.0, false, Some(0));
-        let again = books.order(LibrarySort::Listened, &positions);
+        let again = books.order(LibrarySort::Listened, &positions, None);
         assert!(!Arc::ptr_eq(&by_listening, &again));
         assert_eq!(again[0], 5, "the book just heard comes first");
     }

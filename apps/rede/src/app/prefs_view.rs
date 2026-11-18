@@ -1,6 +1,8 @@
 //! The preferences a frame reads: one copy, taken once when the frame starts,
 //! so a view never locks [`crate::prefs::Prefs`] while drawing. Changes
 //! are asked for as actions and applied after the frame.
+//! `shown_library` is the active account's saved choice; `effective_library`
+//! resolves a library absent from its book libraries to All without saving.
 
 use crate::prefs::Prefs;
 use crate::settings::{Account, LibraryFilter, LibrarySort};
@@ -12,6 +14,8 @@ pub struct PrefsView {
     pub skipped_update: Option<String>,
     pub accounts: Vec<Account>,
     pub scope: Scope,
+    pub shown_library: Option<sources::LibraryId>,
+    pub effective_library: Option<sources::LibraryId>,
     pub sort: LibrarySort,
     /// Which books the library shows.
     pub filter: LibraryFilter,
@@ -33,6 +37,8 @@ impl PrefsView {
             skipped_update: s.skipped_update.clone(),
             accounts: s.accounts.clone(),
             scope: s.scope.clone(),
+            shown_library: s.account().and_then(|a| a.shown_library.clone()),
+            effective_library: s.account().and_then(|a| a.effective_library().cloned()),
             sort: s.sort,
             filter: s.filter,
             zoom: s.zoom,

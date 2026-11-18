@@ -51,7 +51,7 @@ const GAP_Y: f32 = 24.0;
 impl ViewCtx<'_> {
     /// The Series place: every series as a tile, by name.
     pub(super) fn all_series_page(&mut self, ui: &mut Ui) {
-        let all = self.books.all_series();
+        let all = self.books.all_series(self.effective_library);
         let count = match all.len() {
             0 => None,
             1 => Some("1 series".to_owned()),
@@ -159,7 +159,7 @@ impl ViewCtx<'_> {
 
     pub(super) fn series_page(&mut self, ui: &mut Ui, name: &str) {
         let t = Tokens::of(ui);
-        let ids = self.books.series(name);
+        let ids = self.books.series(name, self.effective_library);
         if ids.is_empty() {
             shell::kit::page_heading(ui, name, None);
             shell::kit::empty_state(ui, Icon::List, "This series isn't here", "It may have been renamed or removed on the server. Sync again to see.");

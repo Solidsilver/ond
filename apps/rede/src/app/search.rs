@@ -1,5 +1,6 @@
 //! Quick search over the books in memory: no server call, and nothing stored.
-//! The haystack is built once per library version (see [`Books::index`]);
+//! The haystack is built once per books version and effective library choice
+//! (see [`Books::index`]);
 //! each keystroke only scores it, with the ranking Ond's palette uses
 //! (`shell::search`: literal first, fuzzy second).
 //!
@@ -14,14 +15,19 @@
 //! doesn't list Don Leslie for his "le"), and scattered letters count only
 //! when nothing has any word as typed.
 //!
-//! An empty query lists the books in progress, the most recently listened
-//! first, so ⌘K ⏎ is the way back to a book.
+//! The choice narrows books and names before ranking and capping. Results'
+//! `other_libraries` counts matching books outside it, without caps or duplicate
+//! name hits, for the hint below the results. All book indices stay indices
+//! into `Books::all`; changing the choice rebuilds the memoised index.
+//!
+//! An empty query lists the chosen library's books in progress, most recently
+//! listened first, so ⌘K ⏎ is the way back to a book.
 //!
 //! [`Books::index`]: super::Books::index
 
 use super::progress::Positions;
-use shell::search::{Hay, Matcher, Query, Rank, Scored, plain, scored};
-use sources::ItemSummary;
+use shell::search::{Hay, Matcher, Query, Rank, Scored, plain, scored, scored_where};
+use sources::{ItemSummary, LibraryId};
 use std::collections::BTreeMap;
 
 /// Results shown per group.
@@ -71,6 +77,8 @@ pub struct Name {
 /// indices are the listing's (`Books::all`) for the version it was built
 /// from.
 pub struct BookIndex {
+    /// Whether each book belongs to the effective choice.
+    included: Vec<bool>,
     book_hay: Vec<Hay>,
     /// Each title, folded as the query is, to tell an exact title.
     titles: Vec<String>,
@@ -91,6 +99,9 @@ pub enum Hit {
 /// has anything.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Results {
+    /// Matching books outside the choice, before display caps; zero for All
+    /// or an empty query (whose rows are listening history rather than matches).
+    pub other_libraries: usize,
     pub in_progress: Vec<usize>,
     pub top: Option<Hit>,
     pub books: Vec<usize>,
@@ -143,7 +154,8 @@ impl Results {
 }
 
 impl BookIndex {
-    pub fn new(books: &[ItemSummary]) -> Self {
+    pub fn new(books: &[ItemSummary], library: Option<&LibraryId>) -> Self {
+        let included: Vec<bool> = books.iter().map(|b| super::library::in_library(b, library)).collect();
         // Title first (books are mostly found by it), then who wrote and read
         // it and its series, so a name chosen from the palette finds its
         // books.
@@ -161,7 +173,7 @@ impl BookIndex {
         let titles = books.iter().map(|b| plain(&b.title)).collect();
         let names = Kind::ALL.map(|kind| {
             let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
-            for b in books {
+            for b in books.iter().filter(|b| super::library::in_library(b, library)) {
                 let mut seen: Vec<&str> = match kind {
                     Kind::Author => b.authors.iter().map(String::as_str).collect(),
                     Kind::Narrator => b.narrators.iter().map(String::as_str).collect(),
@@ -177,7 +189,7 @@ impl BookIndex {
             counts.into_iter().map(|(name, books)| Name { name: name.to_owned(), books }).collect::<Vec<_>>()
         });
         let name_hay = std::array::from_fn(|k| names[k].iter().map(|n: &Name| Hay::new(&n.name)).collect());
-        Self { book_hay, titles, names, name_hay }
+        Self { included, book_hay, titles, names, name_hay }
     }
 
     pub fn name(&self, kind: Kind, i: usize) -> Option<&Name> {
@@ -187,8 +199,18 @@ impl BookIndex {
     /// What `query` finds. An empty one lists the books in progress from
     /// `positions` (keyed by book id), the most recently listened first.
     pub fn search(&self, query: &str, matcher: &mut Matcher, books: &[ItemSummary], positions: &Positions) -> Results {
-        let Some(q) = Query::new(query) else { return Results { in_progress: in_progress(books, positions), ..Results::default() } };
-        let mut found = scored(&q, &self.book_hay, matcher, |_| 0);
+        let Some(q) = Query::new(query) else {
+            let mut ids = super::progress::in_progress(books, positions);
+            ids.retain(|&i| self.included[i]);
+            ids.truncate(MAX_IN_PROGRESS);
+            return Results { in_progress: ids, ..Results::default() };
+        };
+        // Filter before the scorer's literal-first pass, so a stronger match
+        // outside the choice cannot suppress its fuzzy fallback.
+        let mut found = scored_where(&q, &self.book_hay, matcher, |i| self.included[i], |_| 0);
+        let mut other = scored_where(&q, &self.book_hay, matcher, |i| !self.included[i], |_| 0);
+        let other_floor = other.first().map_or(0, |s| s.rank.tier.min(2));
+        other.retain(|s| s.rank.tier >= other_floor);
         // People and series with more books win ties.
         let mut names: [Vec<Scored>; 3] = std::array::from_fn(|k| scored(&q, &self.name_hay[k], matcher, |i| self.names[k][i].books as i64));
         let strongest = std::iter::once(&found).chain(&names).filter_map(|v| v.first()).map(|s| s.rank.tier).max().unwrap_or(0);
@@ -223,20 +245,13 @@ impl BookIndex {
             None => None,
         };
         Results {
+            other_libraries: other.len(),
             in_progress: Vec::new(),
             top,
             books: take(&found, top_group == Some(0), MAX_BOOKS),
             names: std::array::from_fn(|k| take(&names[k], top_group == Some(k + 1), MAX_NAMES)),
         }
     }
-}
-
-/// The books in progress as an empty query lists them: Home's order, cut to
-/// what the palette shows.
-fn in_progress(books: &[ItemSummary], positions: &Positions) -> Vec<usize> {
-    let mut ids = super::progress::in_progress(books, positions);
-    ids.truncate(MAX_IN_PROGRESS);
-    ids
 }
 
 #[cfg(test)]
@@ -270,7 +285,7 @@ mod tests {
 
     fn search(query: &str, positions: &Positions) -> (Results, Vec<String>) {
         let books = shelf();
-        let index = BookIndex::new(&books);
+        let index = BookIndex::new(&books, None);
         let r = index.search(query, &mut Matcher::default(), &books, positions);
         let rows = (0..r.len())
             .map(|n| match r.hit(n).unwrap() {
@@ -348,9 +363,69 @@ mod tests {
     }
 
     #[test]
+    fn a_choice_narrows_books_and_names_and_counts_other_matching_books_before_caps() {
+        let kids = "kids".to_owned();
+        let books: Vec<ItemSummary> = (0..20)
+            .map(|i| ItemSummary {
+                library: if i < 2 { kids.clone() } else { "adults".into() },
+                ..book(&i.to_string(), &format!("Record {i}"), if i < 2 { "Shared Author" } else { "Other Author" }, "Shared Reader", Some("Shared Series"))
+            })
+            .collect();
+        let mut matcher = Matcher::default();
+        let positions = Positions::default();
+        let index = BookIndex::new(&books, Some(&kids));
+        let result = index.search("record", &mut matcher, &books, &positions);
+        let ids: Vec<_> = (0..result.len())
+            .filter_map(|n| match result.hit(n) {
+                Some(Hit::Book(i)) => Some(i),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ids.len(), 2);
+        assert!(ids.iter().all(|&i| books[i].library == kids));
+        assert_eq!(result.other_libraries, 18, "other matches count books, without the display cap");
+        let result = index.search("shared", &mut matcher, &books, &positions);
+        assert_eq!(result.other_libraries, 18, "an author, narrator and series never count a book twice");
+        for n in 0..result.len() {
+            if let Some(Hit::Name(kind, i)) = result.hit(n) {
+                assert_eq!(index.name(kind, i).unwrap().books, 2, "name counts follow the choice too");
+            }
+        }
+        let result = index.search("other", &mut matcher, &books, &positions);
+        for n in 0..result.len() {
+            match result.hit(n).unwrap() {
+                Hit::Book(i) => assert_eq!(books[i].library, kids),
+                Hit::Name(kind, i) => assert_ne!(index.name(kind, i).unwrap().name, "Other Author", "an outside name cannot leak into the results"),
+            }
+        }
+        assert_eq!(result.other_libraries, 18);
+        assert_eq!(BookIndex::new(&books, None).search("record", &mut matcher, &books, &positions).other_libraries, 0);
+
+        let mut positions = Positions::default();
+        for (id, position) in [progress("0", 60.0, false, 120), progress("2", 60.0, false, 60)] {
+            positions.insert(id, position);
+        }
+        let result = index.search("", &mut matcher, &books, &positions);
+        assert_eq!(result.in_progress, [0], "empty search follows the choice too; Home's Continue listening is separate");
+        assert_eq!(result.other_libraries, 0);
+    }
+
+    #[test]
+    fn stronger_matches_outside_the_choice_do_not_suppress_its_results() {
+        let kids = "kids".to_owned();
+        let books = vec![
+            ItemSummary { library: kids.clone(), ..book("one", "Kindred", "", "", None) },
+            ItemSummary { library: "adults".into(), ..book("two", "Kndred", "", "", None) },
+        ];
+        let result = BookIndex::new(&books, Some(&kids)).search("kndred", &mut Matcher::default(), &books, &Positions::default());
+        assert_eq!(result.books, [0]);
+        assert_eq!(result.other_libraries, 1);
+    }
+
+    #[test]
     fn groups_are_capped() {
         let books: Vec<ItemSummary> = (0..20).map(|i| book(&i.to_string(), &format!("Record {i}"), &format!("Record Author {i}"), "Reader", None)).collect();
-        let index = BookIndex::new(&books);
+        let index = BookIndex::new(&books, None);
         let r = index.search("record", &mut Matcher::default(), &books, &Positions::default());
         assert!(r.books.len() <= MAX_BOOKS && r.names.iter().all(|n| n.len() <= MAX_NAMES));
         assert_eq!(r.hit(0), r.top);

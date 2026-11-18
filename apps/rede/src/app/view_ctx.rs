@@ -2,6 +2,13 @@
 //! the artwork cache to draw from, and a list of [`Action`]s to ask for
 //! everything else. A view that takes a `ViewCtx` never changes state behind the
 //! app's back; the app applies the actions after the frame.
+//!
+//! Library pickers read `shown_library` (saved) and `effective_library`
+//! (missing book libraries read as All), `book_libraries()` and the memoised
+//! `Books::library_counts()`. `has_library_picker()` hides a one-library
+//! account's picker; `narrowed_library_is_empty()` ignores the progress filter.
+//! Push `Action::Source(manage::SourceAction::ShownLibrary(account, choice))`
+//! to change it. Search exposes its other-library book count on `search::Results`.
 
 use super::session::Session;
 use super::{Action, Books, Nav, RedeApp, SyncState};
@@ -11,6 +18,9 @@ use crate::settings::{Account, LibraryFilter, LibrarySort};
 pub struct ViewCtx<'a> {
     pub accounts: &'a [Account],
     pub scope: &'a accounts::Scope,
+    #[cfg_attr(not(test), expect(dead_code, reason = "The library picker UI will consume this data API."))]
+    pub shown_library: Option<&'a sources::LibraryId>,
+    pub effective_library: Option<&'a sources::LibraryId>,
     pub books: &'a mut Books,
     pub server: &'a super::server::State,
     pub session: &'a Session,
@@ -62,6 +72,8 @@ impl RedeApp {
         ViewCtx {
             accounts: &self.shown.accounts,
             scope: &self.shown.scope,
+            shown_library: self.shown.shown_library.as_ref(),
+            effective_library: self.shown.effective_library.as_ref(),
             bookmarks,
             books: &mut self.books,
             session: &self.session,
@@ -90,5 +102,24 @@ impl RedeApp {
             skipped_update: self.shown.skipped_update.as_deref(),
             actions: &mut self.actions,
         }
+    }
+}
+
+impl ViewCtx<'_> {
+    /// The active account's book libraries, including ones with no books.
+    #[cfg_attr(not(test), expect(dead_code, reason = "The library picker UI will consume this data API."))]
+    pub fn book_libraries(&self) -> &[crate::settings::KnownLibrary] {
+        self.scope.single().and_then(|id| self.accounts.iter().find(|a| a.id == id)).or_else(|| self.accounts.first()).map_or(&[], |a| &a.libraries)
+    }
+
+    #[cfg_attr(not(test), expect(dead_code, reason = "The library picker UI will consume this data API."))]
+    pub fn has_library_picker(&self) -> bool {
+        self.book_libraries().len() > 1
+    }
+
+    /// Whether the selected library has no books, before any progress filter.
+    #[cfg_attr(not(test), expect(dead_code, reason = "The library picker UI will consume this data API."))]
+    pub fn narrowed_library_is_empty(&mut self) -> bool {
+        self.effective_library.is_some_and(|id| self.books.library_counts().get(id).copied().unwrap_or(0) == 0)
     }
 }
