@@ -3,9 +3,20 @@
 //!
 //! The same snapshot feeds Now Playing on macOS and MPRIS on Linux (Phosh's
 //! lock screen and quick settings, GNOME and KDE): the book is the title, the
-//! chapter line the artist, the authors the album, and the rate the speed.
+//! chapter line the artist, the authors the album, and the rate the speed,
+//! which a client can set (to the speed control's steps).
+//!
 //! A book has no next track, so the system's Next and Previous skip by the
 //! user's intervals, which is what headset buttons should do mid-book.
+//!
+//! Stop pauses and keeps the place. Ending the listening session is the
+//! app's own Stop; a lock-screen or headset Stop is someone putting the book
+//! down for a while, and should come back to where they were.
+//!
+//! Skips and seeks need a book in play. Once one finishes or stops, the
+//! player still holds it, and a stray headset Previous would reopen it short
+//! of its end and report it unfinished; so nothing moves it then, and MPRIS
+//! stops offering those buttons (`APP.controls_when_stopped`).
 
 use crate::player::{Control, Player};
 use audio::PlayState;
@@ -51,20 +62,32 @@ pub fn snapshot(player: &Player, output: PlayState) -> Option<Snapshot> {
 
 /// How Rede names itself to the system's media controls.
 #[cfg(unix)]
-pub const APP: shell::now_playing::App =
-    shell::now_playing::App { name: "rede", identity: "Rede", desktop_entry: "dev.solidsilver.rede", can_raise: true, rates: (0.5, 3.0) };
+pub const APP: shell::now_playing::App = shell::now_playing::App {
+    name: "rede",
+    identity: "Rede",
+    desktop_entry: "dev.solidsilver.rede",
+    // Raising would focus the window, which winit's Wayland backend can't do
+    // without an activation token, and MPRIS's Raise carries none. Better no
+    // menu item than one that does nothing.
+    can_raise: false,
+    rates: (0.5, 3.0),
+    controls_when_stopped: false,
+};
 
 pub fn control(remote: Remote, player: &Player, back: u32, forward: u32) -> Option<Control> {
     match remote {
         Remote::Play if player.paused || !player.active => Some(Control::Toggle),
-        Remote::Pause if player.active && !player.paused => Some(Control::Toggle),
-        Remote::Play | Remote::Pause => None,
+        Remote::Pause | Remote::Stop if player.active && !player.paused => Some(Control::Toggle),
+        Remote::Play | Remote::Pause | Remote::Stop => None,
+        // The speed control's steps, as the in-app control keeps to.
+        Remote::SetRate(rate) => Some(Control::Speed(crate::timeline::normalize_speed(rate as f32))),
         Remote::Toggle => Some(Control::Toggle),
+        Remote::Next | Remote::Previous | Remote::SkipBy(_) | Remote::Seek(_) if !player.active => None,
         Remote::Next => Some(Control::Skip(f64::from(forward))),
         Remote::Previous => Some(Control::Skip(-f64::from(back))),
         Remote::SkipBy(by) => Some(Control::Skip(by)),
         Remote::Seek(at) => Some(Control::Seek(at)),
-        // The app raises its window itself; it's not a playback control.
+        // Not offered (see `APP`).
         Remote::Raise => None,
     }
 }
@@ -129,6 +152,8 @@ mod tests {
         assert_eq!(control(Remote::Play, &player, 15, 30), None, "already playing");
         assert_eq!(control(Remote::Pause, &player, 15, 30), Some(Control::Toggle));
         assert_eq!(control(Remote::Raise, &player, 15, 30), None);
+        assert_eq!(control(Remote::SetRate(1.33), &player, 15, 30), Some(Control::Speed(1.35)), "to the nearest step");
+        assert_eq!(control(Remote::SetRate(9.0), &player, 15, 30), Some(Control::Speed(3.0)));
         let now = Instant::now();
         let mut publisher = Publisher::default();
         assert!(publisher.update(&player, PlayState::Playing, now));

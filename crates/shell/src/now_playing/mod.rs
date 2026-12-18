@@ -19,7 +19,8 @@ pub use mpris::{install, intervals, publish, set_artwork};
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct App {
     /// The last part of the MPRIS bus name, `org.mpris.MediaPlayer2.<name>`;
-    /// also names the folder covers are written to for the shell to read.
+    /// also names the folder covers are written to for the shell to read
+    /// (in a Flatpak, the app id names it instead).
     pub name: &'static str,
     /// The name the desktop shows for the player.
     pub identity: &'static str,
@@ -28,8 +29,13 @@ pub struct App {
     pub desktop_entry: &'static str,
     /// Whether [`Remote::Raise`] does anything.
     pub can_raise: bool,
-    /// The slowest and fastest playback rates [`Info::rate`] can take.
+    /// The slowest and fastest playback rates [`Info::rate`] can take. With
+    /// the two apart, a client may ask for one with [`Remote::SetRate`].
     pub rates: (f64, f64),
+    /// Whether Next, Previous and seeking still do something while nothing
+    /// is published (a music queue can move on from a stop; a finished book
+    /// can't). MPRIS stops offering them otherwise; macOS ignores this.
+    pub controls_when_stopped: bool,
 }
 
 /// A command from Control Center, headphones or media keys.
@@ -42,6 +48,10 @@ pub enum Remote {
     Previous,
     Seek(f64),
     SkipBy(f64),
+    /// MPRIS's Stop; each app decides what stopping means.
+    Stop,
+    /// A playback rate within [`App::rates`] (MPRIS only).
+    SetRate(f64),
     /// Bring the window forward (clicking the player in the desktop's panel).
     Raise,
 }

@@ -5,7 +5,8 @@ use super::{Info, Remote, State};
 use shell::now_playing as shared;
 use std::sync::Arc;
 
-const APP: shared::App = shared::App { name: "ond", identity: "Ond", desktop_entry: "dev.solidsilver.ond", can_raise: true, rates: (1.0, 1.0) };
+const APP: shared::App =
+    shared::App { name: "ond", identity: "Ond", desktop_entry: "dev.solidsilver.ond", can_raise: true, rates: (1.0, 1.0), controls_when_stopped: true };
 
 pub fn install(handler: Arc<dyn Fn(Remote) + Send + Sync>) {
     shared::install(
@@ -13,13 +14,16 @@ pub fn install(handler: Arc<dyn Fn(Remote) + Send + Sync>) {
         Arc::new(move |command| {
             handler(match command {
                 shared::Remote::Play => Remote::Play,
-                shared::Remote::Pause => Remote::Pause,
+                // Stopping keeps the queue and the place, as Windows' Stop does.
+                shared::Remote::Pause | shared::Remote::Stop => Remote::Pause,
                 shared::Remote::Toggle => Remote::Toggle,
                 shared::Remote::Next => Remote::Next,
                 shared::Remote::Previous => Remote::Previous,
                 shared::Remote::Seek(at) => Remote::Seek(at),
                 shared::Remote::SkipBy(by) => Remote::SkipBy(by),
                 shared::Remote::Raise => Remote::Raise,
+                // Ond plays at one rate, so the shared layer never sends this.
+                shared::Remote::SetRate(_) => return,
             })
         }),
         false,

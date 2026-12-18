@@ -185,14 +185,29 @@ impl RedeApp {
             listening.send(Request::Resume { generation: self.playback_generation });
             return;
         }
-        // A seek during the pull is the listener's choice and must not cancel
-        // the play press: ResumeReady still starts the book. Any other control
-        // (a second play press included) takes over at once.
-        if !matches!(control, Control::Seek(_)) {
+        // A seek or a speed change during the pull is the listener's choice
+        // and must not cancel the play press: ResumeReady still starts the
+        // book. Any other control (a second play press included) takes over.
+        if !matches!(control, Control::Seek(_) | Control::Speed(_)) {
             self.resume_pending = false;
             self.resume_deadline = None;
         }
         self.apply_playback_control(control);
+    }
+
+    /// A command from the system's media controls.
+    #[cfg(unix)]
+    pub(super) fn remote(&mut self, remote: shell::now_playing::Remote) {
+        use shell::now_playing::Remote;
+        // The book is still paused while a play waits on the resume pull, so
+        // a pause has nothing to toggle; it must still win over that play.
+        if matches!(remote, Remote::Pause | Remote::Stop) {
+            self.resume_pending = false;
+            self.resume_deadline = None;
+        }
+        if let Some(control) = crate::now_playing::control(remote, &self.player, self.shown.playback.skip_back, self.shown.playback.skip_forward) {
+            self.playback_control(control);
+        }
     }
 
     fn apply_playback_control(&mut self, control: Control) {
@@ -510,8 +525,30 @@ mod tests {
         app.resume_pending = true;
         app.playback_control(Control::Seek(60.0));
         assert!(app.resume_pending, "the seek must not drop the play that is waiting on the pull");
+        app.playback_control(Control::Speed(1.5));
+        assert!(app.resume_pending, "nor may a speed change, which a phone's controls can send");
         app.playback_control(Control::Stop);
         assert!(!app.resume_pending, "stopping cancels it");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_remote_pause_or_stop_cancels_a_play_waiting_on_the_resume_pull() {
+        use shell::now_playing::Remote;
+        for remote in [Remote::Pause, Remote::Stop] {
+            let dir = tempfile::tempdir().unwrap();
+            let ctx = egui::Context::default();
+            let mut app = super::super::fixture::app(&ctx, dir.path(), 1);
+            super::super::fixture::playing(&mut app, true);
+            // Play was pressed and is waiting on the server.
+            app.resume_pending = true;
+            app.resume_deadline = Some(Instant::now() - Duration::from_millis(1));
+            app.remote(remote);
+            assert!(!app.resume_pending, "{remote:?} cancels the pending play");
+            app.playback_tick(&ctx);
+            app.playback_event(Event::ResumeReady { generation: app.playback_generation });
+            assert!(app.player.paused && app.player.active, "{remote:?} keeps the book paused at its place");
+        }
     }
 
     #[test]

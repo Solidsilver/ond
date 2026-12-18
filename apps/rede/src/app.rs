@@ -530,13 +530,7 @@ impl RedeApp {
             Msg::PlaybackTick { session, report } if session == self.bridge.session() => self.report_playback(report),
             Msg::PlaybackTick { .. } => {}
             #[cfg(unix)]
-            Msg::Remote(shell::now_playing::Remote::Raise) => self.ctx.send_viewport_cmd(egui::ViewportCommand::Focus),
-            #[cfg(unix)]
-            Msg::Remote(remote) => {
-                if let Some(control) = crate::now_playing::control(remote, &self.player, self.shown.playback.skip_back, self.shown.playback.skip_forward) {
-                    self.playback_control(control);
-                }
-            }
+            Msg::Remote(remote) => self.remote(remote),
             #[cfg(unix)]
             Msg::Artwork { session, id, bytes } => {
                 if session == self.bridge.session() && self.player.book.as_ref().is_some_and(|b| b.key.to_string() == id) {
