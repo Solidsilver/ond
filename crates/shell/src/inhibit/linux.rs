@@ -1,10 +1,12 @@
-//! The XDG Inhibit portal over the session bus. The connection opens at the
-//! first request and stays open: the portal ties an inhibitor to its owner's
-//! connection, so closing it would let go as well.
+//! The XDG Inhibit portal over the session bus. Each [`Bus`] is a connection
+//! of its own, never shared: the portal ties an inhibitor to its owner's
+//! connection, so dropping this one lets go of everything taken over it and
+//! nothing else.
 
-use super::Inhibitor;
+use super::{Connect, Link};
 use std::collections::HashMap;
-use zbus::blocking::Connection;
+use std::time::Duration;
+use zbus::blocking::{Connection, connection};
 use zbus::zvariant::{OwnedObjectPath, Value};
 
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
@@ -12,38 +14,33 @@ const PATH: &str = "/org/freedesktop/portal/desktop";
 /// The portal's flag for suspend (logout is 1, switching user 2, idle 8).
 const SUSPEND: u32 = 4;
 
-pub struct Portal {
-    reason: &'static str,
-    bus: Option<Connection>,
-    /// The request the portal handed back; closing it ends the inhibitor.
-    handle: Option<OwnedObjectPath>,
-}
+/// Opens private connections to the session bus.
+pub struct Session;
 
-impl Portal {
-    pub fn new(reason: &'static str) -> Self {
-        Self { reason, bus: None, handle: None }
+impl Connect for Session {
+    type Link = Bus;
+    fn connect(&mut self, timeout: Duration) -> Result<Bus, String> {
+        let bus = connection::Builder::session().and_then(|b| b.method_timeout(timeout).build()).map_err(|e| e.to_string())?;
+        Ok(Bus(bus))
     }
 }
 
-impl Inhibitor for Portal {
-    fn acquire(&mut self) -> Result<(), String> {
-        let bus = match &self.bus {
-            Some(bus) => bus,
-            None => self.bus.insert(Connection::session().map_err(|e| e.to_string())?),
-        };
-        let options = HashMap::from([("reason", Value::from(self.reason))]);
+pub struct Bus(Connection);
+
+impl Link for Bus {
+    /// The request the portal handed back; closing it ends the inhibitor.
+    type Handle = OwnedObjectPath;
+
+    fn inhibit(&self, reason: &str) -> Result<OwnedObjectPath, String> {
+        let options = HashMap::from([("reason", Value::from(reason))]);
         // No parent window: the request comes from a worker, and the portal
         // shows nothing for an inhibitor anyway.
         let reply =
-            bus.call_method(Some(PORTAL), PATH, Some("org.freedesktop.portal.Inhibit"), "Inhibit", &("", SUSPEND, options)).map_err(|e| e.to_string())?;
-        self.handle = Some(reply.body().deserialize::<OwnedObjectPath>().map_err(|e| e.to_string())?);
-        Ok(())
+            self.0.call_method(Some(PORTAL), PATH, Some("org.freedesktop.portal.Inhibit"), "Inhibit", &("", SUSPEND, options)).map_err(|e| e.to_string())?;
+        reply.body().deserialize::<OwnedObjectPath>().map_err(|e| e.to_string())
     }
 
-    fn release(&mut self) {
-        let (Some(bus), Some(handle)) = (&self.bus, self.handle.take()) else { return };
-        if let Err(e) = bus.call_method(Some(PORTAL), handle.as_str(), Some("org.freedesktop.portal.Request"), "Close", &()) {
-            tracing::debug!("inhibit: closing the request: {e}");
-        }
+    fn close(&self, handle: OwnedObjectPath) -> Result<(), String> {
+        self.0.call_method(Some(PORTAL), handle.as_str(), Some("org.freedesktop.portal.Request"), "Close", &()).map(drop).map_err(|e| e.to_string())
     }
 }
