@@ -632,6 +632,30 @@ mod tests {
     }
 
     #[test]
+    fn the_book_header_is_centred_with_play_across_its_column() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = window(dir.path(), PHONE, |app| {
+            playing(app, true);
+            app.go(book_route(0));
+        });
+        let middle = PHONE[0] / 2.0;
+        let centred = |rect: egui::Rect, what: &str| assert!((rect.center().x - middle).abs() <= 1.5, "{what} off centre: {rect:?}");
+        let play = h.get_by_role_and_label(Role::Button, "Resume · 4h 57m left at 1.5×").rect();
+        centred(play, "Resume");
+        assert!(play.width() >= 300.0 && play.height() >= TOUCH, "a thumb's Play: {play:?}");
+        let download = h.get_by_role_and_label(Role::Button, "Download").rect();
+        let more = h.get_by_label_contains("More for").rect();
+        assert!(download.top() >= play.bottom() && (download.top() - more.top()).abs() < 1.0, "under Play, side by side: {download:?} {more:?}");
+        assert!((download.left() - play.left()).abs() < 1.0 && (more.right() - play.right()).abs() < 1.0, "across Play's width: {download:?} {more:?}");
+        // The facts, on one line here: its first and last ends equally far in.
+        let first = h.get_by_label("Read by George Guidall").rect();
+        let last = h.get_by_label("11 hr 22 min").rect();
+        assert!(((first.left() - f32::from(MARGIN_X)) - (PHONE[0] - f32::from(MARGIN_X) - last.right())).abs() <= 2.0, "{first:?} {last:?}");
+        centred(h.get_by_role_and_label(Role::ProgressIndicator, "3h 56m of 11h 22m · 34%").rect(), "the bar");
+        centred(h.get_by_role_and_label(Role::Label, "3h 56m of 11h 22m · 34%").rect(), "how far along");
+    }
+
+    #[test]
     fn each_tab_has_just_one_heading_and_the_library_count_follows_the_filter() {
         let dir = tempfile::tempdir().unwrap();
         let mut h = window(dir.path(), PHONE, |app| app.go(Route::Library));

@@ -38,6 +38,11 @@ const PROGRESS_GAP: f32 = 14.0;
 const PROGRESS_W: f32 = 320.0;
 /// The … beside Play: as tall as the button it sits by.
 const MORE_SIDE: f32 = 32.0;
+/// On a phone, Play spans the header's column at a thumb's height, with the
+/// download's button and the … sharing a row under it.
+const PHONE_PLAY_H: f32 = 44.0;
+const PHONE_ROW_H: f32 = 40.0;
+const PHONE_ROW_GAP: f32 = 8.0;
 /// The header text's height before it's first measured.
 const HEADER_TEXT_H_GUESS: f32 = 140.0;
 /// From this width the description and the chapters sit side by side.
@@ -131,12 +136,16 @@ impl ViewCtx<'_> {
                 }
                 let top = ui.cursor().top();
                 if centered {
-                    ui.vertical_centered(|ui| header_text(ui, t, book, phone, self.actions));
+                    ui.vertical_centered(|ui| {
+                        header_text(ui, t, book, phone, true, self.actions);
+                        self.phone_play_rows(ui, book);
+                        self.book_progress(ui, t, book);
+                    });
                 } else {
-                    header_text(ui, t, book, phone, self.actions);
+                    header_text(ui, t, book, phone, false, self.actions);
+                    self.play_row(ui, book);
+                    self.book_progress(ui, t, book);
                 }
-                self.play_row(ui, book);
-                self.book_progress(ui, t, book);
                 ui.min_rect().bottom() - top
             });
             let h = block.inner.round();
@@ -152,6 +161,36 @@ impl ViewCtx<'_> {
     /// book that isn't all here says "Not downloaded" where Play would be,
     /// and a download that failed says why under the row.
     fn play_row(&mut self, ui: &mut Ui, book: &ItemSummary) {
+        ui.horizontal_wrapped(|ui| {
+            self.play_button(ui, book, None);
+            self.download_button(ui, &book.id, None);
+            self.more_menu(ui, book, MORE_SIDE);
+        });
+        self.download_failure(ui, &book.id);
+    }
+
+    /// The compact layout's [`play_row`](Self::play_row), centred: Play
+    /// across the header's column, where a thumb can't miss it, and the
+    /// download's button and the … on a row of their own under it.
+    fn phone_play_rows(&mut self, ui: &mut Ui, book: &ItemSummary) {
+        let column = ui.available_width().min(PROGRESS_W);
+        self.play_button(ui, book, Some(vec2(column, PHONE_PLAY_H)));
+        ui.add_space((PHONE_ROW_GAP - ui.spacing().item_spacing.y).max(0.0));
+        let gap = ui.spacing().item_spacing.x;
+        let download = self.download_shown(&book.id);
+        let row_w = if download { column } else { PHONE_ROW_H };
+        ui.allocate_ui_with_layout(vec2(row_w, PHONE_ROW_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            if download {
+                self.download_button(ui, &book.id, Some(vec2(column - PHONE_ROW_H - gap, PHONE_ROW_H)));
+            }
+            self.more_menu(ui, book, PHONE_ROW_H);
+        });
+        self.download_failure(ui, &book.id);
+    }
+
+    /// Play, Resume or Pause, or why the book can't play: as wide as its
+    /// words, or `size` on a phone.
+    fn play_button(&mut self, ui: &mut Ui, book: &ItemSummary, size: Option<egui::Vec2>) {
         let loaded = self.player.book.as_ref().is_some_and(|b| b.key.item == book.id);
         let position = if loaded { self.player.position } else { self.positions.get(&book.id).filter(|p| !p.finished).map_or(0.0, |p| p.position.secs()) };
         let left = crate::timeline::left(
@@ -169,19 +208,28 @@ impl ViewCtx<'_> {
             (Icon::Play, "Play".into())
         };
         let unplayable = self.unplayable(&book.id);
-        ui.horizontal_wrapped(|ui| {
-            if self.opening {
-                shell::kit::primary_unavailable(ui, None, "Opening…");
-            } else if unplayable {
-                shell::kit::primary_unavailable(ui, Some(Icon::Offline), "Not downloaded")
-                    .on_disabled_hover_text("Can't reach the server. Downloaded books play without it.");
-            } else if shell::kit::primary(ui, Some(icon), &label).clicked() {
+        let unavailable = |ui: &mut Ui, icon, text| match size {
+            Some(size) => shell::kit::primary_unavailable_sized(ui, icon, text, size),
+            None => shell::kit::primary_unavailable(ui, icon, text),
+        };
+        if self.opening {
+            unavailable(ui, None, "Opening…");
+        } else if unplayable {
+            unavailable(ui, Some(Icon::Offline), "Not downloaded").on_disabled_hover_text("Can't reach the server. Downloaded books play without it.");
+        } else {
+            let play = match size {
+                Some(size) => shell::kit::primary_sized(ui, Some(icon), &label, size),
+                None => shell::kit::primary(ui, Some(icon), &label),
+            };
+            if play.clicked() {
                 self.actions.push(if sounding { Action::Playback(crate::player::Control::Toggle) } else { Action::PlayBook(book.id.clone()) });
             }
-            self.download_button(ui, &book.id);
-            self.more_menu(ui, book);
-        });
-        if let Some(BookDownload::Failed { error }) = self.download(&book.id) {
+        }
+    }
+
+    /// Why the book's download failed, under its buttons.
+    fn download_failure(&mut self, ui: &mut Ui, id: &str) {
+        if let Some(BookDownload::Failed { error }) = self.download(id) {
             let t = Tokens::of(ui);
             let why = error.map_or_else(|| "Some of its files couldn't be downloaded.".to_owned(), |e| format!("Couldn't download it. {e}"));
             ui.add_space(6.0);
@@ -193,18 +241,23 @@ impl ViewCtx<'_> {
     /// along, with pause and remove in its menu; once here, Downloaded, with
     /// its size and Remove download; after a failure, Retry download.
     /// Offline, a book not asked for has no button: it can't be fetched.
-    fn download_button(&mut self, ui: &mut Ui, id: &str) {
-        let Some(key) = self.item_key(id) else { return };
-        let download = self.download(id);
-        if download.is_none() && self.sync.offline {
+    /// `size` sets it on a phone.
+    fn download_button(&mut self, ui: &mut Ui, id: &str, size: Option<egui::Vec2>) {
+        if !self.download_shown(id) {
             return;
         }
+        let Some(key) = self.item_key(id) else { return };
+        let download = self.download(id);
         let paused = self.downloads.snapshot.paused;
         let text = match &download {
             Some(BookDownload::Failed { .. }) => "Retry download".to_owned(),
             d => download_text(d.as_ref(), paused, self.sync.offline),
         };
-        let resp = shell::kit::download_button(ui, download.as_ref().map(BookDownload::mark), &text);
+        let mark = download.as_ref().map(BookDownload::mark);
+        let resp = match size {
+            Some(size) => shell::kit::download_button_sized(ui, mark, &text, size),
+            None => shell::kit::download_button(ui, mark, &text),
+        };
         match &download {
             None => {
                 if resp.clicked() {
@@ -241,10 +294,16 @@ impl ViewCtx<'_> {
         }
     }
 
-    /// The book's other commands, behind a … beside Play.
-    fn more_menu(&mut self, ui: &mut Ui, book: &ItemSummary) {
+    /// Whether the book has a download's button: not offline for a book
+    /// that was never asked for.
+    fn download_shown(&mut self, id: &str) -> bool {
+        self.item_key(id).is_some() && (self.download(id).is_some() || !self.sync.offline)
+    }
+
+    /// The book's other commands, behind a … beside Play, `side` square.
+    fn more_menu(&mut self, ui: &mut Ui, book: &ItemSummary, side: f32) {
         let t = Tokens::of(ui);
-        let more = icons::sized_button(ui, Icon::More, &format!("More for {}", book.title), vec2(MORE_SIDE, MORE_SIDE), 14.0, Some(t.muted));
+        let more = icons::sized_button(ui, Icon::More, &format!("More for {}", book.title), vec2(side, side), 14.0, Some(t.muted));
         let chosen = shell::kit::popover(&more, BOOK_MENU_W, |ui| self.book_commands(ui, &book.id));
         if let Some(action) = chosen.flatten() {
             self.actions.push(action);
@@ -324,8 +383,9 @@ impl ViewCtx<'_> {
 }
 
 /// The title, any subtitle, the authors and the facts, whose series open
-/// their pages. A phone sets the title smaller.
-fn header_text(ui: &mut Ui, t: &Tokens, book: &ItemSummary, phone: bool, actions: &mut Vec<Action>) {
+/// their pages. A phone sets the title smaller; `centered`, the facts are
+/// centred too.
+fn header_text(ui: &mut Ui, t: &Tokens, book: &ItemSummary, phone: bool, centered: bool, actions: &mut Vec<Action>) {
     let title = if phone { 22.0 } else { 26.0 };
     ui.add(egui::Label::new(RichText::new(&book.title).font(FontId::new(title, semibold())).color(t.text)).wrap());
     if let Some(subtitle) = book.subtitle.as_deref().filter(|s| !s.is_empty()) {
@@ -336,26 +396,63 @@ fn header_text(ui: &mut Ui, t: &Tokens, book: &ItemSummary, phone: bool, actions
     let facts = facts(book);
     if !facts.is_empty() {
         ui.add_space(2.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            for (n, fact) in facts.iter().enumerate() {
-                if n > 0 {
-                    ui.label(RichText::new(" · ").size(12.0).color(t.muted));
-                }
-                match fact {
-                    Fact::Text(text) => {
-                        ui.label(RichText::new(text).size(12.0).color(t.muted));
-                    }
-                    Fact::Series { name, label } => {
-                        if shell::kit::link(ui, label, FontId::proportional(12.0), t.muted).on_hover_text("Show the series").clicked() {
-                            actions.push(Action::Go(super::nav::Route::Series(name.clone())));
-                        }
-                    }
-                }
-            }
-        });
+        if centered {
+            centered_facts(ui, t, &facts, actions);
+        } else {
+            ui.horizontal_wrapped(|ui| fact_run(ui, t, &facts, actions));
+        }
     }
     ui.add_space(12.0);
+}
+
+/// The facts with " · " between them, along `ui`.
+fn fact_run(ui: &mut Ui, t: &Tokens, facts: &[Fact], actions: &mut Vec<Action>) {
+    ui.spacing_mut().item_spacing.x = 0.0;
+    for (n, fact) in facts.iter().enumerate() {
+        if n > 0 {
+            ui.label(RichText::new(" · ").size(12.0).color(t.muted));
+        }
+        match fact {
+            Fact::Text(text) => {
+                ui.label(RichText::new(text).size(12.0).color(t.muted));
+            }
+            Fact::Series { name, label } => {
+                if shell::kit::link(ui, label, FontId::proportional(12.0), t.muted).on_hover_text("Show the series").clicked() {
+                    actions.push(Action::Go(super::nav::Route::Series(name.clone())));
+                }
+            }
+        }
+    }
+}
+
+/// The facts in centred lines: as many to a line as fit, a line wrapping
+/// only between them, so a series link is never split. A fact too long for
+/// a line (a crowd of narrators) has one of its own, wrapped.
+fn centered_facts(ui: &mut Ui, t: &Tokens, facts: &[Fact], actions: &mut Vec<Action>) {
+    let width = ui.available_width();
+    let measure = |text: &str| ui.painter().layout_no_wrap(text.to_owned(), FontId::proportional(12.0), t.muted).size().x;
+    let dot = measure(" · ");
+    let mut lines: Vec<(std::ops::Range<usize>, f32)> = Vec::new();
+    for (n, fact) in facts.iter().enumerate() {
+        let w = measure(fact.text());
+        match lines.last_mut() {
+            Some((range, line_w)) if *line_w + dot + w <= width => {
+                range.end = n + 1;
+                *line_w += dot + w;
+            }
+            _ => lines.push((n..n + 1, w)),
+        }
+    }
+    for (range, line_w) in lines {
+        if line_w > width
+            && let Fact::Text(text) = &facts[range.start]
+        {
+            ui.add(egui::Label::new(RichText::new(text).size(12.0).color(t.muted)).wrap());
+            continue;
+        }
+        let size = vec2(line_w.min(width), ui.spacing().interact_size.y);
+        ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| fact_run(ui, t, &facts[range], actions));
+    }
 }
 
 /// The chapter list as the page draws it.
@@ -427,7 +524,6 @@ pub enum Fact {
     },
 }
 
-#[cfg(test)]
 impl Fact {
     fn text(&self) -> &str {
         match self {
