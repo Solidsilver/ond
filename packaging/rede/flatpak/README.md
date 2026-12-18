@@ -91,6 +91,7 @@ URLs private. They contain a short-lived authorization code.
 | `--socket=pulseaudio` | The runtime's ALSA pulse plugin routes playback to PulseAudio or pipewire-pulse |
 | `--share=network` | The Audiobookshelf server |
 | `--talk-name=org.freedesktop.secrets` | Sign-in tokens in the secret service (GNOME Keyring on Phosh) |
+| `--own-name=org.mpris.MediaPlayer2.rede` | MPRIS: the lock screen's and quick settings' media controls, and headset buttons |
 | `--share=ipc` | X11 shared memory under the fallback |
 
 Keep the native PipeWire socket out of the sandbox. Nura can run PipeWire

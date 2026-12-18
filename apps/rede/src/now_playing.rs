@@ -1,5 +1,11 @@
 //! Book time is the system's time base: the scrubber stays useful over chapter
 //! and file boundaries, and remote seeks map directly onto the book timeline.
+//!
+//! The same snapshot feeds Now Playing on macOS and MPRIS on Linux (Phosh's
+//! lock screen and quick settings, GNOME and KDE): the book is the title, the
+//! chapter line the artist, the authors the album, and the rate the speed.
+//! A book has no next track, so the system's Next and Previous skip by the
+//! user's intervals, which is what headset buttons should do mid-book.
 
 use crate::player::{Control, Player};
 use audio::PlayState;
@@ -44,9 +50,9 @@ pub fn snapshot(player: &Player, output: PlayState) -> Option<Snapshot> {
 }
 
 /// How Rede names itself to the system's media controls.
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 pub const APP: shell::now_playing::App =
-    shell::now_playing::App { name: "rede", identity: "Rede", desktop_entry: "dev.solidsilver.rede", can_raise: false, rates: (0.5, 3.0) };
+    shell::now_playing::App { name: "rede", identity: "Rede", desktop_entry: "dev.solidsilver.rede", can_raise: true, rates: (0.5, 3.0) };
 
 pub fn control(remote: Remote, player: &Player, back: u32, forward: u32) -> Option<Control> {
     match remote {
@@ -58,6 +64,7 @@ pub fn control(remote: Remote, player: &Player, back: u32, forward: u32) -> Opti
         Remote::Previous => Some(Control::Skip(-f64::from(back))),
         Remote::SkipBy(by) => Some(Control::Skip(by)),
         Remote::Seek(at) => Some(Control::Seek(at)),
+        // The app raises its window itself; it's not a playback control.
         Remote::Raise => None,
     }
 }
@@ -85,7 +92,7 @@ impl Publisher {
             _ => true,
         });
         if due {
-            #[cfg(all(target_os = "macos", not(test)))]
+            #[cfg(all(unix, not(test)))]
             shell::now_playing::publish(
                 next.as_ref().map(|s| s.info.clone()),
                 next.as_ref().map_or(State::Stopped, |s| s.state),
@@ -118,6 +125,10 @@ mod tests {
         assert_eq!(control(Remote::Seek(80.0), &player, 15, 30), Some(Control::Seek(80.0)));
         assert_eq!(control(Remote::Next, &player, 15, 45), Some(Control::Skip(45.0)));
         assert_eq!(control(Remote::Previous, &player, 20, 30), Some(Control::Skip(-20.0)));
+        assert_eq!(control(Remote::SkipBy(-10.0), &player, 15, 30), Some(Control::Skip(-10.0)));
+        assert_eq!(control(Remote::Play, &player, 15, 30), None, "already playing");
+        assert_eq!(control(Remote::Pause, &player, 15, 30), Some(Control::Toggle));
+        assert_eq!(control(Remote::Raise, &player, 15, 30), None);
         let now = Instant::now();
         let mut publisher = Publisher::default();
         assert!(publisher.update(&player, PlayState::Playing, now));

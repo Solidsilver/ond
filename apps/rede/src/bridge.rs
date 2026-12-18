@@ -68,9 +68,9 @@ pub enum Msg {
         session: u64,
         report: bool,
     },
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     Remote(shell::now_playing::Remote),
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     Artwork {
         session: u64,
         id: String,
@@ -464,7 +464,7 @@ impl Bridge {
         });
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     pub fn media_keys(&self) {
         let tx = self.tx.clone();
         let notify = self.notify.clone();
@@ -478,7 +478,7 @@ impl Bridge {
         );
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     pub fn artwork(&self, source: Arc<dyn Source>, id: String, cover: String) {
         let this = self.scoped();
         self.rt.spawn(async move {

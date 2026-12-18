@@ -15,7 +15,7 @@ mod failure;
 mod fmt;
 mod listening;
 mod memo;
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(unix, test))]
 mod now_playing;
 mod openid;
 mod player;

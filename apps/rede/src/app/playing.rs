@@ -205,7 +205,7 @@ impl RedeApp {
     }
 
     fn playback_notes(&mut self, notes: Vec<Note>) {
-        #[cfg(target_os = "macos")]
+        #[cfg(unix)]
         if self.now_playing.update(&self.player, self.engine.as_ref().map_or(audio::PlayState::Stopped, |e| e.status.state()), Instant::now())
             && let (Some(book), Some(source)) = (&self.player.book, &self.session.source)
             && let Some(cover) = &book.item.summary.cover
