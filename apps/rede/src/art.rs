@@ -465,11 +465,11 @@ mod tests {
         assert_eq!(texts(&out), 0);
         let (loading, _) = tile(&out).unwrap();
         assert_eq!(loading, rect, "the tile keeps the cover's square, so nothing shifts when the art lands");
-        // None to be had, or no cover at all: the title and author on a ground of the book's own.
+        // None to be had, or no cover at all: a quiet monogram on a ground of the book's own.
         for cover in [None, Some("gone")] {
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| art.paint(ui, rect, cover, 6, &STAND_IN));
             out.textures_delta.clear();
-            assert_eq!(texts(&out), 2, "the title and the author");
+            assert_eq!(texts(&out), 1, "a single monogram rather than repeating the caption");
             let (r, fill) = tile(&out).unwrap();
             assert_eq!(r, rect);
             assert_eq!(fill, shell::kit::covers::ground("book-9", ctx.global_style().visuals.dark_mode).fill);

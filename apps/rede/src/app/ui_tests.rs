@@ -220,7 +220,7 @@ fn every_view_names_its_controls() {
     h.run_steps(3);
     h.check_accessibility();
     h.get_by_label("Resume Piranesi");
-    h.get_by_label_contains("Piranesi by Susanna Clarke, 2h 10m left at 1×");
+    assert!(h.query_all_by_label_contains("Piranesi by Susanna Clarke, 2h 10m left").count() >= 1);
     app_mut(&mut h).go(Route::Library);
     h.run_steps(3);
     h.check_accessibility();
@@ -366,8 +366,9 @@ fn every_view_names_its_controls() {
         h.get_by_label_contains("sam, ").click();
         h.run_steps(4);
         h.check_accessibility();
-        for label in ["Keyboard shortcuts", "Sign out…"] {
-            h.get_by_label(&shell::keys::shown(label));
+        h.get_by_label("Sign out…");
+        if collapsed {
+            h.get_by_label("Keyboard shortcuts");
         }
         egui::Popup::close_all(&h.ctx);
         h.run_steps(2);
@@ -546,7 +547,7 @@ fn a_card_on_home_opens_its_book_and_its_button_resumes_it() {
     h.run_steps(2);
     assert_eq!(app_mut(&mut h).ui.nav.current(), &Route::Home);
     assert!(app_mut(&mut h).ui.notice.as_ref().is_some_and(|n| n.text.starts_with("Not connected")), "the resume asked to play");
-    h.get_by_label("Dune by Frank Herbert, 15h 29m left at 1×").click();
+    h.query_all_by_label("Dune by Frank Herbert, 15h 29m left").next().expect("Dune card on Home").click();
     h.run_steps(2);
     assert_eq!(app_mut(&mut h).ui.nav.current(), &Route::Book("book-1".into()));
     // The sidebar's Library, and Home again.
@@ -1436,9 +1437,7 @@ fn the_settings_window_steps_each_playback_setting_and_closes_over_the_page() {
     let mut h = window(dir.path(), BOOKS.len());
     app_mut(&mut h).go(book_route(0));
     h.run_steps(2);
-    h.get_by_label("sam, books.example.com").click();
-    h.run_steps(2);
-    h.get_by_label("Settings…").click();
+    h.get_by_label(&shell::keys::shown("Settings (⌘,)")).click();
     h.run_steps(3);
     assert_eq!(app_mut(&mut h).sheet, Some(super::sheets::Sheet::Settings));
     assert_eq!(app_mut(&mut h).ui.settings, super::settings_page::Tab::Playback);
@@ -1810,9 +1809,10 @@ fn the_account_says_when_the_server_is_out_of_reach_and_when_it_is_back() {
 }
 
 #[test]
-fn the_shortcuts_are_in_the_account_menu_too() {
+fn the_shortcuts_are_in_the_rail_account_menu_too() {
     let dir = tempfile::tempdir().unwrap();
     let mut h = window(dir.path(), BOOKS.len());
+    app_mut(&mut h).apply_prefs(PrefsAction::CollapseSidebar(true));
     h.run_steps(2);
     h.get_by_label("sam, books.example.com").click();
     h.run_steps(4);
@@ -2529,4 +2529,55 @@ fn a_library_with_no_books_says_so_and_offers_all_of_them() {
     h.run_steps(3);
     assert_eq!(shown_library(&mut h), None);
     assert!(h.query_by_label("No books in Picture books").is_none());
+}
+
+#[test]
+fn navigation_and_mute_shortcuts_match_onds_bindings() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = window(dir.path(), BOOKS.len());
+    h.run_steps(2);
+    let cmd = egui::Modifiers::COMMAND;
+    h.key_press_modifiers(cmd, egui::Key::Num2);
+    h.run_steps(2);
+    assert_eq!(app_mut(&mut h).ui.nav.current(), &Route::Library);
+    h.key_press_modifiers(cmd, egui::Key::Num3);
+    h.run_steps(2);
+    assert_eq!(app_mut(&mut h).ui.nav.current(), &Route::AllSeries);
+    h.key_press_modifiers(cmd, egui::Key::Num4);
+    h.run_steps(2);
+    assert_eq!(app_mut(&mut h).ui.nav.current(), &Route::Downloads);
+    h.key_press_modifiers(cmd, egui::Key::Num5);
+    h.run_steps(2);
+    assert_eq!(app_mut(&mut h).ui.nav.current(), &Route::Stats);
+    h.key_press_modifiers(cmd, egui::Key::Num1);
+    h.run_steps(2);
+    assert_eq!(app_mut(&mut h).ui.nav.current(), &Route::Home);
+
+    assert!(!app_mut(&mut h).shown.playback.muted);
+    h.key_press(egui::Key::M);
+    h.run_steps(2);
+    assert!(app_mut(&mut h).shown.playback.muted);
+    h.key_press(egui::Key::M);
+    h.run_steps(2);
+    assert!(!app_mut(&mut h).shown.playback.muted);
+
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Questionmark);
+    h.run_steps(2);
+    assert_eq!(app_mut(&mut h).sheet, Some(super::sheets::Sheet::Shortcuts), "? opens shortcuts");
+    h.get_by_label("Close (esc)").click();
+    h.run_steps(2);
+    assert_eq!(app_mut(&mut h).sheet, None, "close button dismisses shortcuts");
+}
+
+#[test]
+fn clicking_a_chapter_on_the_book_page_plays_from_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = window(dir.path(), BOOKS.len());
+    let id = "book-1".to_owned();
+    app_mut(&mut h).go(Route::Book(id.clone()));
+    h.run_steps(3);
+    h.get_by_label_contains("Chapter 2").click();
+    h.run_steps(2);
+    // Without a server, clicking a chapter attempts playback and reports not connected.
+    assert!(app_mut(&mut h).ui.notice.as_ref().is_some_and(|n| n.text.starts_with("Not connected")));
 }

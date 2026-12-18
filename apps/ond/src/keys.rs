@@ -16,6 +16,7 @@ pub enum Cmd {
     Previous,
     VolumeUp,
     VolumeDown,
+    Mute,
     SeekForward,
     SeekBack,
     /// Love (star) the playing track.
@@ -27,6 +28,7 @@ pub enum Cmd {
     Forward,
     /// A sidebar place, by position (0 = Recently Added).
     Place(u8),
+    ToggleSidebar,
     ToggleQueue,
     /// Lyrics: the sidebar's Lyrics tab in the full window, the drawer in the Player.
     Lyrics,
@@ -132,6 +134,7 @@ pub static BINDINGS: &[Binding] = &[
     b("Playback", "Skip back 10 s", "⌥⌘←", CMD_ALT, Key::ArrowLeft, true, Cmd::SeekBack),
     b("Playback", "Volume up", "⌘↑", CMD, Key::ArrowUp, true, Cmd::VolumeUp),
     b("Playback", "Volume down", "⌘↓", CMD, Key::ArrowDown, true, Cmd::VolumeDown),
+    b("Playback", "Mute / unmute", "M", NONE, Key::M, true, Cmd::Mute),
     b("Playback", "Love playing track", "⇧⌘L", CMD_SHIFT, Key::L, false, Cmd::Love),
     b("Playback", "Bit-perfect on / off", "⇧⌘B", CMD_SHIFT, Key::B, false, Cmd::ToggleBitPerfect),
     b("Go", "Search", "⌘K", CMD, Key::K, false, Cmd::Search),
@@ -156,6 +159,7 @@ pub static BINDINGS: &[Binding] = &[
     b("Window", "Switch to Player and back", "⇧⌘N", CMD_SHIFT, Key::N, false, Cmd::TogglePlayer),
     b("Window", "Lyrics", "⌥⌘L", CMD_ALT, Key::L, false, Cmd::Lyrics),
     b("Window", "Song info", "⌘I", CMD, Key::I, false, Cmd::Info),
+    b("Window", "Collapse / expand sidebar", "⌥⌘S", CMD_ALT, Key::S, false, Cmd::ToggleSidebar),
     b("Window", "Show / hide queue", "⌥⌘U", CMD_ALT, Key::U, false, Cmd::ToggleQueue),
     b("Window", "Go to Full window", "⌥⌘1", CMD_ALT, Key::Num1, false, Cmd::Full),
     b("Window", "Go to Player", "⌥⌘2", CMD_ALT, Key::Num2, false, Cmd::Player),

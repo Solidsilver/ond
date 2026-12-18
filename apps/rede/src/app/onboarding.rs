@@ -83,6 +83,7 @@ impl RedeApp {
                 .collect();
             let sheet = kit::Onboarding {
                 welcome: "Where are your books?",
+                subtitle: Some("Connect Rede to your Audiobookshelf server"),
                 kinds: &KINDS,
                 added: &added,
                 step,
@@ -172,6 +173,44 @@ impl RedeApp {
     pub(super) fn source_added(&mut self) {
         if self.onboarding.is_some() {
             self.onboarding = OnboardingStep::after_adding(ADD_ANOTHER);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::fixture::{signin, whole_window};
+    use egui_kittest::kittest::Queryable;
+
+    /// The sign-in screen in a phone's window, `height` tall: the full
+    /// screen, or what a keyboard leaves of it.
+    fn phone(dir: &std::path::Path, height: f32) -> egui_kittest::Harness<'static, Option<super::RedeApp>> {
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(360.0, height)).build_ui_state(
+            |ui, app: &mut Option<super::RedeApp>| {
+                if let Some(app) = app {
+                    whole_window(ui, |ui| app.login_ui(ui));
+                }
+            },
+            None,
+        );
+        let ctx = h.ctx.clone();
+        *h.state_mut() = Some(signin(&ctx, dir, true, false));
+        h
+    }
+
+    #[test]
+    fn the_sign_in_form_fits_a_phone_and_scrolls_to_sign_in_above_a_keyboard() {
+        for height in [640.0, 300.0] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut h = phone(dir.path(), height);
+            h.run_steps(3);
+            let server = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Server").rect();
+            assert!(server.left() >= 16.0 && server.right() <= 344.0, "{height}: the form keeps a margin: {server:?}");
+            let sign_in = h.get_by_label("Sign in");
+            sign_in.scroll_to_me();
+            h.run_steps(3);
+            let r = h.get_by_label("Sign in").rect();
+            assert!(r.left() >= 16.0 && r.right() <= 344.0 && r.top() >= 0.0 && r.bottom() <= height, "{height}: Sign in can be reached: {r:?}");
         }
     }
 }

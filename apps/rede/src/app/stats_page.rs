@@ -64,7 +64,9 @@ const WEEKDAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Frid
 impl ViewCtx<'_> {
     pub(super) fn stats_page(&mut self, ui: &mut Ui) {
         if !self.stats.loaded {
-            kit::page_heading(ui, "Stats", None);
+            if !self.phone.compact {
+                kit::page_heading(ui, "Stats", None);
+            }
             if self.stats.loading {
                 let t = Tokens::of(ui);
                 ui.label(RichText::new("Counting your listening…").size(13.0).color(t.muted));
@@ -79,7 +81,13 @@ impl ViewCtx<'_> {
             (Coverage::ThisComputer, _) => Some("On this computer".into()),
             _ => None,
         };
-        kit::page_heading(ui, "Stats", sub);
+        if self.phone.compact {
+            if let Some(sub) = sub {
+                ui.label(RichText::new(sub).size(13.0).color(Tokens::of(ui).muted));
+            }
+        } else {
+            kit::page_heading(ui, "Stats", sub);
+        }
         self.coverage_note(ui, &stats);
         if stats.total <= 0.0 {
             kit::empty_state(ui, Icon::Chart, "No listening yet", "Play a book, and how much, when and what you listen to shows up here.");

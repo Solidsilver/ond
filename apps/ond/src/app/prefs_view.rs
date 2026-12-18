@@ -32,6 +32,8 @@ pub struct PrefsView {
     pub system_title_bar: bool,
     /// Whether the queue column is open (in windows wide enough to dock it).
     pub show_queue: bool,
+    /// The sidebar is folded to the icon rail by choice (⌥⌘S).
+    pub sidebar_collapsed: bool,
     /// Sidebar and queue column widths, as saved (dragged by their inner edges).
     pub columns: layout::Columns,
     pub theme: ThemePref,
@@ -60,6 +62,8 @@ pub struct PrefsView {
     pub experimental: Experimental,
     /// Software volume, 0..=1.
     pub volume: f32,
+    /// Software mute; `volume` keeps the level to restore.
+    pub muted: bool,
     /// When the device's level shows in dB beside its slider.
     pub device_volume_db: crate::settings::DbReadout,
     /// The green dot on the device slider's knob in bit-perfect.
@@ -76,7 +80,7 @@ pub struct PrefsView {
 impl PrefsView {
     /// What the output control draws with this frame.
     pub fn output_control(&self) -> crate::output::ControlIn {
-        crate::output::ControlIn { volume: self.volume, readout: self.device_volume_db, green: self.device_volume_green }
+        crate::output::ControlIn { volume: self.volume, muted: self.muted, readout: self.device_volume_db, green: self.device_volume_green }
     }
 
     pub fn read(prefs: &Prefs) -> Self {
@@ -93,6 +97,7 @@ impl PrefsView {
             lyrics_open: s.window.lyrics_open,
             system_title_bar: s.window.system_title_bar,
             show_queue: s.show_queue,
+            sidebar_collapsed: s.sidebar_collapsed,
             columns: layout::Columns::restore(s.sidebar_width, s.queue_width),
             theme: s.theme,
             zoom: s.zoom,
@@ -109,6 +114,7 @@ impl PrefsView {
             diagnostics_bar: s.diagnostics_bar,
             experimental: s.experimental,
             volume: s.volume,
+            muted: s.muted,
             device_volume_db: s.device_volume_db,
             device_volume_green: s.device_volume_green,
             analyze_playing: s.analyze_playing,
@@ -153,6 +159,8 @@ pub enum PrefsAction {
     Experimental(Experimental),
     /// How the queue behaves.
     Queue(crate::queue::QueuePrefs),
+    /// Fold or expand the sidebar in wide windows (⌥⌘S).
+    CollapseSidebar(bool),
     /// A source's name in the Sources tab and the switcher; empty, or its
     /// default name (a server's host, a folder's name), goes back to that.
     SourceName(accounts::AccountId, String),
@@ -184,7 +192,7 @@ impl OndApp {
                 PrefsAction::Diagnostics(_) => "diagnostics_bar",
                 // A managed server is the Nix config's, name and all.
                 PrefsAction::SourceName(..) => return self.prefs.managed("server") || self.prefs.managed("sources"),
-                PrefsAction::SourceColor(..) => return false,
+                PrefsAction::SourceColor(..) | PrefsAction::CollapseSidebar(_) => return false,
                 // Partly managed groups: the managed parts are put back.
                 PrefsAction::WaveformBars(_)
                 | PrefsAction::Experimental(_)
@@ -283,6 +291,7 @@ impl OndApp {
                 }
             }
             PrefsAction::Experimental(x) => self.prefs.edit(|s| s.experimental = x),
+            PrefsAction::CollapseSidebar(on) => self.prefs.edit(|s| s.sidebar_collapsed = on),
             PrefsAction::Queue(q) => {
                 self.prefs.edit(|s| s.queue = q);
                 // As saved: managed parts may have been put back.

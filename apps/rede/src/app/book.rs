@@ -19,11 +19,20 @@ use shell::theme::{Tokens, semibold};
 use sources::ItemSummary;
 
 /// Below this width the cover sits above the text instead of beside it.
-const HEADER_STACK_BELOW: f32 = 480.0;
+/// Wide enough that the Play/Resume + Download + … row never overflows beside
+/// the cover in a minimum-width window.
+const HEADER_STACK_BELOW: f32 = 560.0;
 /// The cover's side beside the text: 30% of the width, within these. A little
 /// larger than Ond's album art, since the page is about this one book.
 const COVER_MIN: f32 = 176.0;
 const COVER_MAX: f32 = 260.0;
+/// Narrower than any desktop window's page: a phone. The title is set a
+/// little smaller, and the stacked cover gives up height to a short screen
+/// so Play stays near the top.
+const PHONE_BELOW: f32 = 420.0;
+/// On a phone the stacked cover takes at most this share of the page's
+/// height.
+const PHONE_COVER_SHARE: f32 = 0.45;
 /// How far along the book is: the gap under Play, and the bar's widest.
 const PROGRESS_GAP: f32 = 14.0;
 const PROGRESS_W: f32 = 320.0;
@@ -55,8 +64,11 @@ impl ViewCtx<'_> {
             shell::kit::empty_state(ui, Icon::Headphones, "This book isn't here", "It may have been removed from the server. Sync again to see.");
             return;
         };
+        let unplayable = self.unplayable(id);
+        let page_w = ui.available_width();
         egui::ScrollArea::vertical().id_salt(("book", id)).auto_shrink(false).show(ui, |ui| {
-            self.book_header(ui, &t, &book);
+            ui.set_max_width(page_w);
+            self.book_header(ui, &t, &book, page_w);
             ui.add_space(32.0);
             self.details(ui, id, &t);
             if let Some(Details::Loaded(item)) = self.books.details.get(id).cloned() {
@@ -67,7 +79,9 @@ impl ViewCtx<'_> {
                     self.positions.get(id).map(|p| if p.finished { f64::INFINITY } else { p.position.secs() })
                 };
                 let description = item.description.as_deref().map(str::trim).filter(|d| !d.is_empty()).map(|text| self.books.description(id, text));
-                book_body(ui, &t, description.as_ref().map(|blocks| blocks.as_slice()), &item.chapters, at);
+                let actions = &mut *self.actions;
+                let opening = self.opening;
+                book_body(ui, &t, page_w, description.as_ref().map(|blocks| blocks.as_slice()), &item.chapters, at, id, unplayable || opening, actions);
             }
             ui.add_space(24.0);
         });
@@ -77,16 +91,29 @@ impl ViewCtx<'_> {
     /// the book is, or above them when there's no room. The cover keeps its
     /// own shape within a square of `side`: a tall one is narrower, a wide
     /// one shorter, and the text sits on its bottom edge either way.
-    fn book_header(&mut self, ui: &mut Ui, t: &Tokens, book: &ItemSummary) {
-        let avail = ui.available_width();
-        let stacked = avail < HEADER_STACK_BELOW;
-        let side = if stacked { avail.min(COVER_MAX) } else { (avail * 0.3).clamp(COVER_MIN, COVER_MAX) };
+    fn book_header(&mut self, ui: &mut Ui, t: &Tokens, book: &ItemSummary, avail: f32) {
+        let centered = self.phone.compact;
+        let stacked = centered || avail < HEADER_STACK_BELOW;
+        let phone = avail < PHONE_BELOW;
+        let side = if phone {
+            avail.min(COVER_MAX).min((ui.ctx().content_rect().height() * PHONE_COVER_SHARE).max(COVER_MIN * 0.75))
+        } else if stacked {
+            avail.min(COVER_MAX)
+        } else {
+            (avail * 0.3).clamp(COVER_MIN, COVER_MAX)
+        };
         let shape = self.art.fitted(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(side, side)), book.cover.as_deref(), egui::Align2::LEFT_BOTTOM).size();
         // The text's height (it wraps) is known only once drawn, so this uses
         // last frame's and redoes the frame when it changed.
         let measured = ui.scope_id().with(("book-header-h", &book.id));
         let last_h = ui.data(|d| d.get_temp::<f32>(measured)).unwrap_or(HEADER_TEXT_H_GUESS);
-        let layout = if stacked { egui::Layout::top_down(egui::Align::Min) } else { egui::Layout::left_to_right(egui::Align::Min) };
+        let layout = if centered {
+            egui::Layout::top_down(egui::Align::Center)
+        } else if stacked {
+            egui::Layout::top_down(egui::Align::Min)
+        } else {
+            egui::Layout::left_to_right(egui::Align::Min)
+        };
         ui.with_layout(layout, |ui| {
             // Beside the text, the row is as tall as the taller of the two,
             // and both sit on its foot.
@@ -100,7 +127,11 @@ impl ViewCtx<'_> {
                     ui.add_space((row_h - last_h).max(0.0));
                 }
                 let top = ui.cursor().top();
-                header_text(ui, t, book, self.actions);
+                if centered {
+                    ui.vertical_centered(|ui| header_text(ui, t, book, phone, self.actions));
+                } else {
+                    header_text(ui, t, book, phone, self.actions);
+                }
                 self.play_row(ui, book);
                 self.book_progress(ui, t, book);
                 ui.min_rect().bottom() - top
@@ -135,7 +166,7 @@ impl ViewCtx<'_> {
             (Icon::Play, "Play".into())
         };
         let unplayable = self.unplayable(&book.id);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if self.opening {
                 shell::kit::primary_unavailable(ui, None, "Opening…");
             } else if unplayable {
@@ -290,9 +321,10 @@ impl ViewCtx<'_> {
 }
 
 /// The title, any subtitle, the authors and the facts, whose series open
-/// their pages.
-fn header_text(ui: &mut Ui, t: &Tokens, book: &ItemSummary, actions: &mut Vec<Action>) {
-    ui.add(egui::Label::new(RichText::new(&book.title).font(FontId::new(26.0, semibold())).color(t.text)).wrap());
+/// their pages. A phone sets the title smaller.
+fn header_text(ui: &mut Ui, t: &Tokens, book: &ItemSummary, phone: bool, actions: &mut Vec<Action>) {
+    let title = if phone { 22.0 } else { 26.0 };
+    ui.add(egui::Label::new(RichText::new(&book.title).font(FontId::new(title, semibold())).color(t.text)).wrap());
     if let Some(subtitle) = book.subtitle.as_deref().filter(|s| !s.is_empty()) {
         ui.add(egui::Label::new(RichText::new(subtitle).size(15.0).color(t.muted)).wrap());
     }
@@ -325,9 +357,19 @@ fn header_text(ui: &mut Ui, t: &Tokens, book: &ItemSummary, actions: &mut Vec<Ac
 
 /// The description and the chapters: two columns from [`SPLIT_FROM`], else
 /// one above the other, each no wider than [`READING_W`].
-fn book_body(ui: &mut Ui, t: &Tokens, description: Option<&[shell::rich::Block]>, chapters: &[sources::Chapter], at: Option<f64>) {
-    let avail = ui.available_width();
-    let column = |ui: &mut Ui, w: f32, draw: &dyn Fn(&mut Ui)| {
+#[allow(clippy::too_many_arguments)]
+fn book_body(
+    ui: &mut Ui,
+    t: &Tokens,
+    avail: f32,
+    description: Option<&[shell::rich::Block]>,
+    chapters: &[sources::Chapter],
+    at: Option<f64>,
+    book_id: &str,
+    disabled: bool,
+    actions: &mut Vec<Action>,
+) {
+    let column = |ui: &mut Ui, w: f32, draw: &mut dyn FnMut(&mut Ui)| {
         ui.allocate_ui_with_layout(vec2(w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
             ui.set_width(w);
             draw(ui);
@@ -337,17 +379,17 @@ fn book_body(ui: &mut Ui, t: &Tokens, description: Option<&[shell::rich::Block]>
         let w = ((avail - COLUMN_GAP) / 2.0).min(READING_W);
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
-            column(ui, w, &|ui| about(ui, t, description));
+            column(ui, w, &mut |ui| about(ui, t, description));
             ui.add_space(COLUMN_GAP);
-            column(ui, w, &|ui| chapter_list(ui, t, chapters, at));
+            column(ui, w, &mut |ui| chapter_list(ui, t, chapters, at, book_id, disabled, actions));
         });
     } else {
         let w = avail.min(READING_W);
         if description.is_some() {
-            column(ui, w, &|ui| about(ui, t, description));
+            column(ui, w, &mut |ui| about(ui, t, description));
             ui.add_space(24.0);
         }
-        column(ui, w, &|ui| chapter_list(ui, t, chapters, at));
+        column(ui, w, &mut |ui| chapter_list(ui, t, chapters, at, book_id, disabled, actions));
     }
 }
 
@@ -422,8 +464,8 @@ pub fn series_label(series: &sources::Series) -> String {
 }
 
 /// The chapter list: each chapter's number, title, where it starts in the
-/// book and how long it runs.
-fn chapter_list(ui: &mut Ui, t: &Tokens, chapters: &[sources::Chapter], at: Option<f64>) {
+/// book and how long it runs. Clicking a chapter starts or seeks to it.
+fn chapter_list(ui: &mut Ui, t: &Tokens, chapters: &[sources::Chapter], at: Option<f64>, book_id: &str, disabled: bool, actions: &mut Vec<Action>) {
     if chapters.is_empty() {
         return;
     }
@@ -433,14 +475,27 @@ fn chapter_list(ui: &mut Ui, t: &Tokens, chapters: &[sources::Chapter], at: Opti
     // A book rarely has more than a few hundred chapters, and this list is
     // drawn only while the book's page is open.
     for (n, chapter) in chapters.iter().enumerate() {
-        let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), CHAPTER_ROW_H), Sense::hover());
+        let sense = if disabled { Sense::hover() } else { Sense::click() };
+        let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), CHAPTER_ROW_H), sense);
         let length = fmt::clock((chapter.end - chapter.start).max(0.0));
         let start = fmt::clock(chapter.start);
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{} · starts at {start} · {length}", chapter.title)));
-        if !ui.is_rect_visible(row) {
-            continue;
+        resp.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                if disabled { egui::Role::Label } else { egui::Role::Button },
+                !disabled,
+                format!("{} · starts at {start} · {length}", chapter.title),
+            )
+        });
+        if ui.is_rect_visible(row) {
+            if !disabled && resp.hovered() {
+                ui.painter().rect_filled(row, 4.0, t.hover);
+            }
+            shell::kit::focus_ring(ui, &resp, row, 4.0);
+            chapter_row(ui, t, row, n, chapter, at);
         }
-        chapter_row(ui, t, row, n, chapter, at);
+        if !disabled && resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            actions.push(Action::PlayBookAt { id: book_id.to_owned(), time: chapter.start });
+        }
     }
 }
 
@@ -501,6 +556,30 @@ mod tests {
 
     fn book() -> ItemSummary {
         ItemSummary { id: "b".into(), title: "The Left Hand of Darkness".into(), authors: vec!["Ursula K. Le Guin".into()], ..ItemSummary::default() }
+    }
+
+    #[test]
+    fn a_phone_sized_book_page_keeps_its_cover_short_and_its_controls_on_screen() {
+        use egui_kittest::kittest::Queryable;
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = egui_kittest::Harness::builder().with_size(vec2(360.0, 560.0)).build_ui_state(
+            |ui, app: &mut Option<super::super::RedeApp>| {
+                let Some(app) = app else { return };
+                super::super::fixture::whole_window(ui, |ui| {
+                    let page = ui.max_rect().shrink2(vec2(16.0, 12.0));
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(page), |ui| app.view().book_page(ui, "book-0"));
+                });
+            },
+            None,
+        );
+        let ctx = h.ctx.clone();
+        *h.state_mut() = Some(super::super::fixture::app(&ctx, dir.path(), 3));
+        h.run_steps(4);
+        // The row wraps where it must, but every control stays on the page,
+        // and the cover leaves the …, the row's last, in the window.
+        let more = h.query_by_label_contains("More for").expect("the … beside Play").rect();
+        assert!(more.left() >= 16.0 && more.right() <= 344.0, "inside the page: {more:?}");
+        assert!(more.bottom() <= 560.0, "on screen under a short cover: {more:?}");
     }
 
     #[test]

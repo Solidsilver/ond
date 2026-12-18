@@ -453,7 +453,8 @@ impl ViewCtx<'_> {
         let add = self.session.signed_in();
         let switcher =
             kit::SourceSwitcher { sources: &sources, scope: &scope, look: kit::SwitcherLook::Card, add, manage: true, toggles: false, tooltip: Some(&tooltip) };
-        let picked = kit::source_switcher(ui, &switcher, place, |ui| self.account_menu(ui, &account, &state, choice.as_ref()));
+        let in_rail = matches!(place, kit::SwitcherPlace::Rail);
+        let picked = kit::source_switcher_with_slot(ui, &switcher, place, |ui, slot| self.account_menu(ui, &account, &state, choice.as_ref(), in_rail, slot));
         match picked {
             Some(kit::SourcePick::App(row)) => self.actions.push(match row {
                 AccountRow::SyncNow => Action::SyncNow,
@@ -474,12 +475,20 @@ impl ViewCtx<'_> {
         }
     }
 
-    /// The account menu's rows under the switcher: who's signed in and
-    /// where, the server's state, then Sync now, Settings (on the tab it was
-    /// last on), the shortcuts, and Sign out…: Ond's server popover, from
-    /// the kit. With more than one library, the choice of which to show sits
-    /// under the account, its rows lined up with the account's name.
-    fn account_menu(&self, ui: &mut Ui, account: &crate::settings::Account, state: &AccountState, choice: Option<&LibraryChoice>) -> Option<AccountRow> {
+    /// The account menu's rows: who's signed in and where, the server's state,
+    /// libraries when there are several, Sync now / Manage server…, then Add
+    /// and Manage sources, then Settings and shortcuts in rail mode (in the
+    /// full sidebar those buttons sit right beside the account card), and
+    /// Sign out… at the foot.
+    fn account_menu(
+        &self,
+        ui: &mut Ui,
+        account: &crate::settings::Account,
+        state: &AccountState,
+        choice: Option<&LibraryChoice>,
+        in_rail: bool,
+        slot: &mut kit::SourceMenuSlot,
+    ) -> Option<AccountRow> {
         let t = Tokens::of(ui);
         let mut picked = None;
         kit::padded(ui, |ui| {
@@ -519,11 +528,20 @@ impl ViewCtx<'_> {
         if self.server.admin.is_some() && kit::menu_row(ui, "Manage server…") {
             picked = Some(AccountRow::ManageServer);
         }
-        if kit::menu_row(ui, "Settings…") {
-            picked = Some(AccountRow::Settings);
+        if slot.any() {
+            if can_sync || self.server.admin.is_some() {
+                kit::popover_rule(ui, 6.0);
+            }
+            slot.show(ui);
         }
-        if kit::menu_row(ui, "Keyboard shortcuts") {
-            picked = Some(AccountRow::Shortcuts);
+        if in_rail {
+            kit::popover_rule(ui, 6.0);
+            if kit::menu_row(ui, "Settings…") {
+                picked = Some(AccountRow::Settings);
+            }
+            if kit::menu_row(ui, "Keyboard shortcuts") {
+                picked = Some(AccountRow::Shortcuts);
+            }
         }
         kit::popover_rule(ui, 6.0);
         if kit::menu_row(ui, "Sign out…") {

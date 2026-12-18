@@ -9,6 +9,8 @@ use super::track_row::{TrackRow, col, length, title_font};
 use super::view_ctx::ViewCtx;
 use super::virtual_list::VirtualList;
 use super::{Action, Focus, QueueAction};
+use crate::favorites::StarKind;
+use crate::icons::{self, Icon};
 use crate::memo::Memo;
 use crate::queue::Source;
 use crate::theme::Tokens;
@@ -19,11 +21,14 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 const ROW_H: f32 = 32.0;
+const HEART_W: f32 = 24.0;
 const TIME_W: f32 = 56.0;
 const FORMAT_W: f32 = 96.0;
 /// The widest the table grows. Past it a short title sits a gulf away from
 /// its artist; the table stops, and the rail (when shown) keeps the edge.
 const TABLE_MAX_W: f32 = 1280.0;
+/// Width of the inline filter field in the Songs header.
+const FILTER_W: f32 = 180.0;
 
 /// A Songs column, to sort by. Sorted by artist at first (not by title, the
 /// first column): ties fall back to album order, so the list starts out as
@@ -42,13 +47,15 @@ pub enum Column {
 pub struct SongsView {
     pub sort: Column,
     pub descending: bool,
+    /// Inline quick-filter text (matches folded title, artist, or album).
+    pub filter: String,
     /// Folded sort keys, per (tracks, albums) version: built once, reused by
     /// every column.
     keys: Memo<(u64, u64), SortKeys>,
-    /// Indices into `Data::tracks.all`, sorted; per versions and sort.
-    order: Memo<(u64, u64, Column, bool), Vec<usize>>,
+    /// Indices into `Data::tracks.all`, sorted and filtered; per versions, sort and query.
+    order: Memo<(u64, u64, Column, bool, String), Vec<usize>>,
     /// Where each letter starts in that order, for the alphabet rail.
-    marks: Memo<(u64, u64, Column, bool), super::alpha::Marks>,
+    marks: Memo<(u64, u64, Column, bool, String), super::alpha::Marks>,
     pub selected: Option<usize>,
     /// The keys just moved the selection: bring it into view, once (every
     /// frame would pin it there and fight the scroll wheel).
@@ -117,7 +124,14 @@ impl ViewCtx<'_> {
         let keys = self.sort_keys();
         let data = &self.data;
         let (sort, descending) = (self.ui.songs.sort, self.ui.songs.descending);
-        self.ui.songs.order.get((data.tracks_version, data.version, sort, descending), || sort_with(&data.tracks.all, &keys, sort, descending))
+        let query = fold(self.ui.songs.filter.trim());
+        self.ui.songs.order.get((data.tracks_version, data.version, sort, descending, query.clone()), || {
+            let mut idx = sort_with(&data.tracks.all, &keys, sort, descending);
+            if !query.is_empty() {
+                idx.retain(|&i| keys.title[i].contains(&query) || keys.artist[i].contains(&query) || keys.album[i].contains(&query));
+            }
+            idx
+        })
     }
 
     /// Where each letter starts in `order`, sorted by a name column; `None`
@@ -133,25 +147,70 @@ impl ViewCtx<'_> {
             Column::Album => &keys.album,
             _ => &keys.artist,
         };
-        let key = (self.data.tracks_version, self.data.version, sort, descending);
+        let query = fold(self.ui.songs.filter.trim());
+        let key = (self.data.tracks_version, self.data.version, sort, descending, query);
         Some(self.ui.songs.marks.get(key, || super::alpha::Marks::new(order.iter().map(|&i| column[i].as_str()))))
     }
 
     pub(super) fn songs_page(&mut self, ui: &mut Ui) {
         let t = Tokens::of(ui);
         let n = self.data.tracks.all.len();
-        self.heading(ui, "Songs", (n > 0).then(|| n.to_string()));
-        self.scope_chips(ui);
         if n == 0 {
+            self.heading(ui, "Songs", None);
+            self.scope_chips(ui);
             let (title, body) = if self.session.sync.tracks {
                 ("Syncing your tracks…", "Songs appear here as the library comes in.")
             } else {
                 ("No songs yet", "They appear once the library has synced with your server.")
             };
-            crate::widgets::empty_state(ui, crate::icons::Icon::Note, title, body);
+            crate::widgets::empty_state(ui, Icon::Note, title, body);
             return;
         }
         let order = self.songs_order();
+        let filtering = !self.ui.songs.filter.trim().is_empty();
+        let count = if filtering { format!("{} of {n}", order.len()) } else { n.to_string() };
+        let mut play_action = None;
+        let head_w = ui.available_width().min(TABLE_MAX_W);
+        ui.allocate_ui_with_layout(vec2(head_w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.set_max_width(head_w);
+            ui.horizontal(|ui| {
+                shell::kit::page_heading(ui, "Songs", Some(count));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add_enabled_ui(!order.is_empty(), |ui| {
+                        if crate::widgets::secondary(ui, "Shuffle").clicked() {
+                            play_action = Some(QueueAction::Shuffle);
+                        }
+                        ui.add_space(4.0);
+                        if crate::widgets::primary(ui, Some(Icon::Play), "Play").clicked() {
+                            play_action = Some(QueueAction::Play { start: 0 });
+                        }
+                    });
+                    ui.add_space(10.0);
+                    if !self.ui.songs.filter.is_empty() && icons::sized_button(ui, Icon::Close, "Clear filter", vec2(24.0, 24.0), 10.0, Some(t.muted)).clicked()
+                    {
+                        self.ui.songs.filter.clear();
+                    }
+                    let resp = ui.add(
+                        egui::TextEdit::singleline(&mut self.ui.songs.filter)
+                            .hint_text("Filter songs…")
+                            .desired_width(FILTER_W)
+                            .margin(vec2(8.0, 5.0))
+                            .background_color(t.field),
+                    );
+                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Filter songs"));
+                });
+            });
+        });
+        ui.add_space(4.0);
+        if let Some(action) = play_action {
+            let tracks: Vec<Track> = order.iter().map(|&i| self.data.tracks.all[i].clone()).collect();
+            self.actions.push(Action::Tracks { tracks, source: Source::Playlist { id: "songs".into(), name: "Songs".into() }, action });
+        }
+        self.scope_chips(ui);
+        if order.is_empty() {
+            crate::widgets::empty_state(ui, Icon::Search, "No matching songs", "Try a different title, artist or album.");
+            return;
+        }
         let marks = self.songs_marks(&order);
         self.songs_keys(ui, &order);
 
@@ -202,6 +261,7 @@ impl ViewCtx<'_> {
         let row = TrackRow::new(ui, ROW_H, Sense::click());
         let selected = self.ui.focus == Focus::Main && self.ui.songs.selected == Some(i);
         let playing = current.is_some_and(|key| crate::source::matches_track(key, self.session.account(), &tr.id));
+        let stars = self.session.caps().stars;
         if ui.is_rect_visible(row.rect) {
             row.fill(ui, t, selected, row.pointer_on());
             let c = columns(row.rect, sources);
@@ -232,6 +292,14 @@ impl ViewCtx<'_> {
             }
             let album = self.data.album(&tr.album_id).map_or("", |a| a.name.as_str());
             cell(ui, album, c.album.left() + col::INSET, c.album.width(), FontId::proportional(13.0), t.muted);
+            if stars {
+                let loved = self.favorites.is_on(StarKind::Song, &tr.id);
+                let heart = Rect::from_center_size(pos2(c.heart.center().x, row.cy()), vec2(22.0, 22.0));
+                let label = if loved { format!("Unlove {}", tr.title) } else { format!("Love {}", tr.title) };
+                if crate::widgets::hover_heart(ui, heart, ui.scope_id().with(("song-heart", &tr.id)), loved, row.pointer_on(), 11.0, &label).clicked() {
+                    self.actions.push(Action::ToggleStar { kind: StarKind::Song, id: tr.id.clone(), track: Some(Box::new(tr.clone())), name: None });
+                }
+            }
             row.right_text(ui, c.time.right() - col::INSET, length(tr), FontId::proportional(12.0), t.muted);
             cell(ui, &crate::fmt::quality(tr), c.format.left() + col::INSET, c.format.width(), FontId::proportional(11.0), t.muted);
         }
@@ -288,25 +356,36 @@ struct Columns {
     /// While the list mixes sources and there's room for it.
     source: Option<Rect>,
     album: Rect,
+    heart: Rect,
     time: Rect,
     format: Rect,
 }
 
-/// Title gets what's left after fixed time/format and proportional artist/album.
+/// Title gets what's left after fixed heart/time/format and proportional artist/album.
 /// The Source column (`sources`) comes after the artist, and is the first to
 /// go when the shared columns would be left too little.
 fn columns(row: Rect, sources: bool) -> Columns {
     use super::album_list::SOURCE_W;
-    if sources && row.width() - TIME_W - FORMAT_W - SOURCE_W >= SOURCE_MIN_FLEX {
-        let [title, artist, source, album, time, format] = super::table::columns(
+    if sources && row.width() - HEART_W - TIME_W - FORMAT_W - SOURCE_W >= SOURCE_MIN_FLEX {
+        let [title, artist, source, album, heart, time, format] = super::table::columns(
             row,
-            [Width::Share(0.4), Width::Share(0.3), Width::Fixed(SOURCE_W), Width::Share(0.3), Width::Fixed(TIME_W), Width::Fixed(FORMAT_W)],
+            [
+                Width::Share(0.4),
+                Width::Share(0.3),
+                Width::Fixed(SOURCE_W),
+                Width::Share(0.3),
+                Width::Fixed(HEART_W),
+                Width::Fixed(TIME_W),
+                Width::Fixed(FORMAT_W),
+            ],
         );
-        return Columns { title, artist, source: Some(source), album, time, format };
+        return Columns { title, artist, source: Some(source), album, heart, time, format };
     }
-    let [title, artist, album, time, format] =
-        super::table::columns(row, [Width::Share(0.4), Width::Share(0.3), Width::Share(0.3), Width::Fixed(TIME_W), Width::Fixed(FORMAT_W)]);
-    Columns { title, artist, source: None, album, time, format }
+    let [title, artist, album, heart, time, format] = super::table::columns(
+        row,
+        [Width::Share(0.4), Width::Share(0.3), Width::Share(0.3), Width::Fixed(HEART_W), Width::Fixed(TIME_W), Width::Fixed(FORMAT_W)],
+    );
+    Columns { title, artist, source: None, album, heart, time, format }
 }
 
 /// What title, artist and album keep before the Source column gives way.

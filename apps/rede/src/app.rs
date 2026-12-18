@@ -35,6 +35,9 @@
 //! - `manage`: what the Sources tab does to an account (rename, recolour,
 //!   sign out, remove)
 //! - `panel`: the chapters column at the right
+//! - `phone`: the compact layout a full window narrower than the desktop's
+//!   draws: the top bar, the tabs, the now-playing strip and the Player in
+//!   the window
 //! - `ui_state`: the notice line, the toasts, the trail, and what a frame
 //!   reads
 //! - `prefs_view`: the preferences a frame reads, and the actions that change
@@ -78,6 +81,7 @@ mod nav;
 mod onboarding;
 mod palette;
 mod panel;
+mod phone;
 mod player_view;
 mod playing;
 mod prefs_view;
@@ -190,6 +194,12 @@ pub enum Action {
     /// Something asked of the update checker, from About or the notice.
     Update(UpdateAction),
     PlayBook(String),
+    /// Start or jump a book to a specific timestamp (e.g. clicking a chapter
+    /// on the book's own page).
+    PlayBookAt {
+        id: String,
+        time: f64,
+    },
     /// Keep the book on this computer: its details are fetched first, then
     /// the store queues its files.
     DownloadBook(accounts::ItemKey),
@@ -245,6 +255,8 @@ pub enum Action {
     /// Settings, on this tab, in its window over the app. From Player or
     /// Mini, the full window comes back first, as Ond's Settings does.
     OpenSettings(settings_page::Tab),
+    /// The compact layout's full-screen Settings: its list of tabs, or one.
+    Settings(settings_page::SettingsAction),
     /// Whichever sheet is open goes.
     CloseSheet,
     /// The search palette, over the full window.
@@ -257,6 +269,8 @@ pub enum Action {
     ToggleMini,
     /// The chapters column: shown, hidden, or on another tab.
     Panel(panel::PanelAction),
+    /// The compact layout's Player, over the page.
+    Phone(phone::PhoneAction),
 }
 
 pub struct RedeApp {
@@ -293,6 +307,8 @@ pub struct RedeApp {
     actions: Vec<Action>,
     player: crate::player::Player,
     mode: crate::window::Mode,
+    /// The compact layout: whether this frame draws it, and its Player.
+    phone: phone::State,
     window: window::State,
     /// The sheet over the window, if one is open.
     sheet: Option<sheets::Sheet>,
@@ -328,10 +344,9 @@ impl RedeApp {
         crate::window().0.apply_frame(&cc.egui_ctx);
         let app = Self::build(&cc.egui_ctx, Paths::resolve()?)?;
         #[cfg(target_os = "macos")]
-        {
-            app.bridge.media_keys();
-            app.bridge.receive_urls();
-        }
+        app.bridge.media_keys();
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        app.bridge.receive_urls();
         app.update_check.store(app.prefs.get(|s| s.updates) != crate::settings::UpdateCheck::Off, std::sync::atomic::Ordering::Relaxed);
         app.bridge.clean_update_stages(app.update_cache.clone());
         app.bridge.start_updates(app.update_check.clone(), app.update_now.clone());
@@ -366,6 +381,8 @@ impl RedeApp {
         configure(&mut bridge);
         let saved = prefs.snapshot();
         theme::install(ctx, saved.theme);
+        theme::set_accent(ctx, saved.accent);
+        theme::set_tints(ctx, shell::colors::Tints::base(saved.accent));
         // Before the first frame, so the window never shows at 100% first.
         shell::zoom::install(ctx, saved.zoom);
         let art = Art::new(rt.handle().clone(), ctx.clone(), paths.art_cache.clone());
@@ -410,6 +427,7 @@ impl RedeApp {
             actions: Vec::new(),
             player: crate::player::Player::default(),
             mode: saved.window.mode,
+            phone: phone::State::default(),
             window: window::State::default(),
             sheet: None,
             engine: None,
@@ -546,6 +564,16 @@ impl RedeApp {
     /// Applies one action. Most go to the part of the app they belong to; an
     /// action never asks for another one later, it applies it at once.
     fn apply(&mut self, action: Action) {
+        // The compact Player draws its chapters in its own column; put away
+        // with it, they mustn't stay open as a sheet over the page.
+        let compact_player = self.phone.player;
+        self.apply_one(action);
+        if compact_player && !self.phone.player {
+            self.ui.panel.sheet = false;
+        }
+    }
+
+    fn apply_one(&mut self, action: Action) {
         match action {
             Action::Server(action) => self.server_action(action),
             Action::ManageServer => {
@@ -554,7 +582,13 @@ impl RedeApp {
                 self.set_mode(crate::window::Mode::Full);
                 self.go(Route::Server(server::Section::Overview));
             }
-            Action::Go(route) => self.go(route),
+            Action::Go(route) => {
+                self.phone.player = false;
+                self.go(route);
+            }
+            // In the compact layout Back puts its Player away first, as a
+            // phone's back gesture would.
+            Action::Back if self.phone.player => self.apply_phone(phone::PhoneAction::ClosePlayer),
             Action::Back => self.back(),
             Action::Forward => self.travel(Nav::forward),
             Action::BackBy(steps) => self.travel(|nav| nav.back_by(steps)),
@@ -598,6 +632,16 @@ impl RedeApp {
                 self.remove_all_downloads();
             }
             Action::PlayBook(id) => self.play_book(id, None),
+            Action::PlayBookAt { id, time } => {
+                if self.player.book.as_ref().is_some_and(|b| b.key.item == id) && self.player.active {
+                    self.playback_control(crate::player::Control::Seek(time));
+                    if self.player.paused {
+                        self.playback_control(crate::player::Control::Toggle);
+                    }
+                } else {
+                    self.play_book(id, Some(time));
+                }
+            }
             Action::MarkFinished(id) => self.mark_finished(id),
             Action::MarkUnfinished(id) => self.mark_unfinished(id),
             Action::StartOver(id) => self.start_over(id),
@@ -621,6 +665,10 @@ impl RedeApp {
             Action::UndoReconcile => self.undo_reconcile(),
             Action::DismissReconcile => self.reconciliation = None,
             Action::Playback(control) => self.playback_control(control),
+            // The compact layout keeps the window's size: its Player is drawn
+            // in the window instead.
+            Action::Mode(crate::window::Mode::Player) if self.phone.compact => self.apply_phone(phone::PhoneAction::OpenPlayer),
+            Action::Mode(crate::window::Mode::Full) if self.phone.player => self.apply_phone(phone::PhoneAction::ClosePlayer),
             Action::Mode(mode) => self.set_mode(mode),
             Action::Shortcuts => {
                 self.ui.palette = None;
@@ -629,9 +677,11 @@ impl RedeApp {
             Action::OpenSettings(tab) => {
                 self.ui.palette = None;
                 self.ui.settings = tab;
+                self.ui.settings_menu = false;
                 self.set_mode(crate::window::Mode::Full);
                 self.sheet = Some(sheets::Sheet::Settings);
             }
+            Action::Settings(a) => self.apply_settings(a),
             Action::CloseSheet => {
                 // A No to signing out asked from Settings goes back there.
                 let back = matches!(
@@ -665,6 +715,7 @@ impl RedeApp {
             }
             Action::ToggleMini => self.set_mode(self.prefs.get(|s| s.window.mini())),
             Action::Panel(a) => self.apply_panel(a),
+            Action::Phone(a) => self.apply_phone(a),
         }
     }
 
@@ -733,6 +784,25 @@ impl RedeApp {
                 self.shown.filter = filter;
                 self.ctx.request_repaint();
             }
+            PrefsAction::Theme(pref) => {
+                if self.prefs.get(|s| s.theme) == pref {
+                    return;
+                }
+                theme::set_pref(&self.ctx, pref);
+                self.prefs.edit(|s| s.theme = pref);
+                self.shown.theme = pref;
+                self.ctx.request_repaint();
+            }
+            PrefsAction::Accent(accent) => {
+                if self.prefs.get(|s| s.accent) == accent {
+                    return;
+                }
+                theme::set_accent(&self.ctx, accent);
+                theme::set_tints(&self.ctx, shell::colors::Tints::base(accent));
+                self.prefs.edit(|s| s.accent = accent);
+                self.shown.accent = accent;
+                self.ctx.request_repaint();
+            }
             PrefsAction::Zoom(percent) => {
                 let percent = shell::zoom::nearest(f64::from(percent));
                 if self.prefs.get(|s| s.zoom) == percent {
@@ -753,6 +823,12 @@ impl RedeApp {
             PrefsAction::CollapseSidebar(collapsed) => {
                 self.prefs.edit(|s| s.sidebar_collapsed = collapsed);
                 self.shown.sidebar_collapsed = collapsed;
+                self.ctx.request_repaint();
+            }
+            PrefsAction::PhoneTabs(tabs) => {
+                let tabs = crate::settings::PhoneTabs::new(*tabs.all());
+                self.prefs.edit(|s| s.phone_tabs = tabs);
+                self.shown.phone_tabs = tabs;
                 self.ctx.request_repaint();
             }
         }
@@ -850,22 +926,38 @@ impl RedeApp {
     /// The toasts over the foot of `within`: above the sleep notice when it's
     /// up, and above Mini's transport, so neither is covered. The Player has
     /// controls all the way down, so there they hang near the top, over the
-    /// cover.
+    /// cover; the compact layout's Player too, at the top of its column (over
+    /// the cover, or the book's line when the chapters have its place).
     fn toasts_ui(&mut self, ui: &egui::Ui, within: egui::Rect) {
         self.sync_reconcile_toast();
         let mut within = within;
+        let player = self.mode == crate::window::Mode::Player || self.phone.player;
         match self.mode {
             crate::window::Mode::Mini => within.max.y -= player_view::MINI_PANEL_H - 8.0,
             crate::window::Mode::Player => within.max.y = within.top() + BAR_H + 150.0,
+            crate::window::Mode::Full if self.phone.player => within.max.y = within.top() + PHONE_TOASTS_H,
             crate::window::Mode::Full => {}
         }
-        if self.mode != crate::window::Mode::Player
-            && let Some(h) = self.view().sleep_notice_height(ui, within.width())
-        {
+        if !player && let Some(h) = self.view().sleep_notice_height(ui, within.width()) {
             within.max.y -= h + 12.0;
         }
         let ctx = ui.ctx().clone();
         self.ui.toasts.ui(&ctx, within, &mut self.actions);
+    }
+
+    /// The page the trail leads to, in either layout.
+    fn page(&mut self, ui: &mut egui::Ui) {
+        let route = self.ui.nav.current().clone();
+        match &route {
+            Route::Home => self.view().home_page(ui),
+            Route::Library => self.view().library_page(ui),
+            Route::Downloads => self.view().downloads_page(ui),
+            Route::AllSeries => self.view().all_series_page(ui),
+            Route::Stats => self.view().stats_page(ui),
+            Route::Book(id) => self.view().book_page(ui, id),
+            Route::Series(name) => self.view().series_page(ui, name),
+            Route::Server(section) => self.view().server_page(ui, *section),
+        }
     }
 
     fn main_ui(&mut self, ui: &mut egui::Ui) {
@@ -885,7 +977,20 @@ impl RedeApp {
         if !self.ui.panel.narrow {
             self.ui.panel.sheet = false;
         }
-        if self.mode != crate::window::Mode::Mini {
+        self.phone.compact = self.mode == crate::window::Mode::Full && phone::compact(width);
+        if !self.phone.compact {
+            self.phone.player = false;
+        }
+        // The keyboard can resize the window repeatedly. Avoid laying out
+        // the library and requesting covers behind a full-screen page.
+        let covered = self.palette_covers_page() || (self.phone.compact && self.sheet.is_some_and(|s| s == sheets::Sheet::Settings || s.is_from_settings()));
+        if self.phone.compact && !covered {
+            egui::Panel::top("title-bar")
+                .exact_size(crate::app::BAR_H)
+                .resizable(false)
+                .frame(egui::Frame::new().fill(t.bg).inner_margin(egui::Margin::symmetric(4, 0)))
+                .show(ui, |ui| self.phone_bar(ui));
+        } else if !covered && self.mode != crate::window::Mode::Mini {
             egui::Panel::top("title-bar")
                 .exact_size(crate::app::BAR_H)
                 .resizable(false)
@@ -897,6 +1002,12 @@ impl RedeApp {
         match self.mode {
             crate::window::Mode::Player => self.player_window(ui),
             crate::window::Mode::Mini => self.mini_window(ui),
+            crate::window::Mode::Full if covered => {}
+            crate::window::Mode::Full if self.phone.compact => {
+                let within = self.phone_body(ui);
+                self.panel_sheet(ui.ctx(), within);
+                self.toasts_ui(ui, within);
+            }
             crate::window::Mode::Full => {
                 self.sidebar_panel(ui, sidebar, width);
                 self.side_panel(ui);
@@ -906,23 +1017,7 @@ impl RedeApp {
                         let within = ui.max_rect();
                         self.notice_bar(ui);
                         self.view().nav_row(ui);
-                        let route = self.ui.nav.current().clone();
-                        match &route {
-                            Route::Home => self.view().home_page(ui),
-                            Route::Library => self.view().library_page(ui),
-                            Route::Downloads => self.view().downloads_page(ui),
-                            Route::AllSeries => self.view().all_series_page(ui),
-                            Route::Stats => self.view().stats_page(ui),
-                            Route::Book(id) => {
-                                let id = id.clone();
-                                self.view().book_page(ui, &id);
-                            }
-                            Route::Series(name) => {
-                                let name = name.clone();
-                                self.view().series_page(ui, &name);
-                            }
-                            Route::Server(section) => self.view().server_page(ui, *section),
-                        }
+                        self.page(ui);
                         // Floats over the foot of the page.
                         self.view().sleep_notice(ui, within);
                         within
@@ -1014,6 +1109,9 @@ impl eframe::App for RedeApp {
 /// The title bar's height, as Ond's toolbar: the traffic lights (macOS) and our
 /// own window buttons (Linux) sit centred in it.
 pub const BAR_H: f32 = 52.0;
+/// How far down the compact Player's column its toasts reach: enough for a
+/// two-line toast at the top, clear of the scrubber and transport.
+const PHONE_TOASTS_H: f32 = 92.0;
 
 impl Drop for RedeApp {
     fn drop(&mut self) {

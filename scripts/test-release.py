@@ -195,7 +195,10 @@ class ReleaseTests(unittest.TestCase):
             self.run_script(str(folder / "install.sh"), str(prefix))
             self.assertTrue(os.access(prefix / "bin" / app, os.X_OK))
             entry = prefix / f"share/applications/dev.solidsilver.{app}.desktop"
-            self.assertIn(f'Exec="{prefix}/bin/{app}"\n', entry.read_text())
+            argument = " %u" if app == "rede" else ""
+            self.assertIn(f'Exec="{prefix}/bin/{app}"{argument}\n', entry.read_text())
+            if app == "rede":
+                self.assertIn("MimeType=x-scheme-handler/rede;\n", entry.read_text())
             self.assertTrue((prefix / f"share/icons/hicolor/256x256/apps/dev.solidsilver.{app}.png").is_file())
         self.assertIn("Rede beta", (folder / "README.md").read_text())
         self.run_script(str(folder / "install.sh"), "--uninstall", str(prefix))

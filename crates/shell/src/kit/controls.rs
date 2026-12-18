@@ -1,5 +1,6 @@
 //! Controls that set a value: the segmented pill ([`segmented`],
-//! [`segmented_wide`], [`choice`], and [`icon_choice`] for icons), the [`thin_slider`]
+//! [`segmented_wide`], [`choice`], [`choice_touch`] at a thumb's size, and
+//! [`icon_choice`] for icons), the [`thin_slider`]
 //! (and [`step_slider`], a whole number on one beside its [`readout`]), the [`switch`], the
 //! [`stepper`] and its [`step_button`], the [`choice_chip`], and the
 //! [`stepper_chip`] (a chip whose value it steps).
@@ -15,7 +16,27 @@ use egui::{Color32, FontId, Rect, Response, Sense, Ui, vec2};
 pub fn segmented(ui: &mut Ui, options: &[&str], selected: usize) -> Option<usize> {
     let font = FontId::proportional(12.0);
     let natural: Vec<f32> = options.iter().map(|o| ui.painter().layout_no_wrap((*o).to_owned(), font.clone(), Color32::WHITE).size().x).collect();
-    segments(ui, options, &fit_segments(&natural, ui.available_width()), selected)
+    segments(ui, options, &fit_segments(&natural, ui.available_width()), selected, SEGMENTED_H, 12.0)
+}
+
+/// The segmented pill's height, and its height at a phone's size.
+pub const SEGMENTED_H: f32 = 26.0;
+pub const SEGMENTED_TOUCH_H: f32 = 36.0;
+
+/// [`choice`] at a thumb's size: equal segments filling `width`,
+/// [`SEGMENTED_TOUCH_H`] tall, with larger labels.
+pub fn choice_touch<T: Copy + PartialEq>(ui: &mut Ui, all: &[T], current: &mut T, width: f32, label: impl Fn(T) -> String) -> bool {
+    let labels: Vec<String> = all.iter().map(|v| label(*v)).collect();
+    let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+    let at = all.iter().position(|v| v == current).unwrap_or(0);
+    let each = (width - 4.0) / labels.len().max(1) as f32;
+    match segments(ui, &labels, &vec![each; labels.len()], at, SEGMENTED_TOUCH_H, 13.5).map(|i| all[i]) {
+        Some(v) if v != *current => {
+            *current = v;
+            true
+        }
+        _ => false,
+    }
 }
 
 /// One of `all` in a segmented control, each labelled by `label`. With a
@@ -55,27 +76,29 @@ pub fn fit_segments(natural: &[f32], room: f32) -> Vec<f32> {
 /// [`segmented`] with equal segments filling `width`.
 pub fn segmented_wide(ui: &mut Ui, options: &[&str], selected: usize, width: f32) -> Option<usize> {
     let each = (width - 4.0) / options.len().max(1) as f32;
-    segments(ui, options, &vec![each; options.len()], selected)
+    segments(ui, options, &vec![each; options.len()], selected, SEGMENTED_H, 12.0)
 }
 
-fn segments(ui: &mut Ui, options: &[&str], widths: &[f32], selected: usize) -> Option<usize> {
+fn segments(ui: &mut Ui, options: &[&str], widths: &[f32], selected: usize, height: f32, text: f32) -> Option<usize> {
     let t = Tokens::of(ui);
-    let font = FontId::proportional(12.0);
+    let font = FontId::proportional(text);
     let widths = widths.to_vec();
-    let size = vec2(widths.iter().sum::<f32>() + 4.0, 26.0);
+    let size = vec2(widths.iter().sum::<f32>() + 4.0, height);
     // Segments take their ids from the pill's own: two controls in one scope
     // can share a label (ReplayGain and Streaming both have "Auto").
     let (rect, pill) = ui.allocate_exact_size(size, Sense::hover());
-    ui.painter().rect_filled(rect, 7.0, t.field);
+    // The corners grow with the pill, so a touch-sized one keeps its shape.
+    let (outer, inner) = (height * 7.0 / SEGMENTED_H, height * 5.0 / SEGMENTED_H);
+    ui.painter().rect_filled(rect, outer, t.field);
     let mut x = rect.left() + 2.0;
     let mut clicked = None;
     for (i, (opt, w)) in options.iter().zip(widths).enumerate() {
         let r = Rect::from_min_size(egui::pos2(x, rect.top() + 2.0), vec2(w, rect.height() - 4.0));
         let resp = ui.interact(r, pill.id.with(("seg", i)), Sense::click());
         if i == selected {
-            ui.painter().rect_filled(r, 5.0, t.bg);
+            ui.painter().rect_filled(r, inner, t.bg);
         } else if resp.hovered() {
-            ui.painter().rect_filled(r, 5.0, t.hover);
+            ui.painter().rect_filled(r, inner, t.hover);
         }
         focus_ring(ui, &resp, r.shrink(2.0), 3.0);
         let color = if i == selected { t.text } else { t.muted };
@@ -389,6 +412,89 @@ pub fn step_button(ui: &mut Ui, icon: Icon, label: &str, enabled: bool) -> Respo
     let (label, on) = (label.to_owned(), enabled && ui.is_enabled());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, on, &label));
     resp
+}
+
+/// Accent color swatches: the preset palette plus a custom color wheel popover.
+/// Shared by both apps' Appearance settings tabs.
+pub fn accent_swatches(ui: &mut Ui, accent: &mut crate::theme::Accent) -> bool {
+    // In order, left to right, though the row adds its control right to left.
+    // Packed closer when the pane is narrow.
+    let n = crate::theme::Accent::PRESETS.len() as f32 + 1.0;
+    let (cell, gap) = if ui.available_width() >= n * 30.0 - 4.0 { (26.0, 4.0) } else { (24.0, 2.0) };
+    let size = vec2(n * cell + (n - 1.0) * gap, cell);
+    ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| swatches(ui, accent, cell, gap)).inner
+}
+
+fn swatches(ui: &mut Ui, accent: &mut crate::theme::Accent, cell: f32, gap: f32) -> bool {
+    use crate::theme::Accent;
+    let dark = ui.visuals().dark_mode;
+    let mut changed = false;
+    ui.spacing_mut().item_spacing.x = gap;
+    for preset in Accent::PRESETS {
+        if swatch(ui, cell, Some(preset.colors(dark).0), *accent == preset, preset.label()).clicked() && *accent != preset {
+            *accent = preset;
+            changed = true;
+        }
+    }
+    let own = matches!(accent, Accent::Custom(_));
+    let resp = swatch(ui, cell, own.then(|| accent.colors(dark).0), own, "Custom color…");
+    let picker = egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).layout(egui::Layout::top_down(egui::Align::Min));
+    picker.show(|ui| {
+        ui.spacing_mut().slider_width = 240.0;
+        let mut c = match *accent {
+            Accent::Custom([r, g, b]) => egui::Color32::from_rgb(r, g, b),
+            other => other.colors(dark).0,
+        };
+        if egui::color_picker::color_picker_color32(ui, &mut c, egui::color_picker::Alpha::Opaque) {
+            *accent = Accent::Custom([c.r(), c.g(), c.b()]);
+            changed = true;
+        }
+        ui.add_space(4.0);
+        ui.set_max_width(240.0);
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new("Made lighter or darker where needed, so text and controls stay readable in both themes.")
+                    .size(11.5)
+                    .color(Tokens::of(ui).muted),
+            )
+            .wrap(),
+        );
+    });
+    changed
+}
+
+fn swatch(ui: &mut Ui, cell: f32, color: Option<egui::Color32>, chosen: bool, label: &str) -> Response {
+    let t = Tokens::of(ui);
+    let (rect, resp) = ui.allocate_exact_size(vec2(cell, cell), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let c = rect.center();
+        let p = ui.painter();
+        match color {
+            Some(color) => {
+                p.circle_filled(c, 8.5, color);
+            }
+            None => {
+                let mut mesh = egui::Mesh::default();
+                mesh.colored_vertex(c, egui::Color32::from_gray(if ui.visuals().dark_mode { 200 } else { 245 }));
+                for k in 0..=24 {
+                    let a = std::f32::consts::TAU * k as f32 / 24.0;
+                    let hue = egui::ecolor::Hsva::new(k as f32 / 24.0, 0.65, 0.85, 1.0);
+                    mesh.colored_vertex(c + 8.5 * vec2(a.cos(), a.sin()), hue.into());
+                    if k > 0 {
+                        mesh.add_triangle(0, k, k + 1);
+                    }
+                }
+                p.add(egui::Shape::mesh(mesh));
+            }
+        }
+        if chosen {
+            p.circle_stroke(c, 11.5, egui::Stroke::new(1.5, t.text));
+        } else if resp.hovered() {
+            p.circle_stroke(c, 11.5, egui::Stroke::new(1.0, t.muted));
+        }
+    }
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, chosen, label));
+    resp.on_hover_text(label)
 }
 
 #[cfg(test)]

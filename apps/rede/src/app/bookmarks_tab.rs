@@ -14,7 +14,7 @@
 //! only the finished title goes anywhere, as an action.
 
 use super::Action;
-use super::book::{CHAPTER_NUMBER_RIGHT, CHAPTER_ROW_H, CHAPTER_TITLE_X};
+use super::book::{CHAPTER_NUMBER_RIGHT, CHAPTER_TITLE_X};
 use super::view_ctx::ViewCtx;
 use crate::widgets::elide;
 use egui::{FontId, Rect, RichText, Sense, Ui, pos2, vec2};
@@ -80,7 +80,7 @@ impl ViewCtx<'_> {
         let id = egui::Id::unique(("bookmark-rename", &book.key));
         let mut renaming: Option<Renaming> = ui.data(|d| d.get_temp(id));
         ui.spacing_mut().item_spacing.y = 0.0;
-        egui::ScrollArea::vertical().id_salt("panel-bookmarks").auto_shrink(false).show_rows(ui, CHAPTER_ROW_H, bookmarks.len(), |ui, rows| {
+        egui::ScrollArea::vertical().id_salt("panel-bookmarks").auto_shrink(false).show_rows(ui, self.row_h(), bookmarks.len(), |ui, rows| {
             for n in rows {
                 let bookmark = &bookmarks[n];
                 let chapter = book.timeline.chapter(bookmark.position.secs()).map(|i| book.timeline.chapters[i].title.as_str());
@@ -116,21 +116,25 @@ impl ViewCtx<'_> {
     }
 
     /// One bookmark: the glyph, the title, the time, and on hover the … with
-    /// its menu. A click jumps there.
+    /// its menu. A click jumps there. At a phone's size there's no hover to
+    /// wait for: the … always shows, a thumb's size.
     fn bookmark_row(&mut self, ui: &mut Ui, t: &Tokens, row: &Row<'_>) -> Option<Choice> {
         let b = row.bookmark;
         let time = b.position.secs();
-        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), CHAPTER_ROW_H), Sense::click());
+        let touch = self.phone.compact;
+        let more_d = if touch { super::phone::TOUCH } else { MORE };
+        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), self.row_h()), Sense::click());
         let clock = crate::fmt::clock(time);
         let name = row.name(&clock);
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{name}, jump there")));
         // The … sits over the row's right end, so it takes the pointer there;
         // the row is still "under the pointer" while it's on the ….
-        let more_rect = Rect::from_center_size(pos2(rect.right() - MORE / 2.0 - 2.0, rect.center().y), vec2(MORE, MORE));
+        let more_rect = Rect::from_center_size(pos2(rect.right() - more_d / 2.0 - 2.0, rect.center().y), vec2(more_d, more_d));
         let more = ui.interact(more_rect, resp.id.with("more"), Sense::click());
         more.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("More for {}", b.title)));
         let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&more));
         let live = ui.rect_contains_pointer(rect) || resp.has_focus() || more.has_focus() || open;
+        let show_more = live || touch;
         if ui.is_rect_visible(rect) {
             if live {
                 ui.painter().rect_filled(rect, 4.0, t.hover);
@@ -138,13 +142,13 @@ impl ViewCtx<'_> {
             kit::focus_ring(ui, &resp, rect, 4.0);
             row.paint_glyph(ui, t, rect);
             // The time steps left to make room for the … while it shows.
-            let right = if live { more_rect.left() - 4.0 } else { rect.right() };
+            let right = if show_more { more_rect.left() - 4.0 } else { rect.right() };
             let time_g = elide(ui, &clock, FontId::proportional(12.0), t.muted, 72.0);
             let time_w = time_g.size().x;
             ui.painter().galley(pos2(right - time_w, rect.center().y - time_g.size().y / 2.0), time_g, t.muted);
             let title = elide(ui, &b.title, FontId::proportional(13.0), t.text, right - rect.left() - CHAPTER_TITLE_X - time_w - 12.0);
             ui.painter().galley(pos2(rect.left() + CHAPTER_TITLE_X, rect.center().y - title.size().y / 2.0), title, t.text);
-            if live {
+            if show_more {
                 if more.hovered() || open {
                     ui.painter().rect_filled(more_rect, 5.0, t.selected);
                 }
@@ -172,7 +176,7 @@ impl ViewCtx<'_> {
     /// to keep the old one (Esc, nothing changed, or nothing typed).
     fn rename_row(&mut self, ui: &mut Ui, t: &Tokens, row: &Row<'_>, edit: &mut Renaming) -> Option<Option<String>> {
         let b = row.bookmark;
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), CHAPTER_ROW_H), Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), self.row_h()), Sense::hover());
         row.paint_glyph(ui, t, rect);
         let clock = crate::fmt::clock(b.position.secs());
         let time_g = elide(ui, &clock, FontId::proportional(12.0), t.muted, 72.0);

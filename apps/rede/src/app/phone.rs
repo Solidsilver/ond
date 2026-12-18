@@ -1,0 +1,574 @@
+//! The compact layout: the full window at a phone's width, made for a thumb.
+//!
+//! Below the narrowest window the desktop layout was built for
+//! ([`crate::MIN_SIZE`]), the title bar's player, the sidebar and the
+//! breadcrumb don't fit. The full window keeps its pages but rearranges what
+//! surrounds them, as a phone app would:
+//!
+//! - a slim top bar with Back (or, over the Player, a chevron that puts it
+//!   away), the page's name, and Search and Settings at its right;
+//! - a tab bar along the foot with the sidebar's places, each a target a
+//!   thumb can hit;
+//! - over the tabs while a book is loaded, a strip with the cover, the book
+//!   and its chapter, skip back and play/pause; the rest of the strip opens
+//!   the Player.
+//!
+//! The Player here is drawn inside the window, over the page, rather than as
+//! the Player mode: switching modes resizes the window, which a phone can't
+//! do and a narrow desktop window shouldn't. [`Action::Mode`] asking for the
+//! Player opens this one instead, and Back, Escape or the chevron put it
+//! away. A swipe right from the page's left edge goes back, as phones do.
+//!
+//! Wider than [`crate::MIN_SIZE`] nothing here draws, so the desktop layout
+//! is the same at every width it had before.
+
+use super::controls;
+use super::nav::Nav;
+use super::view_ctx::ViewCtx;
+use super::{Action, RedeApp, Route};
+use crate::player::Control;
+use crate::settings::Place;
+use egui::{Align, FontId, Layout, Pos2, Rect, Sense, Ui, UiBuilder, pos2, vec2};
+use shell::icons::{self, Icon};
+use shell::theme::{Tokens, semibold};
+
+/// The tab bar along the foot, and the now-playing strip over it.
+pub(super) const TAB_H: f32 = 56.0;
+pub(super) const STRIP_H: f32 = 64.0;
+/// The least a touch target is, on either side.
+pub(super) const TOUCH: f32 = 44.0;
+/// The page's side margins: the desktop's 28 is too much of 360.
+const MARGIN_X: i8 = 16;
+/// A swipe back starts within this of the window's left edge (inside the
+/// page's margin, clear of anything the page draws) and travels this far.
+const EDGE: f32 = 16.0;
+const SWIPE: f32 = 72.0;
+const STRIP_COVER: f32 = 44.0;
+const STRIP_PLAY: f32 = 40.0;
+
+/// Whether a full window `width` wide draws the compact layout.
+pub fn compact(width: f32) -> bool {
+    width < crate::MIN_SIZE[0]
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct State {
+    /// This frame draws the compact layout (set before anything is drawn).
+    pub compact: bool,
+    /// The Player is up over the page.
+    pub player: bool,
+    /// Where a press that may become a swipe back started.
+    swipe_from: Option<Pos2>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PhoneAction {
+    OpenPlayer,
+    ClosePlayer,
+}
+
+/// Switching tabs is lateral. Keep desktop history intact if the window
+/// grows, but stop the phone's back button and gesture at the tab root.
+fn has_parent(nav: &Nav, tabs: crate::settings::PhoneTabs) -> bool {
+    nav.can_back() && !Place::ALL.iter().any(|place| tabs.is_shown(*place) && &place.route() == nav.current())
+}
+
+impl RedeApp {
+    pub(super) fn apply_phone(&mut self, action: PhoneAction) {
+        self.phone.player = match action {
+            PhoneAction::OpenPlayer => self.phone.compact,
+            PhoneAction::ClosePlayer => false,
+        };
+        self.ctx.request_repaint();
+    }
+
+    /// The top bar, in the title bar's place: it moves the window and leaves
+    /// room for the traffic lights or our own window buttons, as that does.
+    pub(super) fn phone_bar(&mut self, ui: &mut Ui) {
+        let mut full = ui.available_rect_before_wrap();
+        shell::csd::set_bar(ui.ctx(), full, None);
+        let whole = full.expand2(vec2(12.0, 0.0));
+        let bar = ui.interact(whole, ui.scope_id().with("phone-bar"), Sense::click_and_drag());
+        if bar.drag_started() {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        }
+        if bar.double_clicked() {
+            shell::chrome::title_double_click(ui.ctx());
+        }
+        use shell::csd::{Side, reserved};
+        full.max.x -= reserved(ui.ctx(), Side::Right);
+        full.min.x = if shell::chrome::folded(ui.ctx()) {
+            whole.left() + shell::chrome::lights_w(ui.ctx())
+        } else {
+            (whole.left() + reserved(ui.ctx(), Side::Left)).max(full.left())
+        };
+        let player = self.phone.player;
+        let chapters = self.panel_shown();
+        let mut view = self.view();
+        ui.scope_builder(UiBuilder::new().max_rect(full).layout(Layout::left_to_right(Align::Center)), |ui| view.phone_bar(ui, player, chapters));
+    }
+
+    /// The page with the tabs and the strip under it, or the Player over all
+    /// of it. Returns the rect the page (or the Player) has, for the toasts
+    /// and the chapters sheet.
+    pub(super) fn phone_body(&mut self, ui: &mut Ui) -> Rect {
+        let t = Tokens::of(ui);
+        if self.phone.player {
+            if self.sheet.is_none()
+                && self.ui.palette.is_none()
+                && !self.ui.panel.sheet
+                && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+            {
+                self.actions.push(Action::Phone(PhoneAction::ClosePlayer));
+            }
+            let margin = egui::Margin { left: MARGIN_X, right: MARGIN_X, top: 8, bottom: 16 };
+            return egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(t.bg).inner_margin(margin))
+                .show(ui, |ui| {
+                    let within = ui.max_rect();
+                    // A short window scrolls the column rather than cut its
+                    // controls off: the window can't grow to fit it. The
+                    // column is given its height, since the Player shares out
+                    // what it has and a scroll area's is unbounded.
+                    let h = ui.available_height().max(super::player_view::LARGE_MIN_H);
+                    egui::ScrollArea::vertical().id_salt("phone-player").auto_shrink([false; 2]).show(ui, |ui| {
+                        let rect = Rect::from_min_size(ui.max_rect().min, vec2(ui.available_width(), h));
+                        ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| self.view().large_player(ui));
+                    });
+                    within
+                })
+                .inner;
+        }
+        egui::Panel::bottom("phone-tabs")
+            .exact_size(TAB_H)
+            .resizable(false)
+            .frame(egui::Frame::new().fill(t.sidebar))
+            .show(ui, |ui| self.view().phone_tabs(ui));
+        if self.player.book.is_some() {
+            egui::Panel::bottom("phone-strip")
+                .exact_size(STRIP_H)
+                .resizable(false)
+                .frame(egui::Frame::new().fill(t.panel).inner_margin(egui::Margin::symmetric(MARGIN_X - 4, 0)))
+                .show(ui, |ui| self.view().phone_strip(ui));
+        }
+        let page = egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(t.bg).inner_margin(egui::Margin { left: MARGIN_X, right: MARGIN_X, top: 8, bottom: 0 }))
+            .show(ui, |ui| {
+                let within = ui.max_rect();
+                self.notice_bar(ui);
+                self.page(ui);
+                self.view().sleep_notice(ui, within);
+                within
+            });
+        let rect = page.response.rect;
+        self.swipe_back(ui.ctx(), rect);
+        page.inner
+    }
+
+    /// A press near the page's left edge dragged right goes back. Read from
+    /// the raw pointer, so the page's own scrolling still has the drag.
+    fn swipe_back(&mut self, ctx: &egui::Context, page: Rect) {
+        let (pressed, released, origin, at) =
+            ctx.input(|i| (i.pointer.any_pressed(), i.pointer.any_released(), i.pointer.press_origin(), i.pointer.latest_pos()));
+        if pressed {
+            self.phone.swipe_from = origin.filter(|o| page.contains(*o) && o.x - page.left() < EDGE);
+        }
+        if released && let Some(from) = self.phone.swipe_from.take() {
+            let travel = at.map_or(Default::default(), |at| at - from);
+            if travel.x >= SWIPE && travel.x > 2.0 * travel.y.abs() && has_parent(&self.ui.nav, self.shown.phone_tabs) {
+                self.actions.push(Action::Back);
+            }
+        }
+    }
+}
+
+impl ViewCtx<'_> {
+    fn phone_bar(&mut self, ui: &mut Ui, player: bool, chapters: bool) {
+        let t = Tokens::of(ui);
+        let size = vec2(TOUCH, TOUCH);
+        ui.spacing_mut().item_spacing.x = 0.0;
+        if player {
+            if icons::sized_button(ui, Icon::ChevronDown, "Close the Player", size, 16.0, Some(t.text)).clicked() {
+                self.actions.push(Action::Phone(PhoneAction::ClosePlayer));
+            }
+        } else if has_parent(self.nav, self.phone_tabs) {
+            if icons::sized_button(ui, Icon::ChevronLeft, "Back", size, 16.0, Some(t.text)).clicked() {
+                self.actions.push(Action::Back);
+            }
+        } else {
+            ui.add_space(4.0);
+        }
+        let right = if player { TOUCH } else { 2.0 * TOUCH };
+        let room = (ui.available_width() - right - 4.0).max(0.0);
+        let title = if player { "Now playing".to_owned() } else { self.phone_title(self.nav.current()) };
+        let subtitle = if player {
+            None
+        } else {
+            match self.nav.current() {
+                Route::Library => Some(match self.visible_books().len() {
+                    1 => "1 book".into(),
+                    n => format!("{n} books"),
+                }),
+                Route::AllSeries => Some(format!("{} series", self.books.all_series(self.effective_library).len())),
+                _ => None,
+            }
+        };
+        let (slot, _) = ui.allocate_exact_size(vec2(room, TOUCH), Sense::hover());
+        // Center on the window where possible, keeping clear of both the
+        // actions and any window buttons on a narrow desktop.
+        let center = ui.ctx().content_rect().center().x;
+        let title = crate::widgets::elide(ui, &title, FontId::new(16.0, semibold()), t.text, room);
+        let sub = subtitle.as_ref().map(|text| crate::widgets::elide(ui, text, FontId::proportional(12.0), t.muted, room));
+        let height = title.size().y + sub.as_ref().map_or(0.0, |s| s.size().y);
+        let mut y = slot.center().y - height / 2.0;
+        for (i, (line, color)) in std::iter::once((title, t.text)).chain(sub.map(|g| (g, t.muted))).enumerate() {
+            let x = (center - line.size().x / 2.0).min(slot.right() - line.size().x).max(slot.left());
+            let pos = pos2(x, y);
+            let text = ui.interact(Rect::from_min_size(pos, line.size()), ui.scope_id().with(("phone-heading", i)), Sense::hover());
+            text.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, line.text()));
+            y += line.size().y;
+            ui.painter().galley(pos, line, color);
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if player {
+                let label = if chapters { "Hide chapters" } else { "Show chapters" };
+                let toggle = icons::sized_button(ui, Icon::Queue, label, size, 16.0, Some(if chapters { t.accent } else { t.muted }));
+                if toggle.clicked() {
+                    self.actions.push(Action::Panel(super::panel::PanelAction::Toggle));
+                }
+            } else {
+                if icons::sized_button(ui, Icon::Gear, "Settings", size, 16.0, Some(t.muted)).clicked() {
+                    self.actions.push(Action::Settings(super::settings_page::SettingsAction::Menu));
+                }
+                if icons::sized_button(ui, Icon::Search, "Search", size, 16.0, Some(t.muted)).clicked() {
+                    self.actions.push(Action::OpenPalette);
+                }
+            }
+        });
+    }
+
+    /// Detail pages already show the full book or series name in the content.
+    fn phone_title(&self, route: &Route) -> String {
+        match route {
+            Route::Book(_) => "Book".into(),
+            Route::Series(_) => "Series".into(),
+            Route::Server(_) => self.server.label().to_owned(),
+            other => Place::ALL.into_iter().find(|p| &p.route() == other).map_or("", Place::label).to_owned(),
+        }
+    }
+
+    /// The places, evenly across the foot: an icon over its name, the one
+    /// the page belongs to in the accent.
+    fn phone_tabs(&mut self, ui: &mut Ui) {
+        let t = Tokens::of(ui);
+        let full = ui.max_rect();
+        ui.painter().hline(full.x_range(), full.top(), egui::Stroke::new(1.0, t.hairline));
+        let w = full.width() / self.phone_tabs.shown().count() as f32;
+        let active = self.nav.place();
+        for (i, place) in self.phone_tabs.shown().enumerate() {
+            let (route, icon) = (place.route(), place.icon());
+            let name = place.label();
+            let rect = Rect::from_min_size(pos2(full.left() + w * i as f32, full.top()), vec2(w, full.height()));
+            let on = active == &route;
+            let resp = ui.interact(rect, ui.scope_id().with(("phone-tab", place)), Sense::click());
+            resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, on, name));
+            let ink = if on {
+                t.accent
+            } else if resp.hovered() {
+                t.text
+            } else {
+                t.muted
+            };
+            icons::paint(ui.painter(), Rect::from_center_size(pos2(rect.center().x, rect.top() + 20.0), vec2(20.0, 20.0)), icon, ink);
+            ui.painter().text(pos2(rect.center().x, rect.top() + 40.0), egui::Align2::CENTER_CENTER, name, FontId::proportional(11.0), ink);
+            if resp.clicked() && self.nav.current() != &route {
+                self.actions.push(Action::Go(route));
+            }
+        }
+    }
+
+    /// The book loaded: where the chapter is as a line along the top, the
+    /// cover, the book over the chapter, skip back and play/pause. Anywhere
+    /// but the buttons opens the Player.
+    fn phone_strip(&mut self, ui: &mut Ui) {
+        let Some(book) = &self.player.book else { return };
+        let t = Tokens::of(ui);
+        let full = ui.max_rect();
+        let open = ui.interact(full, ui.scope_id().with("phone-strip"), Sense::click());
+        open.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Open the Player"));
+        if open.clicked() {
+            self.actions.push(Action::Phone(PhoneAction::OpenPlayer));
+        }
+        let at = self.player.position;
+        let (start, end) = book.timeline.chapter_range(at);
+        let fraction = ((at - start) / (end - start).max(1.0)).clamp(0.0, 1.0) as f32;
+        let line = ui.painter().clip_rect().x_range();
+        ui.painter().hline(line, full.top() + 0.5, egui::Stroke::new(1.0, t.hairline));
+        let done = egui::Rangef::new(line.min, line.min + line.span() * fraction);
+        ui.painter().hline(done, full.top() + 1.0, egui::Stroke::new(2.0, t.accent));
+
+        let cover = Rect::from_min_size(pos2(full.left(), full.center().y - STRIP_COVER / 2.0), vec2(STRIP_COVER, STRIP_COVER));
+        self.art.paint(ui, cover, book.item.summary.cover.as_deref(), 4, &super::library::stand_in(&book.item.summary));
+        let buttons = 2.0 * TOUCH;
+        let text_left = cover.right() + 10.0;
+        let room = (full.right() - buttons - 8.0 - text_left).max(0.0);
+        let chapter = book.timeline.chapter(at).map(|i| book.timeline.chapters[i].title.as_str()).unwrap_or("Audiobook");
+        let title = crate::widgets::elide(ui, &book.item.summary.title, FontId::new(14.0, semibold()), t.text, room);
+        let sub = crate::widgets::elide(ui, chapter, FontId::proportional(12.0), t.muted, room);
+        let top = full.center().y - (title.size().y + 2.0 + sub.size().y) / 2.0;
+        let title_h = title.size().y;
+        ui.painter().galley(pos2(text_left, top), title, t.text);
+        ui.painter().galley(pos2(text_left, top + title_h + 2.0), sub, t.muted);
+
+        let row = Rect::from_min_max(pos2(full.right() - buttons, full.top()), full.max);
+        ui.scope_builder(UiBuilder::new().max_rect(row).layout(Layout::left_to_right(Align::Center)), |ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let back = self.playback.skip_back;
+            if icons::sized_button(ui, Icon::SkipBack(back), &format!("Back {back} seconds"), vec2(TOUCH, TOUCH), 26.0, Some(t.text)).clicked() {
+                self.actions.push(Action::Playback(Control::Skip(-f64::from(back))));
+            }
+            let (slot, _) = ui.allocate_exact_size(vec2(TOUCH, TOUCH), Sense::hover());
+            let mut play = ui.new_child(UiBuilder::new().max_rect(Rect::from_center_size(slot.center(), vec2(STRIP_PLAY, STRIP_PLAY))));
+            if controls::round_play(&mut play, STRIP_PLAY, t.text, t.panel, self.player.paused || !self.player.active).clicked() {
+                self.actions.push(Action::Playback(Control::Toggle));
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::fixture::*;
+    use super::*;
+    use egui::accesskit::Role;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+    use std::path::Path;
+
+    /// A phone-sized window, as small as Rede opens.
+    const PHONE: [f32; 2] = [360.0, 720.0];
+
+    /// A window `size` big with the fixture library in it, `setup` done to it.
+    fn window(dir: &Path, size: [f32; 2], setup: impl FnOnce(&mut RedeApp)) -> Harness<'static, Option<RedeApp>> {
+        let mut h = Harness::builder().with_size(egui::vec2(size[0], size[1])).with_os(egui::os::OperatingSystem::Mac).build_ui_state(
+            |ui, app: &mut Option<RedeApp>| {
+                if let Some(app) = app {
+                    whole_window(ui, |ui| app.main_ui(ui));
+                }
+            },
+            None,
+        );
+        let ctx = h.ctx.clone();
+        let mut app = app(&ctx, dir, BOOKS.len());
+        setup(&mut app);
+        *h.state_mut() = Some(app);
+        h.run_steps(3);
+        h
+    }
+
+    fn state<'a>(h: &'a Harness<'static, Option<RedeApp>>) -> &'a RedeApp {
+        h.state().as_ref().expect("the fixture app")
+    }
+
+    #[test]
+    fn the_compact_layout_takes_over_only_below_the_desktops_narrowest_window() {
+        assert!(compact(crate::COMPACT_MIN[0]));
+        assert!(compact(crate::MIN_SIZE[0] - 1.0));
+        assert!(!compact(crate::MIN_SIZE[0]));
+        assert!(!compact(FULL[0]));
+    }
+
+    #[test]
+    fn a_phone_window_has_tabs_search_and_settings_and_no_sidebar() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = window(dir.path(), PHONE, |_| {});
+        assert!(state(&h).phone.compact);
+        for name in ["Home", "Library", "Series", "Downloads", "Stats"] {
+            h.get_by_role_and_label(Role::Tab, name);
+        }
+        h.get_by_role_and_label(Role::Button, "Search");
+        h.get_by_role_and_label(Role::Button, "Settings");
+        assert!(h.query_by_label("Open the Player").is_none(), "no strip while nothing is loaded");
+        assert!(h.query_by_label_contains("sidebar (").is_none());
+        h.get_by_role_and_label(Role::Tab, "Series").click();
+        h.run_steps(2);
+        assert_eq!(state(&h).ui.nav.current(), &Route::AllSeries);
+        assert!(h.query_by_role_and_label(Role::Button, "Back").is_none());
+    }
+
+    #[test]
+    fn a_long_series_and_resume_title_keep_both_columns_inside_the_phone() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = "A Hercule Poirot Mystery";
+        let h = window(dir.path(), PHONE, |app| {
+            let mut books = summaries();
+            books[0].title = "The Early Cases of Hercule Poirot and Other Mysteries".into();
+            for i in [0, 3] {
+                books[i].series[0].name = name.into();
+            }
+            app.books.set(books);
+            let item = accounts::ItemKey::new(account().id, "book-0");
+            app.positions.insert("book-0".into(), sources::Progress { item, position: sources::Position::from_secs(100.0), finished: false, at: None });
+            app.go(Route::Series(name.into()));
+        });
+        h.get_by_role_and_label(Role::Button, "Resume");
+        let second = h.get_by_label_contains("The Dispossessed by").rect();
+        assert!(second.left() > PHONE[0] / 2.0 && second.right() <= PHONE[0] - f32::from(MARGIN_X), "{second:?}");
+    }
+
+    #[test]
+    fn a_series_book_count_sits_below_a_wrapped_title_inside_the_phone() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = "The Complete Chronicles of Hercule Poirot and Miss Marple";
+        let h = window(dir.path(), PHONE, |app| {
+            let mut books = summaries();
+            for i in [0, 3] {
+                books[i].series[0].name = name.into();
+            }
+            app.books.set(books);
+            app.go(Route::Series(name.into()));
+        });
+        let title = h.get_by_label(name).rect();
+        let count = h.get_by_label("2 books").rect();
+        assert!(title.height() > 30.0, "expected a multi-line wrapped title: {title:?}");
+        assert!(title.right() <= PHONE[0] - f32::from(MARGIN_X), "{title:?}");
+        assert!(count.top() >= title.bottom(), "count should sit below the wrapped title: title={title:?}, count={count:?}");
+        assert!(count.left() >= f32::from(MARGIN_X) - 1.0 && count.right() <= PHONE[0] - f32::from(MARGIN_X), "{count:?}");
+    }
+
+    #[test]
+    fn the_book_title_is_centered_in_the_phone() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = window(dir.path(), PHONE, |app| app.go(book_route(1)));
+        let title = h.get_by_label("Dune").rect();
+        assert!((title.center().x - PHONE[0] / 2.0).abs() <= 1.0, "{title:?}");
+    }
+
+    #[test]
+    fn each_tab_has_just_one_heading_and_the_library_count_follows_the_filter() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = window(dir.path(), PHONE, |app| app.go(Route::Library));
+        for name in ["Library", "Home", "Series", "Downloads", "Stats"] {
+            h.get_by_role_and_label(Role::Tab, name).click();
+            h.run_steps(3);
+            let heading = h.get_by_role_and_label(Role::Label, name);
+            assert!(heading.rect().bottom() <= super::super::BAR_H);
+            if name == "Library" {
+                assert!(h.query_by_label("Books").is_none());
+                h.get_by_label(&format!("{} books", BOOKS.len()));
+                h.get_by_label("Show: All").click();
+                h.run_steps(2);
+                h.get_by_label("Downloaded").click();
+                h.run_steps(3);
+                h.get_by_label("0 books");
+            }
+        }
+    }
+
+    #[test]
+    fn a_custom_tab_order_changes_the_visible_buttons_and_their_destinations() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = window(dir.path(), PHONE, |app| {
+            let tabs = app.shown.phone_tabs.moved(Place::Stats, -4).with_shown(Place::Series, false);
+            app.apply_prefs(super::super::PrefsAction::PhoneTabs(tabs));
+        });
+        assert!(h.query_by_role_and_label(Role::Tab, "Series").is_none());
+        let stats = h.get_by_role_and_label(Role::Tab, "Stats");
+        assert!(stats.rect().left() < h.get_by_role_and_label(Role::Tab, "Home").rect().left());
+        stats.click();
+        h.run_steps(2);
+        assert_eq!(state(&h).ui.nav.current(), &Route::Stats);
+    }
+
+    #[test]
+    fn tapping_the_active_tab_returns_from_a_book_to_its_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = window(dir.path(), PHONE, |app| {
+            app.go(Route::Home);
+            app.go(book_route(0));
+        });
+        h.get_by_role_and_label(Role::Button, "Back");
+        h.get_by_role_and_label(Role::Tab, "Home").click();
+        h.run_steps(2);
+        assert_eq!(state(&h).ui.nav.current(), &Route::Home);
+        assert!(h.query_by_role_and_label(Role::Button, "Back").is_none());
+    }
+
+    #[test]
+    fn the_last_player_controls_can_scroll_into_a_short_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = window(dir.path(), crate::COMPACT_MIN, |app| {
+            playing(app, true);
+            app.phone.player = true;
+        });
+        let bookmark = &shell::keys::shown("Add bookmark (⌘B)");
+        h.get_by_label(bookmark).scroll_to_me();
+        h.run_steps(6);
+        let rect = h.get_by_label(bookmark).rect();
+        assert!(rect.top() >= TOUCH && rect.bottom() <= crate::COMPACT_MIN[1], "{rect:?}");
+    }
+
+    #[test]
+    fn a_wide_window_keeps_the_desktop_layout() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = window(dir.path(), [crate::MIN_SIZE[0], 560.0], |app| playing(app, true));
+        assert!(!state(&h).phone.compact);
+        assert!(h.query_by_label("Close the Player").is_none() && h.query_by_label("Search").is_none());
+        h.get_by_label_contains("Show chapters (");
+    }
+
+    #[test]
+    fn the_strip_opens_the_player_in_the_window_and_back_puts_it_away() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = window(dir.path(), PHONE, |app| playing(app, true));
+        h.get_by_label("Back 15 seconds");
+        h.get_by_label("Play");
+        h.get_by_label("Open the Player").click();
+        h.run_steps(3);
+        assert!(state(&h).phone.player);
+        assert_eq!(state(&h).mode, crate::window::Mode::Full, "the window keeps its size");
+        h.get_by_label(&shell::keys::shown("Previous chapter (⇧←)"));
+        h.get_by_label(&shell::keys::shown("Add bookmark (⌘B)"));
+        h.get_by_label("Close the Player").click();
+        h.run_steps(2);
+        assert!(!state(&h).phone.player);
+        // The desktop's Player shortcut opens this Player too, and Escape
+        // puts it away.
+        if let Some(app) = h.state_mut() {
+            app.apply(Action::Mode(crate::window::Mode::Player));
+        }
+        h.run_steps(2);
+        assert!(state(&h).phone.player);
+        assert_eq!(state(&h).mode, crate::window::Mode::Full);
+        h.key_press(egui::Key::Escape);
+        h.run_steps(2);
+        assert!(!state(&h).phone.player);
+    }
+
+    #[test]
+    fn the_strips_play_button_plays_without_opening_the_player() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = window(dir.path(), PHONE, |app| playing(app, true));
+        h.get_by_label("Play").click();
+        h.run_steps(2);
+        assert!(!state(&h).phone.player);
+    }
+
+    #[test]
+    fn a_swipe_from_the_left_edge_goes_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = window(dir.path(), PHONE, |app| {
+            app.go(Route::Library);
+            app.go(book_route(0));
+        });
+        let (from, to) = (pos2(4.0, 300.0), pos2(140.0, 306.0));
+        h.event(egui::Event::PointerMoved(from));
+        h.event(egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
+        h.run_steps(1);
+        h.event(egui::Event::PointerMoved(to));
+        h.run_steps(1);
+        h.event(egui::Event::PointerButton { pos: to, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() });
+        h.run_steps(2);
+        assert_eq!(state(&h).ui.nav.current(), &Route::Library);
+    }
+}

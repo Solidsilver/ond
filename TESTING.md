@@ -260,8 +260,18 @@ select AirPlay or another output in the system controls for now. Bookmarks
 
 ## Rede Linux beta
 
+- [ ] On Phosh, launch the Flatpak from the app drawer. Play a streamed book and check the speaker, pause, resume and seek. Repeat with a complete download, then restart offline and resume it. On a system running both PulseAudio and PipeWire, check the active speaker with `pactl list sink-inputs`.
+- [ ] At 360 points wide, open Settings and reach every section. Reorder and hide tabs in Appearance, relaunch and check the order. Back and the edge swipe should leave detail pages and stop at tabs.
+- [ ] Download a large book you haven't played and check progress before completion. Repeat with a book already fully cached by streaming. That download may finish immediately. Restart offline and play both.
+- [ ] Open a series with a long name and a long book title in progress. Check that Resume fits and both columns stay inside the window. Open a book and check the centered cover and title.
+- [ ] Compare the keyboard opening in Search and when renaming a source. Check that the search hint and typed text line up with the icons, then tap a result.
+- [ ] In the Player, switch between artwork, Chapters, Bookmarks and Info. The scrubber and playback buttons should stay put. Scroll to another chapter and play it. Add a bookmark and check that the message leaves the controls accessible.
+
 - [ ] Password sign-in works with a running, unlocked Secret Service keyring (GNOME Keyring or KWallet); quit and relaunch without signing in again.
-- [ ] An OpenID-only server says an Audiobookshelf password is needed. A server offering both methods with OpenID auto-launch enabled stays on the password form; no browser flow starts.
+- [ ] Test the installed Linux archive and the Flatpak separately. Check that `gio mime x-scheme-handler/rede` lists `dev.solidsilver.rede.desktop`. On Phosh, check the browser prompt and app switching with touch.
+- [ ] With `rede://oauth` allowed on the server, try OpenID alone and alongside password sign-in with auto-launch enabled. Finish in the browser and approve opening Rede. Check that the original window loads the library and that a restart keeps the account.
+- [ ] Quit Rede while the browser is open and finish within five minutes. The browser should launch Rede and finish the pending sign-in. Repeat after cancelling the attempt in Rede and confirm the old link cannot sign in.
+- [ ] With only the shared `audiobookshelf://oauth` allowed, check that Rede explains how to enable its own redirect. Keep authorization URLs, codes and tokens out of bug reports.
 - [ ] PipeWire playback, speed, voice boost and silence removal work; repeat on ALSA where available. Output follows the system device.
 - [ ] On Wayland and X11: app icon/menu entry, dragging and resizing, Full/Player/Mini, keyboard shortcuts and idle CPU. MPRIS/media keys are not supported in this beta.
 - [ ] Download, quit, disconnect, relaunch and listen offline; reconnect and check progress and listening sessions on ABS.

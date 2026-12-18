@@ -182,9 +182,19 @@ impl RedeApp {
         } else {
             (whole.left() + reserved(ui.ctx(), Side::Left)).max(full.left() + TRANSPORT_INSET)
         };
+        let right_w = full.width();
+        let show_player_btn = right_w >= 700.0;
+        let show_volume_btn = right_w >= 760.0 || self.shown.playback.muted;
         let window_left = ui
             .scope_builder(UiBuilder::new().max_rect(full).layout(Layout::right_to_left(Align::Center)), |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
                 self.panel_toggle(ui);
+                if show_player_btn {
+                    self.player_button(ui);
+                }
+                if show_volume_btn {
+                    self.volume_button(ui);
+                }
                 ui.min_rect().left()
             })
             .inner;
@@ -192,6 +202,37 @@ impl RedeApp {
         let mut view = self.view();
         ui.scope_builder(UiBuilder::new().max_rect(at.transport).layout(Layout::left_to_right(Align::Center)), |ui| view.transport(ui, at.chapters));
         view.capsule(ui, at.capsule);
+    }
+
+    /// Opens the Player mode from the full window, matching Ond's toolbar.
+    fn player_button(&mut self, ui: &mut Ui) {
+        let t = Tokens::of(ui);
+        let label = shell::keys::shown("Open the Player (⇧⌘N)");
+        if icons::sized_button(ui, Icon::Player, &label, vec2(BUTTON, BUTTON), 14.0, Some(t.muted)).clicked() {
+            self.actions.push(Action::Mode(crate::window::Mode::Player));
+        }
+    }
+
+    /// Compact volume & mute control in the title bar: shows a warning-tinted
+    /// muted icon whenever muted so silent playback is never invisible, and
+    /// opens a slim volume popover on click.
+    fn volume_button(&mut self, ui: &mut Ui) {
+        let t = Tokens::of(ui);
+        let muted = self.shown.playback.muted;
+        let pct = (self.shown.playback.volume * 100.0).round() as u32;
+        let (icon, ink, tip) = if muted {
+            (Icon::Muted, t.warn, "Volume: muted (M to unmute)".to_owned())
+        } else {
+            (Icon::Volume, t.muted, format!("Volume: {pct}% (M to mute)"))
+        };
+        let resp = icons::sized_button(ui, icon, &tip, vec2(BUTTON, BUTTON), 15.0, Some(ink));
+        if muted {
+            ui.painter().rect_filled(resp.rect, 6.0, t.warn.gamma_multiply(0.14));
+        }
+        let mut view = self.view();
+        kit::popover(&resp, 240.0, |ui| {
+            kit::padded(ui, |ui| view.volume_row(ui));
+        });
     }
 
     /// The chapters column's toggle, at the bar's right end. In a narrow
@@ -324,7 +365,8 @@ impl ViewCtx<'_> {
         let link_y;
         let mut link_w = text_w;
         let mut link_left = None;
-        if beside && rect.width() >= TWO_LINES_FROM {
+        let two_lines = beside && rect.width() >= TWO_LINES_FROM;
+        if two_lines {
             let title_g = crate::widgets::elide(ui, title, FontId::new(12.5, semibold()), t.text, text_w);
             link_font = FontId::proportional(11.0);
             link_ink = t.muted;
@@ -333,7 +375,7 @@ impl ViewCtx<'_> {
             painter.galley(pos2((left + right) / 2.0 - title_g.size().x / 2.0, y0), title_g, t.text);
             link_y = sub_y;
         } else {
-            link_font = FontId::proportional(12.0);
+            link_font = FontId::new(12.0, semibold());
             link_ink = t.text;
             let h = painter.layout_no_wrap("Ag".into(), link_font.clone(), link_ink).size().y;
             link_y = rect.top() + ((floor - rect.top()) - h) / 2.0;
@@ -344,8 +386,7 @@ impl ViewCtx<'_> {
                     painter.text(pos2(left, mid), egui::Align2::LEFT_CENTER, &elapsed, time_font.clone(), t.muted);
                     link_w = text_w - 2.0 * (time_w + 8.0);
                 } else {
-                    // Tighter still, the chapter keeps its name and the time
-                    // it has left; the time it's been playing goes.
+                    // Tighter still, keep the book title and time remaining.
                     link_w = text_w - time_w - 8.0;
                     link_left = Some(left);
                 }
@@ -355,31 +396,41 @@ impl ViewCtx<'_> {
             painter.text(pos2(bar_left - 6.0, scrub_y), egui::Align2::RIGHT_CENTER, &elapsed, time_font.clone(), t.muted);
             painter.text(pos2(bar_right + 6.0, scrub_y), egui::Align2::LEFT_CENTER, &remaining, time_font, t.muted);
         }
-        // The chapter's name, then the book's time left after it when the
-        // whole name fits beside it; when it doesn't, the time left goes
-        // before the name is cut. The name opens the chapters column at the
-        // one playing.
-        let suffix = painter.layout_no_wrap(format!(" · {book_span}"), link_font.clone(), t.muted);
-        let whole = painter.layout_no_wrap(chapter.to_owned(), link_font.clone(), link_ink).size().x;
+        // In two-line layout, the second line is the chapter (clicking opens the
+        // chapters column) followed by the book's time left when it fits.
+        // In single-line narrow/zoomed layout, keep the book title visible so the
+        // listener always knows which book is playing, with the chapter as suffix
+        // when room allows.
+        let primary_text = if two_lines { chapter } else { title };
+        let suffix_text = if two_lines { format!(" · {book_span}") } else { format!(" · {chapter}") };
+        let suffix = painter.layout_no_wrap(suffix_text, FontId::proportional(if two_lines { 11.0 } else { 11.5 }), t.muted);
+        let whole = painter.layout_no_wrap(primary_text.to_owned(), link_font.clone(), link_ink).size().x;
         let with_left = whole + suffix.size().x <= link_w;
-        let name = crate::widgets::elide(ui, chapter, link_font, link_ink, link_w);
+        let name = crate::widgets::elide(ui, primary_text, link_font, link_ink, link_w);
         let group_w = name.size().x + if with_left { suffix.size().x } else { 0.0 };
         let name_x = link_left.unwrap_or((left + right) / 2.0 - group_w / 2.0);
         let name_rect = Rect::from_min_size(pos2(name_x, link_y), name.size());
-        let link = ui.interact(name_rect, id.with("chapter"), Sense::click());
-        let ink = if link.hovered() { t.text } else { link_ink };
-        painter.galley(name_rect.min, name, ink);
-        if with_left {
-            painter.galley(pos2(name_rect.right(), link_y), suffix, t.muted);
-        }
-        if link.hovered() {
-            let y = name_rect.bottom() - 0.5;
-            painter.line_segment([pos2(name_rect.left(), y), pos2(name_rect.right(), y)], egui::Stroke::new(1.0, ink));
-        }
-        link.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{chapter}, show chapters")));
-        menu_on.push(link.clone());
-        if link.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Show chapters").clicked() {
-            self.actions.push(Action::Panel(PanelAction::Show(Tab::Chapters)));
+        if two_lines {
+            let link = ui.interact(name_rect, id.with("chapter"), Sense::click());
+            let ink = if link.hovered() { t.text } else { link_ink };
+            painter.galley(name_rect.min, name, ink);
+            if with_left {
+                painter.galley(pos2(name_rect.right(), link_y), suffix, t.muted);
+            }
+            if link.hovered() {
+                let y = name_rect.bottom() - 0.5;
+                painter.line_segment([pos2(name_rect.left(), y), pos2(name_rect.right(), y)], egui::Stroke::new(1.0, ink));
+            }
+            link.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{chapter}, show chapters")));
+            menu_on.push(link.clone());
+            if link.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Show chapters").clicked() {
+                self.actions.push(Action::Panel(PanelAction::Show(Tab::Chapters)));
+            }
+        } else {
+            painter.galley(name_rect.min, name, link_ink);
+            if with_left {
+                painter.galley(pos2(name_rect.right(), link_y + 0.5), suffix, t.muted);
+            }
         }
 
         // The rest of the capsule opens the book's page.
@@ -446,10 +497,20 @@ impl ViewCtx<'_> {
 
         let speed = crate::timeline::speed_label(self.player.speed);
         let normal = crate::timeline::normalize_speed(self.player.speed) == 1.0;
-        let ink = if normal { t.muted } else { t.text };
-        let resp = kit::chip_button(ui, speed_rect, id.with("speed"), ChipButton { text: Some(&speed), ..chip_look(ink) });
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Playback speed, {speed}")));
-        let resp = resp.on_hover_text("Playback ([ and ] step the speed)");
+        let speech_on = self.playback.voice_boost || self.playback.skip_silence;
+        let muted = self.playback.muted;
+        let (icon, text, lit, ink) = if muted {
+            (Some(Icon::Muted), None, true, t.warn)
+        } else if speech_on {
+            (None, Some(speed.as_str()), true, t.accent)
+        } else {
+            (None, Some(speed.as_str()), false, if normal { t.muted } else { t.text })
+        };
+        let resp = kit::chip_button(ui, speed_rect, id.with("speed"), ChipButton { icon, text, lit, ..chip_look(ink) });
+        let acc = if muted { format!("Playback speed, {speed}, muted") } else { format!("Playback speed, {speed}") };
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &acc));
+        let tip = if muted { format!("Playback: {speed}, muted ([ and ] step the speed)") } else { "Playback ([ and ] step the speed)".to_owned() };
+        let resp = resp.on_hover_text(tip);
         self.playback_menu(&resp);
 
         let text = self.sleep_text();

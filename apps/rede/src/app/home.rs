@@ -44,8 +44,10 @@ const PLAY: f32 = 32.0;
 impl ViewCtx<'_> {
     pub(super) fn home_page(&mut self, ui: &mut Ui) {
         let t = Tokens::of(ui);
-        shell::kit::page_heading(ui, "Home", None);
-        ui.add_space(12.0);
+        if !self.phone.compact {
+            shell::kit::page_heading(ui, "Home", None);
+            ui.add_space(12.0);
+        }
         if self.books.len() == 0 {
             self.no_books(ui);
             return;

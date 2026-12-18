@@ -68,7 +68,7 @@ pub fn move_item<T>(v: &mut Vec<T>, from: usize, to: usize) -> bool {
 }
 
 /// How far ⌘↑ / ⌘↓ move the volume.
-const VOLUME_STEP: f32 = 0.1;
+const VOLUME_STEP: f32 = 0.05;
 /// The volume keys' step on a device's own volume (bit-perfect), in dB.
 const DEVICE_VOLUME_STEP_DB: f32 = 2.0;
 /// How far ⌥⌘→ / ⌥⌘← skip.
@@ -93,6 +93,7 @@ impl Cmd {
                 let step = if up { VOLUME_STEP } else { -VOLUME_STEP };
                 Action::Output(OutputAction::Volume(app.prefs_now().volume + step))
             }
+            Cmd::Mute => Action::Output(OutputAction::ToggleMute),
             Cmd::SeekForward | Cmd::SeekBack => {
                 current?;
                 let by = if self == Cmd::SeekForward { SKIP_SECS } else { -SKIP_SECS };
@@ -111,6 +112,7 @@ impl Cmd {
             Cmd::Back => Action::Back,
             Cmd::Forward => Action::Forward,
             Cmd::Place(n) => Action::Go(sidebar::PLACES.get(usize::from(n))?.1.clone()),
+            Cmd::ToggleSidebar => Action::Prefs(PrefsAction::CollapseSidebar(!app.prefs_now().sidebar_collapsed)),
             Cmd::ToggleQueue => Action::Window(WindowAction::ToggleQueue),
             Cmd::Lyrics => Action::Lyrics,
             Cmd::Info => Action::Info,

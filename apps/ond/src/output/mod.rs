@@ -64,6 +64,8 @@ pub struct ControlOut {
     pub settings: bool,
     /// Ond's own volume (Normal mode), 0..=1.
     pub volume: Option<f32>,
+    /// The mute button in the popup was clicked (Normal mode).
+    pub toggle_mute: bool,
 }
 
 impl Outputs {

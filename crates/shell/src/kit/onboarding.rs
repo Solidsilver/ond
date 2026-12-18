@@ -84,6 +84,9 @@ impl OnboardingStep {
 pub struct Onboarding<'a> {
     /// The heading over the tiles: "Where's your music?"
     pub welcome: &'a str,
+    /// Optional quiet line under the heading on the form step, e.g. to name
+    /// the app when a single kind opens straight onto its server form.
+    pub subtitle: Option<&'a str>,
     pub kinds: &'a [SourceKind<'a>],
     /// The sources there are, in the order they were added. One whose
     /// state doesn't need attention is ready: it can be picked, and while
@@ -160,6 +163,9 @@ pub enum OnboardingEvent {
 
 /// The column's width, the sign-in form's.
 pub const ONBOARDING_W: f32 = 320.0;
+/// The least room kept either side of the column. A window narrower than
+/// the column and these (a small phone) narrows the column instead.
+const SIDE_GUTTER: f32 = 16.0;
 const TILE_H: f32 = 92.0;
 const TILE_GAP: f32 = 8.0;
 /// A logo on a tile: a little larger than an icon, which leaves room
@@ -187,9 +193,10 @@ pub fn onboarding(ui: &mut Ui, sheet: &Onboarding<'_>, form: impl FnOnce(&mut Ui
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         ui.add_space(((room - height) * 0.42).max(if compact { 12.0 } else { 24.0 }));
         ui.horizontal(|ui| {
-            ui.add_space(((ui.available_width() - ONBOARDING_W) / 2.0).max(0.0));
+            let column = column_width(ui.available_width());
+            ui.add_space(((ui.available_width() - column) / 2.0).max(0.0));
             ui.vertical(|ui| {
-                ui.set_width(ONBOARDING_W);
+                ui.set_width(column);
                 ui.spacing_mut().item_spacing.y = 4.0;
                 let pick = !sheet.waiting;
                 match step {
@@ -201,7 +208,7 @@ pub fn onboarding(ui: &mut Ui, sheet: &Onboarding<'_>, form: impl FnOnce(&mut Ui
                             }
                             ui.add_space(4.0);
                         }
-                        heading(ui, Some((kind.logo, kind.icon)), kind.name, compact);
+                        heading(ui, Some((kind.logo, kind.icon)), kind.name, sheet.subtitle, compact);
                         if !sheet.added.is_empty() {
                             event = list(ui, sheet.added, pick).map(OnboardingEvent::Open).or(event);
                             ui.add_space(GAP);
@@ -217,7 +224,7 @@ pub fn onboarding(ui: &mut Ui, sheet: &Onboarding<'_>, form: impl FnOnce(&mut Ui
                         }
                     }
                     OnboardingStep::Kinds => {
-                        heading(ui, None, sheet.welcome, compact);
+                        heading(ui, None, sheet.welcome, None, compact);
                         if !sheet.added.is_empty() {
                             event = list(ui, sheet.added, pick).map(OnboardingEvent::Open).or(event);
                             ui.add_space(GAP);
@@ -233,7 +240,7 @@ pub fn onboarding(ui: &mut Ui, sheet: &Onboarding<'_>, form: impl FnOnce(&mut Ui
                         }
                     }
                     OnboardingStep::Added => {
-                        heading(ui, None, sheet.welcome, compact);
+                        heading(ui, None, sheet.welcome, None, compact);
                         event = list(ui, sheet.added, pick).map(OnboardingEvent::Open).or(event);
                         ui.add_space(18.0);
                         if sheet.add_another {
@@ -257,13 +264,23 @@ pub fn onboarding(ui: &mut Ui, sheet: &Onboarding<'_>, form: impl FnOnce(&mut Ui
 }
 
 /// Roughly how tall the column is on `step`.
+/// The column's width in a window `room` wide: [`ONBOARDING_W`], less
+/// whatever a narrow window needs to keep [`SIDE_GUTTER`] either side.
+fn column_width(room: f32) -> f32 {
+    ONBOARDING_W.min(room - 2.0 * SIDE_GUTTER).max(200.0)
+}
+
 fn content_height(sheet: &Onboarding<'_>, step: OnboardingStep) -> f32 {
     let list = if sheet.added.is_empty() { 0.0 } else { sheet.added.len() as f32 * ADDED_ROW_H + 2.0 + GAP };
     let way_out = if sheet.way_out().is_some() { GAP + BUTTON_H } else { 0.0 };
+    let available = sheet.kinds.iter().filter(|k| k.available).count();
+    let footnote = if sheet.kinds.iter().any(|k| !k.available) { 28.0 } else { 0.0 };
+    let subtitle = if sheet.subtitle.is_some() && matches!(step, OnboardingStep::Form(_)) { 20.0 } else { 0.0 };
     HEADING_H
+        + subtitle
         + match step {
             OnboardingStep::Form(_) => (if sheet.offers_back() { BACK_H } else { 0.0 }) + list + sheet.form_height + way_out,
-            OnboardingStep::Kinds => list + sheet.kinds.len().div_ceil(2) as f32 * (TILE_H + TILE_GAP) + way_out,
+            OnboardingStep::Kinds => list + available.div_ceil(2) as f32 * (TILE_H + TILE_GAP) + footnote + way_out,
             OnboardingStep::Added => list - GAP + 18.0 + if sheet.add_another { 2.0 * BUTTON_H } else { BUTTON_H },
         }
 }
@@ -271,7 +288,7 @@ fn content_height(sheet: &Onboarding<'_>, step: OnboardingStep) -> f32 {
 /// The sheet's heading, centred: the welcome, or a kind's logo (or its
 /// icon, without one) and name over its form. A short window leaves the
 /// mark out, so the form's buttons stay in view.
-fn heading(ui: &mut Ui, mark: Option<(ServerKind, Icon)>, text: &str, compact: bool) {
+fn heading(ui: &mut Ui, mark: Option<(ServerKind, Icon)>, text: &str, subtitle: Option<&str>, compact: bool) {
     let t = Tokens::of(ui);
     ui.vertical_centered(|ui| {
         if let Some((logo, icon)) = mark.filter(|_| !compact) {
@@ -283,27 +300,48 @@ fn heading(ui: &mut Ui, mark: Option<(ServerKind, Icon)>, text: &str, compact: b
             ui.add_space(6.0);
         }
         ui.label(egui::RichText::new(text).font(FontId::new(if compact { 18.0 } else { 22.0 }, semibold())).color(t.text));
+        if let Some(sub) = subtitle.filter(|s| !s.is_empty()) {
+            ui.add_space(4.0);
+            ui.add(egui::Label::new(egui::RichText::new(sub).size(12.5).color(t.muted)).wrap());
+        }
         ui.add_space(if compact { 14.0 } else { 22.0 });
     });
 }
 
-/// The kinds, two to a row (one alone spans the row). The index of the one
-/// picked, if any; a kind that isn't available can't be.
+/// Available kinds as tiles, two to a row (one alone spans the row); kinds
+/// that aren't available yet sit quietly underneath as a single footnote
+/// rather than taking up half the hero surface with disabled cards. Returns
+/// the picked kind's index in `kinds`.
 fn tiles(ui: &mut Ui, kinds: &[SourceKind<'_>]) -> Option<usize> {
     let mut picked = None;
-    let half = (ONBOARDING_W - TILE_GAP) / 2.0;
-    for (row, pair) in kinds.chunks(2).enumerate() {
+    let column = ui.available_width();
+    let half = (column - TILE_GAP) / 2.0;
+    let available: Vec<(usize, &SourceKind<'_>)> = kinds.iter().enumerate().filter(|(_, k)| k.available).collect();
+    for (row, pair) in available.chunks(2).enumerate() {
         if row > 0 {
             ui.add_space(TILE_GAP - ui.spacing().item_spacing.y);
         }
-        let (rect, _) = ui.allocate_exact_size(vec2(ONBOARDING_W, TILE_H), Sense::hover());
-        for (col, kind) in pair.iter().enumerate() {
-            let width = if pair.len() == 1 { ONBOARDING_W } else { half };
+        let (rect, _) = ui.allocate_exact_size(vec2(column, TILE_H), Sense::hover());
+        for (col, &(idx, kind)) in pair.iter().enumerate() {
+            let width = if pair.len() == 1 { column } else { half };
             let tile_rect = Rect::from_min_size(pos2(rect.left() + col as f32 * (half + TILE_GAP), rect.top()), vec2(width, TILE_H));
             if tile(ui, tile_rect, kind) {
-                picked = Some(row * 2 + col);
+                picked = Some(idx);
             }
         }
+    }
+    let later: Vec<&str> = kinds.iter().filter(|k| !k.available).map(|k| k.name).collect();
+    if !later.is_empty() {
+        let t = Tokens::of(ui);
+        let note = match later.as_slice() {
+            [one] => format!("{one} is coming later."),
+            [a, b] => format!("{a} and {b} are coming later."),
+            many => format!("Coming later: {}.", many.join(", ")),
+        };
+        ui.add_space(12.0);
+        ui.vertical_centered(|ui| {
+            ui.add(egui::Label::new(egui::RichText::new(note).size(11.5).color(t.muted)).wrap());
+        });
     }
     picked
 }
@@ -370,7 +408,7 @@ fn ready(source: &SourceInfo<'_>) -> bool {
 fn list(ui: &mut Ui, sources: &[SourceInfo<'_>], pick: bool) -> Option<AccountId> {
     let t = Tokens::of(ui);
     let mut picked = None;
-    let (rect, _) = ui.allocate_exact_size(vec2(ONBOARDING_W, sources.len() as f32 * ADDED_ROW_H + 2.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), sources.len() as f32 * ADDED_ROW_H + 2.0), Sense::hover());
     ui.painter().rect_stroke(rect, 10.0, egui::Stroke::new(1.0, t.hairline), egui::StrokeKind::Inside);
     for (i, s) in sources.iter().enumerate() {
         let row = Rect::from_min_size(pos2(rect.left(), rect.top() + 1.0 + i as f32 * ADDED_ROW_H), vec2(rect.width(), ADDED_ROW_H));
@@ -486,6 +524,7 @@ mod tests {
             }
             let sheet = Onboarding {
                 welcome: "Where's your music?",
+                subtitle: None,
                 kinds: app.kinds,
                 added: &app.sources,
                 step: app.step,
@@ -518,11 +557,18 @@ mod tests {
     }
 
     #[test]
+    fn the_column_keeps_its_width_down_to_a_phone_and_narrows_past_it() {
+        assert_eq!(column_width(1100.0), ONBOARDING_W);
+        assert_eq!(column_width(360.0), ONBOARDING_W, "a 360-point phone has the desktop column");
+        assert_eq!(column_width(320.0), 288.0, "a smaller one keeps a gutter either side");
+    }
+
+    #[test]
     fn a_kind_that_is_not_available_cannot_be_picked() {
         let mut h = harness(App::default());
         h.run_steps(2);
-        let later = h.get_by_label("Local folder, coming later");
-        assert!(later.accesskit_node().is_disabled(), "it says it can't be used");
+        let later = h.get_by_label("Coming later: Local folder, Cloud, Other.");
+        assert_eq!(later.accesskit_node().role(), egui::accesskit::Role::Label);
         later.click();
         h.run_steps(2);
         assert!(h.state().1.events.is_empty() && h.state().1.step == OnboardingStep::Kinds);
@@ -587,6 +633,7 @@ mod tests {
         let mut h = super::super::themed((), |ui, _| {
             let sheet = Onboarding {
                 welcome: "",
+                subtitle: None,
                 kinds: &KINDS,
                 added: &[],
                 step: OnboardingStep::Form(0),
@@ -691,6 +738,7 @@ mod tests {
                     let sources = sources();
                     let sheet = Onboarding {
                         welcome: "Where's your music?",
+                        subtitle: None,
                         kinds,
                         added: &sources,
                         step,
@@ -715,6 +763,7 @@ mod tests {
             let mut h = canvas(pref, |ui| {
                 let sheet = Onboarding {
                     welcome: "Where's your music?",
+                    subtitle: None,
                     kinds: &KINDS,
                     added: &[],
                     step: OnboardingStep::Kinds,
@@ -727,7 +776,7 @@ mod tests {
                 onboarding(ui, &sheet, |_, _| {});
             });
             h.run();
-            let at = h.get_by_label("Local folder, coming later").rect().center();
+            let at = h.get_by_label("Coming later: Local folder, Cloud, Other.").rect().center();
             h.hover_at(at);
             h.run();
             h.render().unwrap().save(out.join(format!("kit-onboarding-unavailable-{theme}.png"))).unwrap();

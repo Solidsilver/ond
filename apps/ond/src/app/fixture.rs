@@ -461,16 +461,21 @@ pub(super) fn app_mut<'h>(h: &'h mut Harness<'_, Option<OndApp>>) -> &'h mut Ond
 pub(super) fn reset(h: &mut Harness<'_, Option<OndApp>>, size: Vec2, route: Route) {
     h.remove_cursor();
     h.set_size(size);
-    // Popups (the output picker, menus) live in egui memory: close them so
-    // one scene's open popup doesn't leak into the next.
+    // Popups (the output picker, menus) and scroll positions live in egui
+    // memory: clear them so one scene doesn't leak into the next.
     egui::Popup::close_all(&h.ctx);
+    h.ctx.data_mut(|d| d.remove_by_type::<egui::scroll_area::State>());
     let app = app_mut(h);
     app.edit_windows(|w| w.mode = WindowMode::Full);
     app.edit_windows(|w| w.lyrics_open = false);
     app.ui.palette = None;
     app.ui.overlay = None;
     app.ui.fav_tab = favorites_page::FavTab::default();
-    app.prefs.edit(|s| s.show_queue = true);
+    app.prefs.edit(|s| {
+        s.show_queue = true;
+        s.sidebar_collapsed = false;
+        s.muted = false;
+    });
     app.ui.queue_sheet = false;
     app.analysis.runner.clear();
     app.ui.queue_ui = QueueUi::default();
@@ -499,6 +504,7 @@ pub(super) fn reset(h: &mut Harness<'_, Option<OndApp>>, size: Vec2, route: Rout
     app.output.handle(&signal());
     app.set_columns(super::layout::Columns::default());
     app.ui.album_details_open = false;
+    app.ui.songs.filter.clear();
     app.prefs.edit(|s| {
         s.experimental = Default::default();
         s.adapt_colors = false;

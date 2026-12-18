@@ -129,7 +129,7 @@ pub enum AccountMsg {
         session: u64,
         pending: Option<Box<crate::openid::Pending>>,
     },
-    #[cfg(any(target_os = "macos", test))]
+    #[cfg(any(target_os = "macos", target_os = "linux", test))]
     Redirect(String),
     OpenIdAuthenticated {
         session: u64,
@@ -714,6 +714,11 @@ impl Bridge {
                 Ok(flow) => flow,
                 Err(e) => return this.send(AccountMsg::SignInFailed { session, error: sign_in_error(&e) }),
             };
+            // The redirect could never come back, so the browser isn't
+            // opened and the server's session cookies aren't kept.
+            if flow.used_fallback() && !crate::openid::FALLBACK_DELIVERED {
+                return this.send(AccountMsg::SignInFailed { session, error: crate::openid::FALLBACK_REFUSED.into() });
+            }
             let pending = crate::openid::Pending { account, flow, started: std::time::SystemTime::now(), warning };
             let save = this.clone();
             let saved = pending.clone();
@@ -744,7 +749,10 @@ impl Bridge {
             let slot = this.openid_store.lock().unwrap_or_else(|e| e.into_inner());
             let store = &slot.store;
             let pending = if this.live(session) {
-                let pending = store.load().filter(|p| !p.remaining(std::time::SystemTime::now()).is_zero());
+                let pending = store
+                    .load()
+                    .filter(|p| !p.remaining(std::time::SystemTime::now()).is_zero())
+                    .filter(|p| crate::openid::FALLBACK_DELIVERED || !p.flow.used_fallback());
                 if pending.is_none() {
                     store.clear();
                 }
@@ -821,10 +829,15 @@ impl Bridge {
         });
     }
 
-    #[cfg(target_os = "macos")]
+    /// Sign-in redirects from the system, including one that launched us.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub fn receive_urls(&self) {
         let this = self.clone();
-        crate::openid::macos::attach(Arc::new(move |url| this.send(AccountMsg::Redirect(url))));
+        let receive: Arc<dyn Fn(String) + Send + Sync> = Arc::new(move |url| this.send(AccountMsg::Redirect(url)));
+        #[cfg(target_os = "macos")]
+        crate::openid::macos::attach(receive);
+        #[cfg(target_os = "linux")]
+        crate::openid::linux::attach(receive);
     }
 
     /// Signs in with a username and password. The server is asked its version
@@ -1489,6 +1502,33 @@ mod tests {
         assert_eq!(callback.path(), "/auth/openid/callback");
         assert!(callback.target.contains("code_verifier="));
         assert_eq!(callback.header("cookie"), Some("connect.sid=session; auth_method=openid-mobile"));
+    }
+
+    #[test]
+    fn a_sign_in_that_needs_audiobookshelfs_link_starts_only_where_that_link_comes_back() {
+        use crate::openid::Store;
+        let fake = JsonFake::start(|seen| {
+            if seen.target.contains("redirect_uri=rede%3A%2F%2Foauth") {
+                Answer::new("400 Bad Request", "Invalid redirect_uri")
+            } else {
+                Answer::new("302 Found", "").with_header("Location", "https://id.example/authorize").with_header("Set-Cookie", "connect.sid=session; HttpOnly")
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let (rt, mut bridge, rx, _) = rig(dir.path());
+        let store = crate::openid::TestStore::default();
+        bridge.use_openid_store(store.clone());
+        bridge.begin_openid(Account::new(fake.base().trim_end_matches('/'), ""), None);
+        let mut got = Vec::new();
+        until(&rt, &rx, &mut got, |m| !m.is_empty());
+        match &got[0] {
+            Msg::Account(AccountMsg::OpenIdReady { pending, .. }) if crate::openid::FALLBACK_DELIVERED => assert!(pending.flow.used_fallback()),
+            Msg::Account(AccountMsg::SignInFailed { error, .. }) if !crate::openid::FALLBACK_DELIVERED => {
+                assert_eq!(error, crate::openid::FALLBACK_REFUSED);
+                assert!(store.load().is_none(), "nothing is kept for an attempt that can't finish");
+            }
+            _ => panic!("unexpected message"),
+        }
     }
 
     #[test]

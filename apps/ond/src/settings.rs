@@ -442,12 +442,18 @@ pub struct Settings {
     /// The sidebar's width as last dragged; `None` is the default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidebar_width: Option<f32>,
+    /// The sidebar is folded to the icon rail by choice (⌥⌘S).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sidebar_collapsed: bool,
     /// The queue column's width as last dragged; `None` is the default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queue_width: Option<f32>,
     /// Software volume, 0..=1 (unused in bit-perfect mode).
     #[serde(default = "full")]
     pub volume: f32,
+    /// Software mute (unused in bit-perfect mode); `volume` stays as it was.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub muted: bool,
     /// Where "play next" and "add to queue" put tracks, and what playing
     /// something new does with them.
     #[serde(default)]
@@ -613,8 +619,10 @@ impl Default for Settings {
             analysis_resume: false,
             diagnostics_bar: false,
             sidebar_width: None,
+            sidebar_collapsed: false,
             queue_width: None,
             volume: 1.0,
+            muted: false,
             queue: Default::default(),
             experimental: Default::default(),
         }

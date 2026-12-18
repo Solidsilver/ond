@@ -34,8 +34,8 @@ const STACK_DEPTH: usize = 3;
 /// How much more of each cover behind shows above the one in front, at
 /// rest and spread out under the pointer (or Tab), and how much narrower it
 /// is, as a share of the tile; the spread eases in over `SPREAD_TIME`.
-const PEEK: f32 = 9.0;
-const PEEK_SPREAD: f32 = 15.0;
+const PEEK: f32 = 11.0;
+const PEEK_SPREAD: f32 = 16.0;
 const SHRINK: f32 = 0.07;
 const SPREAD_TIME: f32 = 0.2;
 /// The room every tile keeps above its front cover: the deepest stack,
@@ -52,12 +52,10 @@ impl ViewCtx<'_> {
     /// The Series place: every series as a tile, by name.
     pub(super) fn all_series_page(&mut self, ui: &mut Ui) {
         let all = self.books.all_series(self.effective_library);
-        let count = match all.len() {
-            0 => None,
-            1 => Some("1 series".to_owned()),
-            n => Some(format!("{n} series")),
-        };
-        shell::kit::page_heading(ui, "Series", count);
+        if !self.phone.compact {
+            let count = (!all.is_empty()).then(|| format!("{} series", all.len()));
+            shell::kit::page_heading(ui, "Series", count);
+        }
         ui.add_space(2.0);
         if self.books.len() == 0 {
             self.no_books(ui);
@@ -126,10 +124,13 @@ impl ViewCtx<'_> {
                 let k = back as f32;
                 let side = tile * (1.0 - SHRINK * k);
                 let r = Rect::from_min_size(pos2(base.center().x - side / 2.0, base.top() - peek * k), vec2(side, side));
-                let shade = if dark { 35.0 + 35.0 * k } else { 25.0 + 25.0 * k } * (1.0 - 0.5 * spread);
+                let shade = if dark { 20.0 + 22.0 * k } else { 22.0 + 22.0 * k } * (1.0 - 0.5 * spread);
                 ui.painter().add(shadow(spread, dark).as_shape(r, COVER_RADIUS));
                 self.art.paint(ui, r, books[back].cover.as_deref(), COVER_RADIUS, &stand_in(&books[back]));
                 ui.painter().rect_filled(r, COVER_RADIUS, Color32::from_black_alpha(shade as u8));
+                // A quiet hairline lifts dark stacked covers off the window background.
+                let edge = if dark { Color32::from_white_alpha(34) } else { Color32::from_black_alpha(20) };
+                ui.painter().rect_stroke(r, COVER_RADIUS, egui::Stroke::new(1.0, edge), egui::StrokeKind::Inside);
             }
             let front = base.translate(vec2(0.0, -2.0 * spread));
             if books.len() > 1 {
@@ -164,7 +165,7 @@ impl ViewCtx<'_> {
         let t = Tokens::of(ui);
         let ids = self.books.series(name, self.effective_library);
         if ids.is_empty() {
-            shell::kit::page_heading(ui, name, None);
+            self.series_heading(ui, name, None);
             shell::kit::empty_state(ui, Icon::List, "This series isn't here", "It may have been renamed or removed on the server. Sync again to see.");
             return;
         }
@@ -172,7 +173,7 @@ impl ViewCtx<'_> {
         let listened: Vec<Listened> = books.iter().map(|b| self.listened(b)).collect();
         egui::ScrollArea::vertical().id_salt(("series", name)).auto_shrink(false).show(ui, |ui| {
             let count = if books.len() == 1 { "1 book".to_owned() } else { format!("{} books", books.len()) };
-            shell::kit::page_heading(ui, name, Some(count));
+            self.series_heading(ui, name, Some(count));
             let authors = authors(&books);
             if !authors.is_empty() {
                 ui.add(egui::Label::new(RichText::new(format!("By {authors}")).size(15.0).color(t.text)).wrap());
@@ -193,25 +194,42 @@ impl ViewCtx<'_> {
         });
     }
 
+    fn series_heading(&self, ui: &mut Ui, name: &str, count: Option<String>) {
+        if !self.phone.compact {
+            return shell::kit::page_heading(ui, name, count);
+        }
+        // A long heading in a horizontal row can widen the entire scroll area,
+        // including the grid measured below it.
+        let t = Tokens::of(ui);
+        ui.add(egui::Label::new(RichText::new(name).font(FontId::new(22.0, shell::theme::semibold())).color(t.text)).wrap());
+        if let Some(count) = count {
+            ui.label(RichText::new(count).size(13.0).color(t.muted));
+        }
+        ui.add_space(6.0);
+    }
+
     /// Goes on with the series: Resume the book partway, or Play the next
     /// one, named; Pause while it's the one sounding. Offline, a book that
     /// isn't all here says so instead, as its page does.
     fn continue_button(&mut self, ui: &mut Ui, book: &ItemSummary, listened: &Listened) {
         let loaded = self.player.book.as_ref().is_some_and(|b| b.key.item == book.id);
         let sounding = self.player.active && !self.player.paused && loaded;
-        let title = cut(&book.title, BUTTON_TITLE_CHARS);
+        let compact = self.phone.compact;
+        let label_for = |verb: &str| {
+            if compact { verb.to_owned() } else { format!("{verb} · {}", cut(&book.title, BUTTON_TITLE_CHARS)) }
+        };
         let (icon, label) = if sounding {
-            (Icon::Pause, format!("Pause · {title}"))
+            (Icon::Pause, label_for("Pause"))
         } else if matches!(listened, Listened::InProgress { .. }) || loaded {
-            (Icon::Play, format!("Resume · {title}"))
+            (Icon::Play, label_for("Resume"))
         } else {
-            (Icon::Play, format!("Play · {title}"))
+            (Icon::Play, label_for("Play"))
         };
         ui.horizontal(|ui| {
             if self.opening {
                 shell::kit::primary_unavailable(ui, None, "Opening…");
             } else if self.unplayable(&book.id) {
-                shell::kit::primary_unavailable(ui, Some(Icon::Offline), &format!("Not downloaded · {title}"))
+                shell::kit::primary_unavailable(ui, Some(Icon::Offline), &label_for("Not downloaded"))
                     .on_disabled_hover_text("Can't reach the server. Downloaded books play without it.");
             } else if shell::kit::primary(ui, Some(icon), &label).clicked() {
                 self.actions.push(if sounding { Action::Playback(crate::player::Control::Toggle) } else { Action::PlayBook(book.id.clone()) });

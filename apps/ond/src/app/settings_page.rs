@@ -10,7 +10,7 @@ use crate::icons::{self, Icon};
 use crate::playback::{BITRATES, PlaybackPrefs, QualityMode, RgMode, TranscodeFormat};
 use crate::queue::{AddAt, ClearWhat, NextAt, OnPlay, Preset};
 use crate::settings::{PreferCopy, SourceKind};
-use crate::theme::{Accent, ThemePref, Tokens};
+use crate::theme::{ThemePref, Tokens};
 use crate::visuals::visualizer::Pick;
 use crate::visuals::waveform::{self, Bars};
 use crate::widgets::{Head, ROW_PAD, choice, divider, group, managed, menu_label, row_with, secondary, secondary_danger, setting, switch, thin_slider};
@@ -163,7 +163,7 @@ impl OndApp {
                 self.actions.push(Action::Prefs(PrefsAction::Theme(theme)));
             }
             let mut accent = self.ui.prefs.accent;
-            if managed(ui, self.prefs.managed("accent"), |ui| setting(ui, "Accent color", "", |ui| accent_swatches(ui, &mut accent))) {
+            if managed(ui, self.prefs.managed("accent"), |ui| setting(ui, "Accent color", "", |ui| shell::kit::accent_swatches(ui, &mut accent))) {
                 self.actions.push(Action::Prefs(PrefsAction::Accent(accent)));
             }
             let hint =
@@ -912,85 +912,6 @@ fn note(ui: &mut Ui, text: &str) {
 fn paragraph(ui: &mut Ui, text: &str) {
     let t = Tokens::of(ui);
     ui.add(egui::Label::new(egui::RichText::new(crate::keys::shown(text)).size(12.0).color(t.muted)).wrap());
-}
-
-/// The accent presets as round swatches, each in the color this theme
-/// draws it, then the user's own color in a picker. True when it changed.
-fn accent_swatches(ui: &mut Ui, accent: &mut Accent) -> bool {
-    // In order, left to right, though the row adds its control right to left.
-    // Packed closer when the pane is narrow.
-    let n = Accent::PRESETS.len() as f32 + 1.0;
-    let (cell, gap) = if ui.available_width() >= n * 30.0 - 4.0 { (26.0, 4.0) } else { (24.0, 2.0) };
-    let size = vec2(n * cell + (n - 1.0) * gap, cell);
-    ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| swatches(ui, accent, cell, gap)).inner
-}
-
-fn swatches(ui: &mut Ui, accent: &mut Accent, cell: f32, gap: f32) -> bool {
-    let dark = ui.visuals().dark_mode;
-    let mut changed = false;
-    ui.spacing_mut().item_spacing.x = gap;
-    for preset in Accent::PRESETS {
-        if swatch(ui, cell, Some(preset.colors(dark).0), *accent == preset, preset.label()).clicked() && *accent != preset {
-            *accent = preset;
-            changed = true;
-        }
-    }
-    let own = matches!(accent, Accent::Custom(_));
-    let resp = swatch(ui, cell, own.then(|| accent.colors(dark).0), own, "Custom color…");
-    let picker = egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).layout(egui::Layout::top_down(egui::Align::Min));
-    picker.show(|ui| {
-        ui.spacing_mut().slider_width = 240.0;
-        // Starts from the color as picked, or from the accent in use.
-        let mut c = match *accent {
-            Accent::Custom([r, g, b]) => egui::Color32::from_rgb(r, g, b),
-            other => other.colors(dark).0,
-        };
-        if egui::color_picker::color_picker_color32(ui, &mut c, egui::color_picker::Alpha::Opaque) {
-            *accent = Accent::Custom([c.r(), c.g(), c.b()]);
-            changed = true;
-        }
-        ui.add_space(4.0);
-        ui.set_max_width(240.0);
-        note(ui, "Made lighter or darker where needed, so text and controls stay readable in both themes.");
-    });
-    changed
-}
-
-/// One round swatch, ringed when chosen: `color`, or a wheel of hues for a
-/// color still to pick.
-fn swatch(ui: &mut Ui, cell: f32, color: Option<egui::Color32>, chosen: bool, label: &str) -> egui::Response {
-    let t = Tokens::of(ui);
-    let (rect, resp) = ui.allocate_exact_size(vec2(cell, cell), Sense::click());
-    if ui.is_rect_visible(rect) {
-        let c = rect.center();
-        let p = ui.painter();
-        match color {
-            Some(color) => {
-                p.circle_filled(c, 8.5, color);
-            }
-            None => {
-                // Twelve hues around the centre.
-                let mut mesh = egui::Mesh::default();
-                mesh.colored_vertex(c, egui::Color32::from_gray(if ui.visuals().dark_mode { 200 } else { 245 }));
-                for k in 0..=24 {
-                    let a = std::f32::consts::TAU * k as f32 / 24.0;
-                    let hue = egui::ecolor::Hsva::new(k as f32 / 24.0, 0.65, 0.85, 1.0);
-                    mesh.colored_vertex(c + 8.5 * vec2(a.cos(), a.sin()), hue.into());
-                    if k > 0 {
-                        mesh.add_triangle(0, k, k + 1);
-                    }
-                }
-                p.add(egui::Shape::mesh(mesh));
-            }
-        }
-        if chosen {
-            p.circle_stroke(c, 11.5, egui::Stroke::new(1.5, t.text));
-        } else if resp.hovered() {
-            p.circle_stroke(c, 11.5, egui::Stroke::new(1.0, t.muted));
-        }
-    }
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, chosen, label));
-    resp.on_hover_text(label)
 }
 
 /// A dB value on a thin slider with a readout, snapped to 0.5 dB.

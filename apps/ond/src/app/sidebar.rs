@@ -50,7 +50,18 @@ impl OndApp {
 
         let active = active_place(&self.ui.nav);
         let caps = self.session.caps();
-        self.section(ui, "Library");
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            ui.set_height(18.0);
+            ui.add_space(8.0);
+            crate::widgets::section(ui, "Library");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if icons::sized_button(ui, Icon::Sidebar, "Collapse sidebar (⌥⌘S)", vec2(20.0, 18.0), 13.0, Some(t.muted)).clicked() {
+                    self.actions.push(Action::Prefs(super::PrefsAction::CollapseSidebar(true)));
+                }
+            });
+        });
+        ui.add_space(4.0);
         for (i, (label, route, _)) in PLACES.into_iter().enumerate() {
             if !place_shown(&route, caps) {
                 continue;
@@ -109,10 +120,11 @@ impl OndApp {
         });
         ui.add_space(4.0);
         let dragging = egui::DragAndDrop::has_payload_of_type::<DragTracks>(ui.ctx());
-        egui::ScrollArea::vertical()
+        let out = egui::ScrollArea::vertical()
             .id_salt("playlists")
             .max_height((ui.available_height() - bottom_h).max(40.0))
             .show(ui, |ui| self.view().sidebar_playlists(ui, dragging));
+        kit::fade_below_into(ui, &out, t.sidebar);
     }
 
     /// A newer Ond is out (or downloading, or ready), above the footer:
@@ -124,15 +136,19 @@ impl OndApp {
         }
     }
 
-    /// The narrow-window sidebar: one icon per place, playlists behind a
-    /// menu, settings at the bottom.
-    pub(super) fn sidebar_rail(&mut self, ui: &mut Ui) {
+    /// The narrow-window (or user-collapsed) sidebar: one icon per place,
+    /// playlists behind a menu, settings at the bottom. `can_expand`: the
+    /// window is wide enough to reopen the full sidebar.
+    pub(super) fn sidebar_rail(&mut self, ui: &mut Ui, can_expand: bool) {
         let t = Tokens::of(ui);
         ui.spacing_mut().item_spacing.y = 4.0;
         let size = vec2(32.0, 32.0);
         let active = active_place(&self.ui.nav);
         let caps = self.session.caps();
         ui.vertical_centered(|ui| {
+            if can_expand && icons::sized_button(ui, Icon::Sidebar, "Expand sidebar (⌥⌘S)", size, 14.0, Some(t.muted)).clicked() {
+                self.actions.push(Action::Prefs(super::PrefsAction::CollapseSidebar(false)));
+            }
             if icons::sized_button(ui, Icon::Search, "Search (⌘K)", size, 14.0, Some(t.muted)).clicked() {
                 self.actions.push(Action::OpenPalette);
             }
@@ -217,7 +233,7 @@ impl OndApp {
             toggles: false,
             tooltip: Some(&tooltip),
         };
-        let picked = kit::source_switcher(ui, &switcher, place, |ui| self.server_menu(ui, &state));
+        let picked = kit::source_switcher_with_slot(ui, &switcher, place, |ui, slot| self.server_menu(ui, &state, slot));
         if picked == Some(kit::SourcePick::Manage) {
             return self.actions.push(Action::OpenSettings(super::settings_page::Section::Sources));
         }
@@ -331,9 +347,10 @@ impl OndApp {
         ServerState::Connecting { host }
     }
 
-    /// The switcher's menu: details about the server, Sync now and Sign
-    /// out. What's chosen comes back for the switcher to hand on.
-    fn server_menu(&self, ui: &mut Ui, state: &ServerState) -> Option<ServerRow> {
+    /// The switcher's menu: details about the server, Sync now, source
+    /// management, and Sign out last. What's chosen comes back for the
+    /// switcher to hand on.
+    fn server_menu(&self, ui: &mut Ui, state: &ServerState, slot: &mut kit::SourceMenuSlot) -> Option<ServerRow> {
         let t = Tokens::of(ui);
         // Opening the popover refreshes the round trip if it's old.
         let mut picked = (self.session.online && self.diagnostics.latency_stale()).then_some(ServerRow::MeasureLatency);
@@ -428,6 +445,7 @@ impl OndApp {
         // A folder on this computer has no connection to drop and no
         // sign-in: neither row is offered for it.
         if !caps.network {
+            slot.show(ui);
             ui.add_space(4.0);
             return picked;
         }
@@ -435,8 +453,9 @@ impl OndApp {
         if !self.prefs.managed("work_offline") && menu_item(ui, label) {
             picked = Some(ServerRow::WorkOffline(on));
         }
-        // Apart from "Go offline", which it sits under: one is undone
-        // with a click, the other with the password.
+        slot.show(ui);
+        // Apart from the non-destructive rows above: Sign out forgets the
+        // password, so it stays at the very bottom.
         ui.add_space(2.0);
         ui.separator();
         ui.add_space(2.0);
@@ -485,16 +504,6 @@ impl OndApp {
         }
         let (done, total) = s.pins.iter().filter(|p| !p.complete()).fold((0u64, 0u64), |(d, t), p| (d + p.bytes_done, t + p.bytes_total));
         Some(if total > 0 { done as f32 / total as f32 } else { 0.0 })
-    }
-
-    /// The sidebar entry the current place belongs to.
-    fn section(&self, ui: &mut Ui, text: &str) {
-        ui.add_space(2.0);
-        ui.horizontal(|ui| {
-            ui.add_space(8.0);
-            crate::widgets::section(ui, text);
-        });
-        ui.add_space(4.0);
     }
 
     pub(super) fn place(&self, ui: &mut Ui, label: &str, on: bool) -> egui::Response {

@@ -68,7 +68,7 @@ impl ViewCtx<'_> {
 
     /// The volume: a speaker that mutes, and the level itself from silence to
     /// full. The slider keeps its place while muted, so unmuting is a click.
-    fn volume_row(&mut self, ui: &mut Ui) {
+    pub(super) fn volume_row(&mut self, ui: &mut Ui) {
         let t = Tokens::of(ui);
         let playback = self.playback;
         let width = ui.available_width();

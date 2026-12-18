@@ -47,7 +47,10 @@ impl Store {
             .iter()
             .map(|f| {
                 let path = store.local_path(&track_id(key, Some(f), f.index))?;
-                let url = url::Url::from_file_path(path).ok()?.to_string();
+                // The engine strips the prefix and opens the rest verbatim.
+                // The store already escaped the account separator as %2F.
+                // URL encoding it again would point at a nonexistent %252F.
+                let url = format!("file://{}", path.to_str()?);
                 Some(SessionTrack { index: f.index, start_offset: f.start_offset, duration: f.duration, size: f.size, mime: f.mime.clone(), url })
             })
             .collect()

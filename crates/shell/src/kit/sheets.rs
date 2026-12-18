@@ -87,27 +87,16 @@ const SHORTCUT_ROW_H: f32 = 22.0;
 
 /// The keyboard shortcuts (⌘/): `groups` in balanced columns, as many as
 /// the window has room for within `columns`. It's sized to fit; only a
-/// really short window scrolls, with a soft fade at the bottom. With
-/// `close_button` its heading has a × (as [`sheet_header`]); without, a quiet
-/// "esc" says how to close it. True when the × was clicked.
-pub fn shortcuts_sheet(ui: &mut Ui, groups: &[ShortcutGroup<'_>], columns: std::ops::RangeInclusive<usize>, close_button: bool) -> bool {
+/// really short window scrolls, with a soft fade at the bottom. Its heading
+/// carries a clickable × (as [`sheet_header`]); true when it was clicked.
+pub fn shortcuts_sheet(ui: &mut Ui, groups: &[ShortcutGroup<'_>], columns: std::ops::RangeInclusive<usize>) -> bool {
     let t = Tokens::of(ui);
     let screen = ui.ctx().content_rect();
     let fits = |n: usize| screen.width() >= SHORTCUT_COL_W * n as f32 + SHORTCUT_GAP * (n - 1) as f32 + 120.0;
     let cols = columns.clone().rev().find(|&n| n > 0 && fits(n)).unwrap_or(*columns.start()).max(1);
     let width = SHORTCUT_COL_W * cols as f32 + SHORTCUT_GAP * (cols - 1) as f32;
     ui.set_width(width);
-    let mut close = false;
-    if close_button {
-        close = sheet_header(ui, "Keyboard shortcuts");
-    } else {
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Keyboard shortcuts").font(FontId::new(15.0, semibold())).color(t.text));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(egui::RichText::new("esc").size(11.0).color(t.muted));
-            });
-        });
-    }
+    let close = sheet_header(ui, "Keyboard shortcuts");
     ui.add_space(16.0);
     let split = balance(groups, cols);
     let column = |ui: &mut Ui, groups: &[&ShortcutGroup<'_>]| {
@@ -156,11 +145,16 @@ pub fn shortcuts_sheet(ui: &mut Ui, groups: &[ShortcutGroup<'_>], columns: std::
 /// When a scroll area has more below, its last rows fade into the sheet, so
 /// it's plain there's more.
 pub fn fade_below<R>(ui: &Ui, out: &egui::scroll_area::ScrollAreaOutput<R>) {
+    fade_below_into(ui, out, ui.visuals().window_fill);
+}
+
+/// Like [`fade_below`], fading into a specific surface color `bg` (such as a
+/// sidebar or panel background that differs from `window_fill`).
+pub fn fade_below_into<R>(ui: &Ui, out: &egui::scroll_area::ScrollAreaOutput<R>, bg: egui::Color32) {
     let inner = out.inner_rect;
     let hidden_below = out.content_size.y - (out.state.clamped_offset().y + inner.height());
     if hidden_below > 1.0 {
         let fade = egui::Rect::from_min_max(egui::pos2(inner.left(), inner.bottom() - 28.0), inner.max);
-        let bg = ui.visuals().window_fill;
         let mut mesh = egui::Mesh::default();
         mesh.colored_vertex(fade.left_top(), bg.gamma_multiply(0.0));
         mesh.colored_vertex(fade.right_top(), bg.gamma_multiply(0.0));

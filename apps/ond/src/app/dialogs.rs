@@ -99,7 +99,11 @@ impl OndApp {
                         done = Some(Some(Action::PlaylistEdit(PlaylistAction::AcceptMixed(yes))));
                     }
                 }
-                Overlay::Shortcuts => shortcuts_ui(ui, visualizer),
+                Overlay::Shortcuts => {
+                    if shortcuts_ui(ui, visualizer) {
+                        done = Some(None);
+                    }
+                }
                 // Drawn by `settings_window` above, which returns first.
                 Overlay::Settings => {}
                 Overlay::NewPlaylist { name, tracks } => {
@@ -226,7 +230,8 @@ fn name_dialog(ui: &mut egui::Ui, title: &str, sub: &str, name: &mut String, ver
 
 /// The key map in the kit's shortcuts sheet, in two or three columns (three
 /// when the window is wide). Rows with the same label merge their keys.
-fn shortcuts_ui(ui: &mut egui::Ui, visualizer: bool) {
+/// True when the sheet's close button was clicked.
+fn shortcuts_ui(ui: &mut egui::Ui, visualizer: bool) -> bool {
     let groups: Vec<ShortcutGroup<'_>> = GROUPS
         .iter()
         .map(|g| ShortcutGroup {
@@ -234,7 +239,7 @@ fn shortcuts_ui(ui: &mut egui::Ui, visualizer: bool) {
             rows: group_rows(g).iter().filter(|(l, _)| visualizer || *l != "Visualizer").map(|(l, keys)| (*l, keys.as_slice())).collect(),
         })
         .collect();
-    shortcuts_sheet(ui, &groups, 2..=3, false);
+    shortcuts_sheet(ui, &groups, 2..=3)
 }
 
 /// A group's rows, worked out once (the key map is fixed).

@@ -974,11 +974,21 @@ async fn a_download_plays_after_an_unreachable_start_and_sends_local_listening_o
     assert_eq!(opened.position, 8.0);
     assert_eq!(opened.item.chapters.len(), 1);
     let expected = downloads.get().unwrap().local_path(&crate::downloads::track_id(&rig.key, opened.item.tracks.first(), 1)).unwrap();
-    assert_eq!(url::Url::parse(&opened.session.tracks[0].url).unwrap().to_file_path().unwrap(), expected);
     let mut player = crate::player::Player::default();
     let engine = crate::player::tests::Fake::default();
     player.load(*opened, 1.0, &engine, std::time::Instant::now()).unwrap();
-    assert!(engine.sent.borrow().iter().any(|cmd| matches!(cmd, audio::Command::PlayFrom(track, _) if track.url.starts_with("file://"))));
+    {
+        let sent = engine.sent.borrow();
+        let path = sent
+            .iter()
+            .find_map(|cmd| match cmd {
+                audio::Command::PlayFrom(track, _) => track.url.strip_prefix("file://"),
+                _ => None,
+            })
+            .expect("a local play command");
+        assert_eq!(std::path::Path::new(path), expected);
+        assert_eq!(std::fs::read(path).unwrap(), vec![42; 4096]);
+    }
     rig.report(23.0, false, false).await;
     rig.report(38.0, false, true).await;
     assert!(rig.fake.calls().is_empty(), "local playback never opens, syncs or closes a server session");
@@ -1066,7 +1076,9 @@ async fn a_download_still_opens_and_reports_a_server_session_while_online() {
         panic!("a downloaded book opens online");
     };
     assert_eq!(opened.session.id, "session-book");
-    assert!(opened.session.tracks.iter().all(|t| t.url.starts_with("file://")));
+    assert_eq!(opened.session.tracks.len(), 1);
+    let path = opened.session.tracks[0].url.strip_prefix("file://").expect("the download wins over streaming");
+    assert_eq!(std::fs::read(path).unwrap(), vec![42; 4096]);
     rig.report(15.0, false, true).await;
     assert_eq!(rig.fake.calls(), [Call::Open("book".into()), Call::Report(15.0, Duration::from_secs(15)), Call::Close(15.0)]);
     assert!(rig.shelf.pending_progress().unwrap().is_empty());

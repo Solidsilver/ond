@@ -215,8 +215,12 @@ impl ViewCtx<'_> {
         let sub = (done > 0).then(|| format!("{done} downloaded"));
         let active = downloads.values().filter(|d| matches!(d, BookDownload::Preparing | BookDownload::Downloading { .. })).count();
         let failed = downloads.values().any(|d| matches!(d, BookDownload::Failed { .. }));
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Downloads").font(FontId::new(24.0, shell::theme::semibold())).color(t.text));
+        let head_w = ui.available_width().min(kit::LIST_W);
+        ui.allocate_ui_with_layout(vec2(head_w, 0.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.set_width(head_w);
+            if !self.phone.compact {
+                ui.label(egui::RichText::new("Downloads").font(FontId::new(24.0, shell::theme::semibold())).color(t.text));
+            }
             if let Some(sub) = sub {
                 ui.label(egui::RichText::new(sub).size(13.0).color(t.muted));
             }

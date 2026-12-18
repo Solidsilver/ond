@@ -56,6 +56,8 @@ const DB_W: f32 = 52.0;
 pub struct ControlIn {
     /// Ond's own volume, 0..=1.
     pub volume: f32,
+    /// Ond's software mute (Normal mode).
+    pub muted: bool,
     /// When the device's level shows in dB.
     pub readout: DbReadout,
     /// The green dot on the device slider's knob in bit-perfect.
@@ -96,13 +98,19 @@ impl Outputs {
                     None => {
                         let mut level = volume;
                         let resp = ui
-                            .add_enabled_ui(!*bit_perfect, |ui| crate::widgets::thin_slider(ui, &mut level, w, "Volume"))
+                            .add_enabled_ui(!*bit_perfect, |ui| {
+                                if input.muted {
+                                    ui.multiply_opacity(0.4);
+                                }
+                                crate::widgets::thin_slider(ui, &mut level, w, if input.muted { "Volume (muted)" } else { "Volume" })
+                            })
                             .inner
                             .on_disabled_hover_text(format!("Bit-perfect: Ond doesn't change the level. Use {name}'s own volume."));
+                        let resp = if !*bit_perfect && input.muted { resp.on_hover_text("Muted (press M to unmute)") } else { resp };
                         if resp.changed() {
                             out.volume = Some(level);
                         }
-                        (resp, (!*bit_perfect).then(|| format!("{:.0}%", level * 100.0)))
+                        (resp, (!*bit_perfect).then(|| if input.muted { "Muted".to_owned() } else { format!("{:.0}%", level * 100.0) }))
                     }
                 };
                 let adjusting = resp.hovered() || resp.dragged();
@@ -130,7 +138,8 @@ impl Outputs {
                 }
                 self.adjusting = adjusting;
             }
-            let icon = self.icon_button(ui, slider_w.is_none());
+            let muted = hw.and_then(|v| v.muted) == Some(true) || (!*bit_perfect && input.muted);
+            let icon = self.icon_button(ui, slider_w.is_none(), muted);
             egui::Popup::menu(&icon)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                 .width(POPUP_W)
@@ -143,7 +152,7 @@ impl Outputs {
     /// The device's icon with the status dot at its corner (bit-perfect's
     /// verdict; none in Normal mode), and a ▾. Its id is fixed, so the panel
     /// stays open whatever moves beside it.
-    fn icon_button(&self, ui: &mut egui::Ui, volume: bool) -> egui::Response {
+    fn icon_button(&self, ui: &mut egui::Ui, volume: bool, muted: bool) -> egui::Response {
         let t = Tokens::of(ui);
         let status = self.status();
         let speaker_w = if volume { VOLUME_GLYPH_W } else { 0.0 };
@@ -155,7 +164,7 @@ impl Outputs {
             }
             if volume {
                 let speaker = egui::Rect::from_center_size(egui::pos2(rect.left() + 12.0, rect.center().y), egui::vec2(13.0, 13.0));
-                icons::paint(ui.painter(), speaker, Icon::Volume, t.text);
+                icons::paint(ui.painter(), speaker, if muted { Icon::Muted } else { Icon::Volume }, if muted { t.warn } else { t.text });
             }
             let glyph = egui::Rect::from_center_size(egui::pos2(rect.left() + speaker_w + 14.0, rect.center().y), egui::vec2(15.0, 15.0));
             icons::paint(ui.painter(), glyph, kind_icon(self.in_use().map(|d| d.kind)), t.text);
@@ -479,11 +488,26 @@ impl Outputs {
                 }
                 None => {
                     let mut level = input.volume;
-                    let w = (ui.available_width() - PERCENT_W).max(100.0);
-                    if crate::widgets::thin_slider(ui, &mut level, w, "Volume").changed() {
+                    let w = (ui.available_width() - PERCENT_W - 28.0).max(80.0);
+                    let resp = ui
+                        .scope(|ui| {
+                            if input.muted {
+                                ui.multiply_opacity(0.4);
+                            }
+                            crate::widgets::thin_slider(ui, &mut level, w, "Volume")
+                        })
+                        .inner;
+                    if resp.changed() {
                         out.volume = Some(level);
                     }
-                    ui.label(egui::RichText::new(format!("{:.0}%", level * 100.0)).size(11.0).color(t.muted));
+                    ui.label(egui::RichText::new(if input.muted { "Muted".to_owned() } else { format!("{:.0}%", level * 100.0) }).size(11.0).color(t.muted));
+                    let (r, b) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click());
+                    let g = egui::Rect::from_center_size(r.center(), egui::vec2(13.0, 13.0));
+                    icons::paint(ui.painter(), g, if input.muted { Icon::Muted } else { Icon::Volume }, if input.muted { t.accent } else { t.muted });
+                    b.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, if input.muted { "Unmute (M)" } else { "Mute (M)" }));
+                    if b.on_hover_text(if input.muted { "Unmute (M)" } else { "Mute (M)" }).clicked() {
+                        out.toggle_mute = true;
+                    }
                 }
             }
         });

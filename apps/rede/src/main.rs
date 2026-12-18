@@ -30,14 +30,26 @@ mod updates;
 mod widgets;
 mod window;
 
-/// The smallest library window stacks the book cover above its description.
+/// The smallest window the desktop layout draws in, where the library window
+/// stacks the book cover above its description. Narrower, the full window
+/// draws the compact layout (`app::phone`).
 pub(crate) const MIN_SIZE: [f32; 2] = [640.0, 420.0];
+/// Leave room for the on-screen keyboard during sign-in and search.
+pub(crate) const COMPACT_MIN: [f32; 2] = [360.0, 294.0];
 
 fn main() -> eframe::Result {
     shell::updates::install::wait_for_predecessor().map_err(|error| eframe::Error::AppCreation(Box::new(error)))?;
     init_logging();
     #[cfg(target_os = "macos")]
     openid::macos::install();
+    // A `rede://` link for a Rede already running goes to it, and this launch
+    // ends before it opens a window, the keyring or a database.
+    #[cfg(target_os = "linux")]
+    match openid::linux::start() {
+        openid::linux::Start::Forwarded => return Ok(()),
+        openid::linux::Start::Lost => std::process::exit(1),
+        openid::linux::Start::Run => {}
+    }
     let (plan, zoom) = window();
     let options = eframe::NativeOptions {
         // The app id names the window for Wayland and X11 desktops.

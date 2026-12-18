@@ -154,9 +154,13 @@ pub fn tile_button(ui: &Ui, t: &Tokens, at: Rect, id: egui::Id, tile_hovered: bo
     if !(tile_hovered || resp.hovered()) {
         return false;
     }
-    let fill = if resp.hovered() { t.accent } else { t.bg.gamma_multiply(0.92) };
+    let rest = if ui.visuals().dark_mode { t.selected } else { t.bg.gamma_multiply(0.92) };
+    let fill = if resp.hovered() { t.accent } else { rest };
     let fg = if resp.hovered() { t.on_accent } else { t.text };
     ui.painter().circle_filled(at.center(), 16.0, fill);
+    if !resp.hovered() && ui.visuals().dark_mode {
+        ui.painter().circle_stroke(at.center(), 16.0, egui::Stroke::new(1.0, t.hairline));
+    }
     // The play triangle sits a point right of centre so it looks centred.
     let glyph = if matches!(icon, Icon::Play) {
         Rect::from_center_size(at.center() + vec2(1.0, 0.0), vec2(12.0, 12.0))

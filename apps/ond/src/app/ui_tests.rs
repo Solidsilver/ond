@@ -402,9 +402,8 @@ fn signing_in_goes_through_the_first_run_sheet() {
     h.get_by_label("Where's your music?");
     assert!(h.query_by_label("Done").is_none(), "no way on without a server");
     assert!(h.query_by_label_contains("Recently added").is_none(), "nothing else shows");
-    h.get_by_label("Jellyfin, coming later").click();
-    h.run_steps(2);
-    assert_eq!(step(&mut h), Some(OnboardingStep::Kinds), "Jellyfin can't be picked yet");
+    h.get_by_label("Jellyfin and Plex are coming later.");
+    assert!(h.query_by_label("Jellyfin, coming later").is_none(), "unavailable sources aren't interactive tiles");
 
     h.get_by_label_contains("Navidrome, ").click();
     h.run_steps(2);
@@ -1329,5 +1328,66 @@ fn closing_the_mixed_playlist_offer_declines_it() {
     h.run_steps(3);
     let app = app_mut(&mut h);
     assert!(app.ui.overlay.is_none() && app.multi.pending_playlist.is_none());
+    *h.state_mut() = None;
+}
+
+#[test]
+fn sidebar_collapses_and_expands_from_its_button_and_shortcut() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = full_window(dir.path());
+    reset(&mut h, FULL, Route::Recent);
+    h.run_steps(2);
+    assert!(!app_mut(&mut h).prefs_now().sidebar_collapsed);
+    h.get_by_label(&crate::keys::shown("Collapse sidebar (⌥⌘S)")).click();
+    h.run_steps(2);
+    assert!(app_mut(&mut h).prefs_now().sidebar_collapsed);
+    h.get_by_label(&crate::keys::shown("Expand sidebar (⌥⌘S)")).click();
+    h.run_steps(2);
+    assert!(!app_mut(&mut h).prefs_now().sidebar_collapsed);
+    app_mut(&mut h).command(crate::keys::Cmd::ToggleSidebar);
+    h.run_steps(2);
+    assert!(app_mut(&mut h).prefs_now().sidebar_collapsed);
+    *h.state_mut() = None;
+}
+
+#[test]
+fn songs_page_filters_clears_and_queues_shown_songs() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = full_window(dir.path());
+    reset(&mut h, FULL, Route::Songs);
+    app_mut(&mut h).session.source = Some(crate::source::subsonic::test_source());
+    h.run_steps(2);
+    let total = app_mut(&mut h).data.tracks.all.len();
+    assert!(total > 1);
+    let needle = app_mut(&mut h).data.tracks.all[0].title.clone();
+    app_mut(&mut h).ui.songs.filter = needle.clone();
+    h.run_steps(2);
+    h.check_accessibility();
+    let shown = app_mut(&mut h).view().songs_order().len();
+    assert!(shown > 0 && shown < total, "filter narrows the list");
+    // The Songs header's Play button (distinct from the toolbar's Play/Pause).
+    h.query_all_by_label("Play").max_by(|a, b| a.rect().top().total_cmp(&b.rect().top())).unwrap().click();
+    h.run_steps(2);
+    assert_eq!(app_mut(&mut h).player.queue.current.as_ref().map(|c| c.track.title.as_str()), Some(needle.as_str()));
+    h.get_by_label("Clear filter").click();
+    h.run_steps(2);
+    assert!(app_mut(&mut h).ui.songs.filter.is_empty());
+    *h.state_mut() = None;
+}
+
+#[test]
+fn mute_toggles_software_mute_and_moving_volume_unmutes() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = full_window(dir.path());
+    reset(&mut h, FULL, Route::Recent);
+    app_mut(&mut h).apply(Action::Output(OutputAction::Volume(0.6)));
+    assert_eq!(app_mut(&mut h).prefs_now().volume, 0.6);
+    assert!(!app_mut(&mut h).prefs_now().muted);
+    app_mut(&mut h).command(crate::keys::Cmd::Mute);
+    assert!(app_mut(&mut h).prefs_now().muted);
+    assert_eq!(app_mut(&mut h).prefs_now().volume, 0.6, "muting keeps the level");
+    app_mut(&mut h).command(crate::keys::Cmd::VolumeUp);
+    assert!(!app_mut(&mut h).prefs_now().muted, "changing volume unmutes");
+    assert!((app_mut(&mut h).prefs_now().volume - 0.65).abs() < 1e-4, "volume steps by 5%");
     *h.state_mut() = None;
 }

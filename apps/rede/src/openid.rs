@@ -6,14 +6,27 @@ use crate::settings::Account;
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, SystemTime};
 
+// Unix sockets and file locks behave alike on macOS, so the tests run there too.
+#[cfg(any(target_os = "linux", all(test, unix)))]
+pub mod linux;
 #[cfg(target_os = "macos")]
 pub mod macos;
 
-/// Only macOS currently delivers the browser's redirect to the running app.
-pub const SUPPORTED: bool = cfg!(target_os = "macos");
+/// macOS (Apple Events) and Linux (the desktop entry and `linux`) deliver the
+/// browser's redirect to the running app; Windows doesn't yet.
+pub const SUPPORTED: bool = cfg!(any(target_os = "macos", target_os = "linux"));
+/// Whether the redirect still arrives when the server only allows the
+/// Audiobookshelf app's `audiobookshelf://oauth`. The macOS bundle registers
+/// that scheme as well; on Linux Rede registers only its own, so a sign-in
+/// through it could never come back and isn't started.
+pub const FALLBACK_DELIVERED: bool = cfg!(target_os = "macos");
 
 pub const TIMEOUT: Duration = Duration::from_secs(5 * 60);
 pub const FALLBACK: &str = "This server uses audiobookshelf://oauth. Your admin can add rede://oauth to the server's allowed OpenID redirect URIs.";
+/// Why a sign-in that would need `audiobookshelf://oauth` isn't started.
+pub const FALLBACK_REFUSED: &str = "This server only allows the Audiobookshelf app's sign-in link. Ask its admin to add rede://oauth to the allowed OpenID redirect URIs, or sign in with a password.";
+/// Where browser sign-in can't bring the user back.
+pub const UNSUPPORTED: &str = "Browser sign-in isn't available on Windows yet. Use an Audiobookshelf password instead.";
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Pending {

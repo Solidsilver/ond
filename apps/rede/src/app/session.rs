@@ -194,7 +194,7 @@ impl RedeApp {
         let bridge = self.sign_in_bridge();
         let Some(form) = self.login.as_mut().filter(|f| !f.busy && f.status.is_some() && f.server.trim() == f.checked_server) else { return };
         if !crate::openid::SUPPORTED {
-            form.error = Some("Browser sign-in is only available on macOS for now. Use an Audiobookshelf password on Linux.".into());
+            form.error = Some(crate::openid::UNSUPPORTED.into());
             return;
         }
         form.busy = true;
@@ -239,8 +239,15 @@ impl RedeApp {
                     self.openid_redirect(url);
                 }
             }
-            #[cfg(any(target_os = "macos", test))]
-            AccountMsg::Redirect(url) => self.openid_redirect(url),
+            #[cfg(any(target_os = "macos", target_os = "linux", test))]
+            AccountMsg::Redirect(url) => {
+                // A link handed over by a second launch (see `openid::linux`)
+                // brings the window forward, as Launch Services does on macOS.
+                if cfg!(target_os = "linux") && self.openid.pending.is_some() {
+                    self.ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                }
+                self.openid_redirect(url)
+            }
             AccountMsg::OpenIdAuthenticated { session, account, client, login, warning } => {
                 if session != self.bridge.session() {
                     self.bridge.discard_login(client);
@@ -614,7 +621,7 @@ impl RedeApp {
                 if crate::openid::SUPPORTED {
                     "This server offers no sign-in method Rede supports. Ask its admin to turn on passwords or OpenID."
                 } else {
-                    "Browser sign-in is only available on macOS for now. Ask your admin to enable an Audiobookshelf password for this account."
+                    "Browser sign-in isn't available on Windows yet. Ask your admin to enable an Audiobookshelf password for this account."
                 },
             );
         }

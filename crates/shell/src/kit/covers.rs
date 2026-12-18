@@ -1,8 +1,9 @@
 //! Covers made up for what has no art: a ground in a colour picked from the
-//! item's name, with the title set on it, so a shelf of books or albums
-//! without art still tells them apart at a glance instead of turning into a
-//! wall of identical grey. [`generated_cover`] is the square (a book, an
-//! album); [`generated_disc`] the circle with initials (a person);
+//! item's name, with a quiet monogram (and, at larger sizes, a book/sleeve
+//! spine rule and hairline frame), so a shelf of books or albums without art
+//! tells them apart at a glance without repeating the title and author that
+//! already sit beneath the cover. [`generated_cover`] is the square (a book,
+//! an album); [`generated_disc`] the circle with initials (a person);
 //! [`generated_ground`] the colour alone.
 //!
 //! The colour comes from a hash of a seed the caller picks (an id, a name),
@@ -24,8 +25,7 @@
 
 use crate::icons::{self, Icon};
 use crate::theme::{Tokens, semibold};
-use egui::text::{LayoutJob, TextWrapping};
-use egui::{Align2, Color32, CornerRadius, FontId, Painter, Rect, TextFormat, Ui, pos2, vec2};
+use egui::{Align2, Color32, CornerRadius, FontId, Painter, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
 
 /// What a generated cover says, and what picks its colour.
 #[derive(Debug, Clone, Copy)]
@@ -125,41 +125,36 @@ pub fn initials(name: &str) -> String {
     out
 }
 
-/// A made-up cover filling `rect`: its ground, the title set semibold from
-/// the top left, wrapped to the lines there's room for and cut with an
-/// ellipsis, and the byline quietly at the foot. Small, it shows the
-/// title's initials instead; a tiny one, only its ground.
+/// A made-up cover filling `rect`: its hash-picked ground with centered
+/// initials, and at tile sizes (`>= TITLE_FROM`) a subtle spine crease and
+/// hairline border so missing covers feel like quiet cloth jackets without
+/// repeating the title and author already printed beneath the tile. A tiny
+/// cover (`< INITIALS_FROM`) draws only its ground.
 pub fn generated_cover(ui: &Ui, rect: Rect, radius: impl Into<CornerRadius>, cover: &Generated) {
     let g = ground(cover.seed, ui.visuals().dark_mode);
     let painter = ui.painter();
+    let radius = radius.into();
     painter.rect_filled(rect, radius, g.fill);
     let side = rect.width().min(rect.height());
     if side < INITIALS_FROM {
         return;
     }
-    if side < TITLE_FROM {
-        painter.text(rect.center(), Align2::CENTER_CENTER, initials(cover.title), FontId::new((side * 0.36).round(), semibold()), g.ink);
+    if side >= TITLE_FROM {
+        // A quiet spine groove and inset hairline give large placeholder tiles
+        // tactile book/record-sleeve definition without competing with real art.
+        let spine_x = rect.left() + (side * 0.085).round();
+        let line_ink = g.ink.gamma_multiply(0.14);
+        painter.vline(spine_x, (rect.top() + 2.0)..=(rect.bottom() - 2.0), Stroke::new(1.0, line_ink));
+        let inset = (side * 0.055).clamp(4.0, 12.0).round();
+        let inner = rect.shrink(inset);
+        painter.rect_stroke(inner, CornerRadius::same(radius.nw.saturating_sub(2).max(2)), Stroke::new(1.0, line_ink), StrokeKind::Inside);
+        let size = (side * 0.30).clamp(16.0, 46.0).round();
+        // Nudge right slightly past the spine crease so the monogram feels optically centred.
+        let center = pos2((spine_x + rect.right()) / 2.0, rect.center().y);
+        painter.text(center, Align2::CENTER_CENTER, initials(cover.title), FontId::new(size, semibold()), g.ink);
         return;
     }
-    let pad = (side * 0.085).round();
-    let width = rect.width() - 2.0 * pad;
-    let title_size = (side * 0.105).clamp(11.0, 30.0).round();
-    let byline_size = (title_size * 0.7).max(10.0).round();
-    let byline = cover.byline.filter(|b| !b.trim().is_empty()).map(|b| {
-        let mut job = LayoutJob::single_section(b.to_owned(), TextFormat::simple(FontId::proportional(byline_size), g.quiet));
-        job.wrap = TextWrapping { max_width: width, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
-        painter.layout_job(job)
-    });
-    let foot = byline.as_ref().map_or(0.0, |b| b.size().y + pad * 0.5);
-    let font = FontId::new(title_size, semibold());
-    let line = ui.fonts_mut(|f| f.row_height(&font));
-    let rows = (((rect.height() - 2.0 * pad - foot) / line).floor() as usize).clamp(1, 4);
-    let mut job = LayoutJob::single_section(cover.title.to_owned(), TextFormat::simple(font, g.ink));
-    job.wrap = TextWrapping { max_width: width, max_rows: rows, break_anywhere: false, overflow_character: Some('…') };
-    painter.galley(pos2(rect.left() + pad, rect.top() + pad * 0.9), painter.layout_job(job), g.ink);
-    if let Some(b) = byline {
-        painter.galley(pos2(rect.left() + pad, rect.bottom() - pad - b.size().y), b, g.quiet);
-    }
+    painter.text(rect.center(), Align2::CENTER_CENTER, initials(cover.title), FontId::new((side * 0.36).round(), semibold()), g.ink);
 }
 
 /// Only the ground of the cover `seed` gets: where the title is already
@@ -265,7 +260,7 @@ mod tests {
     }
 
     #[test]
-    fn a_generated_cover_sets_its_title_inside_its_square_and_allocates_no_texture() {
+    fn a_generated_cover_sets_its_monogram_inside_its_square_and_allocates_no_texture() {
         let rect = Rect::from_min_size(pos2(10.0, 10.0), egui::vec2(180.0, 180.0));
         let mut h = themed((), move |ui, _| {
             generated_cover(ui, rect, 6, &Generated { title: "The Ocean at the End of the Lane", byline: Some("Neil Gaiman"), seed: "book-7" });
@@ -281,9 +276,8 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(texts.len(), 2, "the title and the byline");
-        for t in texts {
-            assert!(rect.contains_rect(t.visual_bounding_rect()), "{:?} spills out of the cover", t.galley.text());
-        }
+        assert_eq!(texts.len(), 1, "a single monogram rather than repeating the caption");
+        assert_eq!(texts[0].galley.text(), "OL");
+        assert!(rect.contains_rect(texts[0].visual_bounding_rect()), "{:?} spills out of the cover", texts[0].galley.text());
     }
 }

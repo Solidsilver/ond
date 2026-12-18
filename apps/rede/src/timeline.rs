@@ -82,7 +82,8 @@ pub fn normalize_speed(speed: f32) -> f32 {
 }
 
 pub fn left(seconds: f64, speed: f32) -> String {
-    format!("{} at {}", span_left(seconds), speed_label(speed))
+    let speed = normalize_speed(speed);
+    if speed == 1.0 { span_left(seconds) } else { format!("{} at {}", span_left(seconds), speed_label(speed)) }
 }
 
 /// "4h 10m left", in whole minutes rounded up, for a span already at speed.
