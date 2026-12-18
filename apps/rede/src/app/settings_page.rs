@@ -132,9 +132,6 @@ const PLACE_ROW_H: f32 = 52.0;
 const THEME_TOUCH_W: f32 = 216.0;
 /// The page's side margins, the phone layout's.
 const MARGIN_X: f32 = 16.0;
-/// A swipe back starts this near the left edge and travels this far right.
-const EDGE: f32 = 16.0;
-const SWIPE: f32 = 72.0;
 
 /// The skips' lengths, and the rewinds' (0 is off), in seconds; a new
 /// timer's, in minutes.
@@ -454,8 +451,11 @@ impl RedeApp {
         let menu = self.ui.settings_menu;
         let tab = self.ui.settings;
         // Escape is the window's keys' (see `shortcuts`).
-        if active {
-            self.settings_swipe(ctx, screen);
+        // A swipe in from the left edge under the bar goes back, as in the
+        // rest of the compact layout.
+        let below_bar = Rect::from_min_max(pos2(screen.left(), screen.top() + super::BAR_H), screen.max);
+        if shell::kit::back_swipe(ctx, egui::Id::unique("rede-phone-settings-swipe"), below_bar, active) {
+            self.actions.push(Action::Settings(SettingsAction::Back));
         }
         // Above the page's panels, below popups (a row's menu, the accent
         // picker) and the questions asked from here.
@@ -489,25 +489,6 @@ impl RedeApp {
                 });
             });
         });
-    }
-
-    /// A press near the left edge dragged right goes back, as in the rest
-    /// of the compact layout. Read from the raw pointer, so the page's own
-    /// scrolling keeps the drag.
-    fn settings_swipe(&mut self, ctx: &egui::Context, screen: Rect) {
-        let id = egui::Id::unique("rede-phone-settings-swipe");
-        let (pressed, released, origin, at) =
-            ctx.input(|i| (i.pointer.any_pressed(), i.pointer.any_released(), i.pointer.press_origin(), i.pointer.latest_pos()));
-        if pressed {
-            let from = origin.filter(|o| o.y > screen.top() + super::BAR_H && o.x - screen.left() < EDGE);
-            ctx.data_mut(|d| d.insert_temp(id, from));
-        }
-        if released && let Some(from) = ctx.data_mut(|d| d.remove_temp::<Option<egui::Pos2>>(id)).flatten() {
-            let travel = at.map_or(Default::default(), |at| at - from);
-            if travel.x >= SWIPE && travel.x > 2.0 * travel.y.abs() {
-                self.actions.push(Action::Settings(SettingsAction::Back));
-            }
-        }
     }
 }
 

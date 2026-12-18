@@ -45,7 +45,7 @@ use super::view_ctx::ViewCtx;
 use super::{Action, RedeApp, Route};
 use crate::player::Control;
 use crate::settings::Place;
-use egui::{Align, FontId, Layout, Pos2, Rect, Sense, Ui, UiBuilder, pos2, vec2};
+use egui::{Align, FontId, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use shell::icons::{self, Icon};
 use shell::theme::{Tokens, semibold};
 
@@ -56,10 +56,6 @@ pub(super) const STRIP_H: f32 = 64.0;
 pub(super) const TOUCH: f32 = shell::kit::TOUCH_TARGET;
 /// The page's side margins: the desktop's 28 is too much of 360.
 const MARGIN_X: i8 = 16;
-/// A swipe back starts within this of the window's left edge (inside the
-/// page's margin, clear of anything the page draws) and travels this far.
-const EDGE: f32 = 16.0;
-const SWIPE: f32 = 72.0;
 const STRIP_COVER: f32 = 44.0;
 const STRIP_PLAY: f32 = 40.0;
 /// A compact window at least this wide, and wider than tall, is a phone on
@@ -87,8 +83,6 @@ pub struct State {
     /// The Player is open: drawn over the page while the window is compact,
     /// kept while it isn't.
     pub player_open: bool,
-    /// Where a press that may become a swipe back started.
-    swipe_from: Option<Pos2>,
 }
 
 impl State {
@@ -212,25 +206,12 @@ impl RedeApp {
                 self.view().sleep_notice(ui, within);
                 within
             });
-        let rect = page.response.rect;
-        self.swipe_back(ui.ctx(), rect);
+        // A swipe in from the page's left edge goes back, as phones do.
+        let parent = has_parent(&self.ui.nav, self.shown.phone_tabs);
+        if shell::kit::back_swipe(ui.ctx(), egui::Id::unique("rede-phone-swipe-back"), page.response.rect, parent) {
+            self.actions.push(Action::Back);
+        }
         page.inner
-    }
-
-    /// A press near the page's left edge dragged right goes back. Read from
-    /// the raw pointer, so the page's own scrolling still has the drag.
-    fn swipe_back(&mut self, ctx: &egui::Context, page: Rect) {
-        let (pressed, released, origin, at) =
-            ctx.input(|i| (i.pointer.any_pressed(), i.pointer.any_released(), i.pointer.press_origin(), i.pointer.latest_pos()));
-        if pressed {
-            self.phone.swipe_from = origin.filter(|o| page.contains(*o) && o.x - page.left() < EDGE);
-        }
-        if released && let Some(from) = self.phone.swipe_from.take() {
-            let travel = at.map_or(Default::default(), |at| at - from);
-            if travel.x >= SWIPE && travel.x > 2.0 * travel.y.abs() && has_parent(&self.ui.nav, self.shown.phone_tabs) {
-                self.actions.push(Action::Back);
-            }
-        }
     }
 }
 
@@ -808,14 +789,8 @@ mod tests {
         assert!(!state(&h).phone.player_open);
     }
 
-    #[test]
-    fn a_swipe_from_the_left_edge_goes_back() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut h = window(dir.path(), PHONE, |app| {
-            app.go(Route::Library);
-            app.go(book_route(0));
-        });
-        let (from, to) = (pos2(4.0, 300.0), pos2(140.0, 306.0));
+    /// A finger pressed at `from`, dragged to `to` over a frame, and lifted.
+    fn swipe(h: &mut Harness<'static, Option<RedeApp>>, from: egui::Pos2, to: egui::Pos2) {
         h.event(egui::Event::PointerMoved(from));
         h.event(egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
         h.run_steps(1);
@@ -823,8 +798,35 @@ mod tests {
         h.run_steps(1);
         h.event(egui::Event::PointerButton { pos: to, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() });
         h.run_steps(2);
+    }
+
+    #[test]
+    fn a_swipe_from_the_left_edge_goes_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = window(dir.path(), PHONE, |app| {
+            app.go(Route::Library);
+            app.go(book_route(0));
+        });
+        swipe(&mut h, pos2(4.0, 300.0), pos2(140.0, 306.0));
         assert_eq!(state(&h).ui.nav.current(), &Route::Library);
     }
+
+    #[test]
+    fn a_short_swipe_back_or_one_from_inside_the_page_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = window(dir.path(), PHONE, |app| {
+            app.go(Route::Library);
+            app.go(book_route(0));
+        });
+        swipe(&mut h, pos2(4.0, 300.0), pos2(4.0 + shell::kit::BACK_TRAVEL - 12.0, 300.0));
+        assert_eq!(state(&h).ui.nav.current(), &book_route(0), "short of the travel");
+        swipe(&mut h, pos2(40.0, 300.0), pos2(200.0, 300.0));
+        assert_eq!(state(&h).ui.nav.current(), &book_route(0), "from inside the page");
+        // Anywhere in the edge, a little past the page's margin.
+        swipe(&mut h, pos2(shell::kit::BACK_EDGE - 2.0, 300.0), pos2(160.0, 300.0));
+        assert_eq!(state(&h).ui.nav.current(), &Route::Library);
+    }
+
     fn thumb_sized(what: &str, rect: Rect) {
         assert!(rect.width() >= TOUCH - 0.5 && rect.height() >= TOUCH - 0.5, "{what} is under a thumb's size: {rect:?}");
     }
@@ -867,7 +869,7 @@ mod tests {
     }
 
     /// A right click, as a long touch is: the same context menu.
-    fn context_click(h: &mut Harness<'static, Option<RedeApp>>, at: Pos2) {
+    fn context_click(h: &mut Harness<'static, Option<RedeApp>>, at: egui::Pos2) {
         h.event(egui::Event::PointerMoved(at));
         for pressed in [true, false] {
             h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() });

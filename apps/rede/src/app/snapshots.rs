@@ -1331,6 +1331,29 @@ fn phone_scenes(s: &Shooter) {
     h.set_size(egui::vec2(360.0, 720.0));
     opened(h, "phone-player-sleep-running-menu", &|| player(Some(Sleep::Running), false), &|h| h.get_by_label_contains("Sleep timer, ").rect().center());
     opened(h, "phone-player-speed-menu", &|| player(None, false), &|h| h.get_by_label_contains("Playback speed, ").rect().center());
+    // A swipe back under way: the chevron half in, and lit where letting go
+    // goes back.
+    for (name, travel) in [("phone-swipe-back-half", shell::kit::BACK_TRAVEL / 2.0), ("phone-swipe-back-ready", shell::kit::BACK_TRAVEL + 8.0)] {
+        *h.state_mut() = None;
+        h.ctx.data_mut(|d| d.remove_by_type::<egui::scroll_area::State>());
+        *h.state_mut() = Some({
+            let mut app = at(Route::Library, true);
+            app.go(book_route(1));
+            app
+        });
+        h.run_steps(3);
+        let (from, to) = (egui::pos2(4.0, 400.0), egui::pos2(4.0 + travel, 404.0));
+        h.event(egui::Event::PointerMoved(from));
+        h.event(egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
+        h.run_steps(1);
+        h.event(egui::Event::PointerMoved(to));
+        s.shoot(h, name);
+        // Let go short of the page's edge, so nothing goes back.
+        h.event(egui::Event::PointerMoved(from));
+        h.event(egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() });
+        h.event(egui::Event::PointerGone);
+        h.run_steps(2);
+    }
     *h.state_mut() = None;
 }
 
