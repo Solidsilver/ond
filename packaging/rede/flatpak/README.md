@@ -94,6 +94,9 @@ URLs private. They contain a short-lived authorization code.
 | `--own-name=org.mpris.MediaPlayer2.rede` | MPRIS: the lock screen's and quick settings' media controls, and headset buttons |
 | `--share=ipc` | X11 shared memory under the fallback |
 
+Holding off suspend while a book plays goes through the Inhibit portal, which
+every Flatpak may talk to, so it needs no permission here.
+
 Keep the native PipeWire socket out of the sandbox. Nura can run PipeWire
 with only virtual sinks while PulseAudio owns the speaker. Given both,
 cpal chooses PipeWire and playback can advance silently. During playback,

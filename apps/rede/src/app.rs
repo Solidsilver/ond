@@ -315,6 +315,8 @@ pub struct RedeApp {
     engine: Option<audio::EngineHandle>,
     #[cfg(unix)]
     now_playing: crate::now_playing::Publisher,
+    /// Holds off suspend while a book plays, so a locked phone keeps playing.
+    awake: shell::inhibit::Suspend,
     listening: Option<crate::listening::Listening>,
     playback_generation: u64,
     opening: bool,
@@ -433,6 +435,7 @@ impl RedeApp {
             engine: None,
             #[cfg(unix)]
             now_playing: Default::default(),
+            awake: shell::inhibit::Suspend::new("Playing an audiobook"),
             listening: None,
             playback_generation: 0,
             opening: false,

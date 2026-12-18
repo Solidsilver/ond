@@ -362,6 +362,7 @@ impl RedeApp {
             engine.shutdown(Duration::from_secs(2));
         }
         self.player = crate::player::Player::default();
+        self.keep_awake();
         self.positions.clear();
         self.bookmarks = super::bookmarks::State::default();
         self.reconciliation = None;
