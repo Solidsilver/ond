@@ -543,7 +543,6 @@ mod tests {
     #[test]
     fn a_chapter_tapped_in_the_compact_player_seeks_there() {
         use super::super::Action;
-        use crate::player::Control;
         let dir = tempfile::tempdir().unwrap();
         // The Player alone, so what a tap asks for can be read before it's applied.
         let mut h = Harness::builder().with_size(egui::vec2(328.0, 640.0)).build_ui_state(
@@ -565,7 +564,11 @@ mod tests {
         h.get_by_label("Chapter 2, 56:40").click();
         h.run_steps(2);
         let actions = std::mem::take(&mut h.state_mut().as_mut().expect("the fixture app").actions);
-        assert!(matches!(actions.as_slice(), [Action::Playback(Control::Seek(at))] if *at == 3_400.0), "{} actions", actions.len());
+        assert!(
+            matches!(actions.as_slice(), [Action::SeekChapter { time, chapter }] if *time == 3_400.0 && chapter == "Chapter 2"),
+            "{} actions",
+            actions.len()
+        );
     }
 
     #[test]

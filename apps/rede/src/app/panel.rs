@@ -13,7 +13,6 @@
 use super::book::{CHAPTER_ROW_H, chapter_row};
 use super::view_ctx::ViewCtx;
 use super::{Action, PrefsAction, RedeApp};
-use crate::player::Control;
 use crate::widgets::elide;
 use egui::{FontId, Rect, RichText, Sense, Ui, vec2};
 use shell::icons::Icon;
@@ -290,7 +289,7 @@ impl ViewCtx<'_> {
                 shell::kit::focus_ring(ui, &resp, row, 4.0);
                 chapter_row(ui, t, row, n, chapter, Some(at));
                 if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                    self.actions.push(Action::Playback(Control::Seek(chapter.start)));
+                    self.actions.push(Action::SeekChapter { time: chapter.start, chapter: chapter.title.clone() });
                 }
             }
         });

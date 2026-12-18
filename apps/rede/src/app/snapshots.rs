@@ -1147,7 +1147,8 @@ fn scenes(h: &mut Harness<'_, Option<RedeApp>>, s: &Shooter) {
 }
 
 /// The compact layout, at a phone's width: the places with the tabs and the
-/// now-playing strip, a book's page, the Player in the window (with its
+/// now-playing strip, a book's page (finished, and playing, its chapters,
+/// and a chapter tap's Undo), the Player in the window (with its
 /// last-minute notice and the chapters sheet over it), and the same at the
 /// shortest window Rede opens and on a phone turned on its side; then the
 /// window buttons on a maximized and a floating window. In its own window ([`phone_window`]), drawn
@@ -1237,6 +1238,25 @@ fn phone_scenes(s: &Shooter) {
     scene(h, "phone-book", &|| {
         let mut app = at(Route::Library, true);
         app.go(book_route(1));
+        app
+    });
+    // The book playing: Resume across the column, and its chapters at a
+    // thumb's height; then a tap on a later chapter, with Undo.
+    scene(h, "phone-book-playing", &|| {
+        let mut app = at(Route::Library, true);
+        app.go(book_route(0));
+        app
+    });
+    *h.state_mut() = None;
+    h.ctx.data_mut(|d| d.remove_by_type::<egui::scroll_area::State>());
+    *h.state_mut() = Some(at(book_route(0), true));
+    h.run_steps(3);
+    h.get_by_label_contains("Chapter 9 · starts").scroll_to_me();
+    s.shoot(h, "phone-book-chapters");
+    scene(h, "phone-book-jumped", &|| {
+        let mut app = at(Route::Library, true);
+        app.go(book_route(0));
+        app.apply(Action::PlayBookAt { id: "book-0".into(), time: 27_200.0, chapter: "Chapter 9".into() });
         app
     });
     scene(h, "phone-player-sleep", &|| player(Some(Sleep::Running), false));

@@ -81,7 +81,10 @@ impl ViewCtx<'_> {
                 let description = item.description.as_deref().map(str::trim).filter(|d| !d.is_empty()).map(|text| self.books.description(id, text));
                 let actions = &mut *self.actions;
                 let opening = self.opening;
-                book_body(ui, &t, page_w, description.as_ref().map(|blocks| blocks.as_slice()), &item.chapters, at, id, unplayable || opening, actions);
+                // A thumb's row on a phone, where a tap starts the book.
+                let row_h = if self.phone.compact { super::panel::TOUCH_ROW_H } else { CHAPTER_ROW_H };
+                let chapters = Chapters { list: &item.chapters, at, book_id: id, disabled: unplayable || opening, row_h };
+                book_body(ui, &t, page_w, description.as_ref().map(|blocks| blocks.as_slice()), &chapters, actions);
             }
             ui.add_space(24.0);
         });
@@ -355,33 +358,33 @@ fn header_text(ui: &mut Ui, t: &Tokens, book: &ItemSummary, phone: bool, actions
     ui.add_space(12.0);
 }
 
+/// The chapter list as the page draws it.
+struct Chapters<'a> {
+    list: &'a [sources::Chapter],
+    /// Where the book is, if it's been started.
+    at: Option<f64>,
+    book_id: &'a str,
+    /// Offline and not here, or opening: the rows can't be chosen.
+    disabled: bool,
+    row_h: f32,
+}
+
 /// The description and the chapters: two columns from [`SPLIT_FROM`], else
 /// one above the other, each no wider than [`READING_W`].
-#[allow(clippy::too_many_arguments)]
-fn book_body(
-    ui: &mut Ui,
-    t: &Tokens,
-    avail: f32,
-    description: Option<&[shell::rich::Block]>,
-    chapters: &[sources::Chapter],
-    at: Option<f64>,
-    book_id: &str,
-    disabled: bool,
-    actions: &mut Vec<Action>,
-) {
+fn book_body(ui: &mut Ui, t: &Tokens, avail: f32, description: Option<&[shell::rich::Block]>, chapters: &Chapters, actions: &mut Vec<Action>) {
     let column = |ui: &mut Ui, w: f32, draw: &mut dyn FnMut(&mut Ui)| {
         ui.allocate_ui_with_layout(vec2(w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
             ui.set_width(w);
             draw(ui);
         });
     };
-    if avail >= SPLIT_FROM && description.is_some() && !chapters.is_empty() {
+    if avail >= SPLIT_FROM && description.is_some() && !chapters.list.is_empty() {
         let w = ((avail - COLUMN_GAP) / 2.0).min(READING_W);
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             column(ui, w, &mut |ui| about(ui, t, description));
             ui.add_space(COLUMN_GAP);
-            column(ui, w, &mut |ui| chapter_list(ui, t, chapters, at, book_id, disabled, actions));
+            column(ui, w, &mut |ui| chapter_list(ui, t, chapters, actions));
         });
     } else {
         let w = avail.min(READING_W);
@@ -389,7 +392,7 @@ fn book_body(
             column(ui, w, &mut |ui| about(ui, t, description));
             ui.add_space(24.0);
         }
-        column(ui, w, &mut |ui| chapter_list(ui, t, chapters, at, book_id, disabled, actions));
+        column(ui, w, &mut |ui| chapter_list(ui, t, chapters, actions));
     }
 }
 
@@ -465,7 +468,8 @@ pub fn series_label(series: &sources::Series) -> String {
 
 /// The chapter list: each chapter's number, title, where it starts in the
 /// book and how long it runs. Clicking a chapter starts or seeks to it.
-fn chapter_list(ui: &mut Ui, t: &Tokens, chapters: &[sources::Chapter], at: Option<f64>, book_id: &str, disabled: bool, actions: &mut Vec<Action>) {
+fn chapter_list(ui: &mut Ui, t: &Tokens, chapters: &Chapters, actions: &mut Vec<Action>) {
+    let Chapters { list: chapters, at, book_id, disabled, row_h } = *chapters;
     if chapters.is_empty() {
         return;
     }
@@ -476,7 +480,7 @@ fn chapter_list(ui: &mut Ui, t: &Tokens, chapters: &[sources::Chapter], at: Opti
     // drawn only while the book's page is open.
     for (n, chapter) in chapters.iter().enumerate() {
         let sense = if disabled { Sense::hover() } else { Sense::click() };
-        let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), CHAPTER_ROW_H), sense);
+        let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), sense);
         let length = fmt::clock((chapter.end - chapter.start).max(0.0));
         let start = fmt::clock(chapter.start);
         resp.widget_info(|| {
@@ -494,7 +498,7 @@ fn chapter_list(ui: &mut Ui, t: &Tokens, chapters: &[sources::Chapter], at: Opti
             chapter_row(ui, t, row, n, chapter, at);
         }
         if !disabled && resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-            actions.push(Action::PlayBookAt { id: book_id.to_owned(), time: chapter.start });
+            actions.push(Action::PlayBookAt { id: book_id.to_owned(), time: chapter.start, chapter: chapter.title.clone() });
         }
     }
 }
@@ -580,6 +584,75 @@ mod tests {
         let more = h.query_by_label_contains("More for").expect("the … beside Play").rect();
         assert!(more.left() >= 16.0 && more.right() <= 344.0, "inside the page: {more:?}");
         assert!(more.bottom() <= 560.0, "on screen under a short cover: {more:?}");
+    }
+
+    /// The book page of `id` and the toasts, at a phone's size, with the
+    /// fixture's first book loaded and paused at 14,200 s (Chapter 5). The
+    /// actions are left for the test to look at and apply.
+    fn phone_page(dir: &std::path::Path, id: &'static str) -> egui_kittest::Harness<'static, Option<super::super::RedeApp>> {
+        let mut h = egui_kittest::Harness::builder().with_size(vec2(360.0, 1600.0)).build_ui_state(
+            move |ui, app: &mut Option<super::super::RedeApp>| {
+                let Some(app) = app else { return };
+                app.phone.compact = true;
+                let page = ui.ctx().content_rect().shrink2(vec2(16.0, 12.0));
+                super::super::fixture::whole_window(ui, |ui| {
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(page), |ui| app.view().book_page(ui, id));
+                });
+                let ctx = ui.ctx().clone();
+                app.ui.toasts.ui(&ctx, page, &mut app.actions);
+            },
+            None,
+        );
+        let ctx = h.ctx.clone();
+        let mut app = super::super::fixture::app(&ctx, dir, super::super::fixture::BOOKS.len());
+        super::super::fixture::playing(&mut app, true);
+        *h.state_mut() = Some(app);
+        h.run_steps(3);
+        h
+    }
+
+    fn take_actions(h: &mut egui_kittest::Harness<'static, Option<super::super::RedeApp>>) -> Vec<Action> {
+        std::mem::take(&mut h.state_mut().as_mut().expect("the fixture app").actions)
+    }
+
+    #[test]
+    fn a_chapter_tap_far_from_the_place_offers_undo_back_to_it() {
+        use egui_kittest::kittest::Queryable;
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = phone_page(dir.path(), "book-0");
+        let row = h.get_by_label_contains("Chapter 9 · starts at");
+        assert!(row.rect().height() >= super::super::panel::TOUCH_ROW_H - 0.5, "a thumb's row on a phone: {:?}", row.rect());
+        row.click();
+        h.run_steps(2);
+        let mut actions = take_actions(&mut h);
+        assert!(matches!(actions.as_slice(), [Action::PlayBookAt { id, time, chapter }] if id == "book-0" && *time == 27_200.0 && chapter == "Chapter 9"));
+        if let Some(app) = h.state_mut() {
+            app.apply(actions.remove(0));
+            assert_eq!(app.ui.toasts.button("Jumped to Chapter 9"), Some("Undo"));
+        }
+        h.run_steps(2);
+        h.get_by_label("Undo").click();
+        h.run_steps(2);
+        let undo = take_actions(&mut h);
+        let back = accounts::ItemKey::new(super::super::fixture::account().id, "book-0");
+        assert!(matches!(undo.as_slice(), [Action::JumpToBookmark { item, time }] if *item == back && *time == 14_200.0), "{} actions", undo.len());
+    }
+
+    #[test]
+    fn a_chapter_tap_near_the_place_or_one_that_opens_nothing_offers_no_undo() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = phone_page(dir.path(), "book-0");
+        if let Some(app) = h.state_mut() {
+            // Chapter 5's start, 10 s back from where the book is: a nudge.
+            app.apply(Action::SeekChapter { time: 14_190.0, chapter: "Chapter 5".into() });
+            assert!(app.ui.toasts.texts().is_empty(), "{:?}", app.ui.toasts.texts());
+            // Another book, with no server to open it from: nothing moved.
+            app.apply(Action::PlayBookAt { id: "book-1".into(), time: 0.0, chapter: "Chapter 1".into() });
+            assert!(app.ui.toasts.button("Jumped to Chapter 1").is_none(), "{:?}", app.ui.toasts.texts());
+            // The Player's list, far off: Undo, as on the page.
+            app.apply(Action::SeekChapter { time: 3_400.0, chapter: "Chapter 2".into() });
+            assert_eq!(app.ui.toasts.button("Jumped to Chapter 2"), Some("Undo"));
+        }
     }
 
     #[test]

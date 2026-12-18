@@ -1219,7 +1219,6 @@ fn the_chapter_in_the_title_bar_opens_the_column_at_the_chapters() {
 
 #[test]
 fn a_chapter_in_the_column_seeks_to_its_start() {
-    use crate::player::Control;
     let dir = tempfile::tempdir().unwrap();
     let mut h = Harness::builder().with_size(egui::vec2(super::panel::PANEL_W, FULL[1])).build_ui_state(
         |ui, app: &mut Option<RedeApp>| {
@@ -1240,7 +1239,7 @@ fn a_chapter_in_the_column_seeks_to_its_start() {
     h.get_by_label("Chapter 2, 56:40").click();
     h.run_steps(2);
     let actions = std::mem::take(&mut app_mut(&mut h).actions);
-    assert!(matches!(actions.as_slice(), [Action::Playback(Control::Seek(at))] if *at == 3_400.0), "{} actions", actions.len());
+    assert!(matches!(actions.as_slice(), [Action::SeekChapter { time, chapter }] if *time == 3_400.0 && chapter == "Chapter 2"), "{} actions", actions.len());
     h.get_by_label("Info").click();
     h.run_steps(2);
     let actions = std::mem::take(&mut app_mut(&mut h).actions);

@@ -10,6 +10,11 @@ use std::time::{Duration, Instant, SystemTime};
 /// How long a resume waits for the server before playing from the local
 /// position. A lossy connection must not hold the play press.
 const RESUME_WAIT: Duration = Duration::from_millis(2_500);
+/// A chapter tap that moves the loaded book further than this, or to
+/// another book, offers Undo: on a phone, a stray tap while scrolling the
+/// chapters would otherwise cost the listener their place. A nudge to the
+/// chapter just begun costs nothing worth undoing.
+const JUMP_UNDO_SECS: f64 = 30.0;
 
 impl RedeApp {
     fn ensure_engine(&mut self) -> Result<(), Failure> {
@@ -53,6 +58,23 @@ impl RedeApp {
         self.resume_pending = false;
         self.resume_deadline = None;
         listening.send(Request::Open { generation: self.playback_generation, key, at });
+    }
+
+    /// Where Undo would take a chapter jump to `time` in book `id` back to,
+    /// if the jump costs the loaded book its place.
+    pub(super) fn jump_back(&self, id: &str, time: f64) -> Option<(accounts::ItemKey, f64)> {
+        let book = self.player.book.as_ref()?;
+        undo_place(&book.key, self.player.position, id, time)
+    }
+
+    /// "Jumped to" the chapter, with Undo back to `back`: the same book's
+    /// earlier place, or the book that was loaded, reopened there. It fades
+    /// as any confirmation does.
+    pub(super) fn offer_jump_back(&mut self, back: Option<(accounts::ItemKey, f64)>, chapter: &str) {
+        if let Some((item, time)) = back {
+            self.ui.toasts.note(format!("Jumped to {}", chapter.trim()), "Undo", Action::JumpToBookmark { item, time });
+            self.ctx.request_repaint();
+        }
     }
 
     /// The worker that keeps the progress log, the pull and the server session.
@@ -402,9 +424,24 @@ impl RedeApp {
     }
 }
 
+/// Where Undo takes a jump to `time` in book `to` back to, from the loaded
+/// book `loaded` at `position`: there, when the jump leaves the book or
+/// moves it more than [`JUMP_UNDO_SECS`].
+fn undo_place(loaded: &accounts::ItemKey, position: f64, to: &str, time: f64) -> Option<(accounts::ItemKey, f64)> {
+    (loaded.item != to || (time - position).abs() > JUMP_UNDO_SECS).then(|| (loaded.clone(), position))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn undo_goes_back_after_a_long_jump_or_another_book_but_not_a_nudge() {
+        let book = accounts::ItemKey::new(accounts::AccountId::new(), "book-0");
+        assert_eq!(undo_place(&book, 14_200.0, "book-0", 27_200.0), Some((book.clone(), 14_200.0)));
+        assert_eq!(undo_place(&book, 14_200.0, "book-0", 14_200.0 - JUMP_UNDO_SECS), None, "back to the chapter just begun");
+        assert_eq!(undo_place(&book, 14_200.0, "book-1", 14_200.0), Some((book.clone(), 14_200.0)), "another book, wherever it starts");
+    }
 
     #[test]
     fn finishing_a_loaded_book_keeps_its_files_until_the_player_stops() {

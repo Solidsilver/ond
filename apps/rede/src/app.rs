@@ -194,11 +194,19 @@ pub enum Action {
     /// Something asked of the update checker, from About or the notice.
     Update(UpdateAction),
     PlayBook(String),
-    /// Start or jump a book to a specific timestamp (e.g. clicking a chapter
-    /// on the book's own page).
+    /// A chapter chosen on a book's page: the book plays from its start,
+    /// opened first if it isn't the one loaded. A jump that costs the loaded
+    /// book its place offers Undo ([`RedeApp::offer_jump_back`]).
     PlayBookAt {
         id: String,
         time: f64,
+        chapter: String,
+    },
+    /// A chapter chosen in the Player's list: the loaded book seeks to it
+    /// and stays playing or paused, with Undo as for [`Action::PlayBookAt`].
+    SeekChapter {
+        time: f64,
+        chapter: String,
     },
     /// Keep the book on this computer: its details are fetched first, then
     /// the store queues its files.
@@ -240,6 +248,8 @@ pub enum Action {
         item: accounts::ItemKey,
         time: f64,
     },
+    /// A bookmark chosen, or a chapter jump undone: `item` at `time`,
+    /// opened first if it isn't the book loaded.
     JumpToBookmark {
         item: accounts::ItemKey,
         time: f64,
@@ -637,15 +647,28 @@ impl RedeApp {
                 self.remove_all_downloads();
             }
             Action::PlayBook(id) => self.play_book(id, None),
-            Action::PlayBookAt { id, time } => {
-                if self.player.book.as_ref().is_some_and(|b| b.key.item == id) && self.player.active {
+            Action::PlayBookAt { id, time, chapter } => {
+                let back = self.jump_back(&id, time);
+                let generation = self.playback_generation;
+                let moved = if self.player.book.as_ref().is_some_and(|b| b.key.item == id) && self.player.active {
                     self.playback_control(crate::player::Control::Seek(time));
                     if self.player.paused {
                         self.playback_control(crate::player::Control::Toggle);
                     }
+                    true
                 } else {
                     self.play_book(id, Some(time));
+                    // Not signed in, nothing was opened: nothing to undo.
+                    self.playback_generation != generation
+                };
+                if moved {
+                    self.offer_jump_back(back, &chapter);
                 }
+            }
+            Action::SeekChapter { time, chapter } => {
+                let back = self.player.book.as_ref().and_then(|b| self.jump_back(&b.key.item, time));
+                self.playback_control(crate::player::Control::Seek(time));
+                self.offer_jump_back(back, &chapter);
             }
             Action::MarkFinished(id) => self.mark_finished(id),
             Action::MarkUnfinished(id) => self.mark_unfinished(id),
