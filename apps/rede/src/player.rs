@@ -450,6 +450,9 @@ impl Player {
                 }
             }
             Event::Error { track_id: Some(id), message, .. } if book.files.iter().any(|f| f.id == *id) => {
+                // The toast stays short; the engine's reason goes to the log so a
+                // failure on someone's device can be told apart afterwards.
+                tracing::warn!("playback of {id}: {message}");
                 if message.contains("http 401") && !self.refreshed {
                     self.refreshed = true;
                     notes.push(Note::Refresh);
@@ -458,7 +461,8 @@ impl Player {
                     notes.push(Note::Error("Couldn't play this book. Try again.".into()));
                 }
             }
-            Event::Error { track_id: None, .. } => {
+            Event::Error { track_id: None, message, .. } => {
+                tracing::warn!("audio output: {message}");
                 self.control(Control::Stop, 0.0, engine, now, notes);
                 notes.push(Note::Error("Couldn't open the audio output.".into()));
             }
