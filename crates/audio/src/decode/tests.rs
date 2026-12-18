@@ -861,3 +861,34 @@ fn an_interrupted_piece_marks_a_cut_so_the_next_one_reanchors_source_time() {
     let segment = bench.segments.pop().expect("the next kept piece is anchored in source time");
     assert_eq!((segment.at, segment.source_frame), (pushed, 650.0));
 }
+
+fn aac_params(config: &[u8]) -> symphonia::core::codecs::audio::AudioCodecParameters {
+    let mut params = symphonia::core::codecs::audio::AudioCodecParameters::new();
+    params.for_codec(symphonia::core::codecs::audio::well_known::CODEC_ID_AAC).with_sample_rate(44_100).with_extra_data(config.into());
+    params
+}
+
+#[test]
+fn an_he_aac_config_becomes_the_aac_lc_config_of_its_core() {
+    // From an audiobook's esds: SBR, 22.05 kHz mono core, 44.1 kHz output, LC core.
+    let core = he_aac_core(&aac_params(&[0x2b, 0x8a, 0x08, 0x00])).expect("HE-AAC");
+    assert_eq!(&*core.config, [0x13, 0x88, 0x00], "LC, 22.05 kHz, mono, plain GASpecificConfig");
+    assert_eq!(core.rate, 22_050);
+    assert_eq!(core.channels.map(|c| c.count()), Some(1));
+    let decoder = codecs().make_audio_decoder(&aac_params(&core.config), &Default::default());
+    assert!(decoder.is_ok(), "symphonia takes the rewritten config: {:?}", decoder.err());
+}
+
+#[test]
+fn an_he_aac_v2_config_plays_its_mono_core() {
+    // Parametric stereo (type 29): 24 kHz mono core, 48 kHz output, LC core.
+    let core = he_aac_core(&aac_params(&[0xeb, 0x09, 0x88, 0x00])).expect("HE-AAC v2");
+    assert_eq!(&*core.config, [0x13, 0x08, 0x00], "LC, 24 kHz, mono");
+    assert_eq!((core.rate, core.channels.map(|c| c.count())), (24_000, Some(1)));
+}
+
+#[test]
+fn a_plain_aac_lc_config_is_left_alone() {
+    assert!(he_aac_core(&aac_params(&[0x12, 0x10])).is_none(), "LC, 44.1 kHz, stereo");
+    assert!(he_aac_core(&aac_params(&[])).is_none(), "an empty config");
+}
