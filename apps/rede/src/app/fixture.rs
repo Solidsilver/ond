@@ -217,12 +217,15 @@ pub fn app(ctx: &egui::Context, dir: &Path, books: usize) -> RedeApp {
             event: crate::bridge::LibraryMsg::Book { key: ItemKey::new(account().id, book.id.clone()), item: Box::new(details(n)) },
         });
     }
-    // Square, portrait and landscape art exercise the fit; the remaining
-    // books keep their title placeholders, including a cover still loading.
+    // Audiobook art is square, so the book that plays in most scenes is;
+    // a portrait (a finished book in the grid and its series) and a
+    // landscape cover exercise the fit. The remaining books keep their
+    // title placeholders, including a cover still loading.
     for (n, size, color) in [
-        (0, [128, 192], egui::Color32::from_rgb(123, 146, 155)),
+        (0, [192, 192], egui::Color32::from_rgb(123, 146, 155)),
         (1, [192, 192], egui::Color32::from_rgb(190, 157, 101)),
         (2, [192, 128], egui::Color32::from_rgb(126, 149, 123)),
+        (4, [128, 192], egui::Color32::from_rgb(150, 122, 142)),
     ] {
         let mut image = egui::ColorImage::filled(size, color);
         for y in 0..size[1] {
