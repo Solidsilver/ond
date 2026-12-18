@@ -656,6 +656,20 @@ mod tests {
     }
 
     #[test]
+    fn recently_added_follows_continue_listening_without_a_hole() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = window(dir.path(), PHONE, |app| {
+            in_progress(app);
+            app.go(Route::Home);
+        });
+        // Its card, over its tile in Recently added.
+        let card = h.query_all_by_label_contains("Piranesi by").map(|n| n.rect()).min_by(|a, b| a.top().total_cmp(&b.top())).expect("Piranesi's card");
+        let heading = h.get_by_label("Recently added").rect();
+        let gap = heading.top() - card.bottom();
+        assert!((16.0..=36.0).contains(&gap), "{gap} between {card:?} and {heading:?}");
+    }
+
+    #[test]
     fn each_tab_has_just_one_heading_and_the_library_count_follows_the_filter() {
         let dir = tempfile::tempdir().unwrap();
         let mut h = window(dir.path(), PHONE, |app| app.go(Route::Library));
