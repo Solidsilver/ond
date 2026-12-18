@@ -163,10 +163,10 @@ impl RedeApp {
             listening.send(Request::Resume { generation: self.playback_generation });
             return;
         }
-        // A seek during the pull is the listener's choice and must not cancel
-        // the play press: ResumeReady still starts the book. Any other control
-        // (a second play press included) takes over at once.
-        if !matches!(control, Control::Seek(_)) {
+        // A seek or a speed change during the pull is the listener's choice
+        // and must not cancel the play press: ResumeReady still starts the
+        // book. Any other control (a second play press included) takes over.
+        if !matches!(control, Control::Seek(_) | Control::Speed(_)) {
             self.resume_pending = false;
             self.resume_deadline = None;
         }
@@ -488,6 +488,8 @@ mod tests {
         app.resume_pending = true;
         app.playback_control(Control::Seek(60.0));
         assert!(app.resume_pending, "the seek must not drop the play that is waiting on the pull");
+        app.playback_control(Control::Speed(1.5));
+        assert!(app.resume_pending, "nor may a speed change, which a phone's controls can send");
         app.playback_control(Control::Stop);
         assert!(!app.resume_pending, "stopping cancels it");
     }

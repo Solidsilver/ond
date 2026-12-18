@@ -3,7 +3,8 @@
 //!
 //! The same snapshot feeds Now Playing on macOS and MPRIS on Linux (Phosh's
 //! lock screen and quick settings, GNOME and KDE): the book is the title, the
-//! chapter line the artist, the authors the album, and the rate the speed.
+//! chapter line the artist, the authors the album, and the rate the speed,
+//! which a client can set (to the speed control's steps).
 //! A book has no next track, so the system's Next and Previous skip by the
 //! user's intervals, which is what headset buttons should do mid-book.
 //!
@@ -73,7 +74,9 @@ pub fn control(remote: Remote, player: &Player, back: u32, forward: u32) -> Opti
     match remote {
         Remote::Play if player.paused || !player.active => Some(Control::Toggle),
         Remote::Pause | Remote::Stop if player.active && !player.paused => Some(Control::Toggle),
-        Remote::Play | Remote::Pause | Remote::Stop | Remote::SetRate(_) => None,
+        Remote::Play | Remote::Pause | Remote::Stop => None,
+        // The speed control's steps, as the in-app control keeps to.
+        Remote::SetRate(rate) => Some(Control::Speed(crate::timeline::normalize_speed(rate as f32))),
         Remote::Toggle => Some(Control::Toggle),
         Remote::Next | Remote::Previous | Remote::SkipBy(_) | Remote::Seek(_) if !player.active => None,
         Remote::Next => Some(Control::Skip(f64::from(forward))),
@@ -145,6 +148,8 @@ mod tests {
         assert_eq!(control(Remote::Play, &player, 15, 30), None, "already playing");
         assert_eq!(control(Remote::Pause, &player, 15, 30), Some(Control::Toggle));
         assert_eq!(control(Remote::Raise, &player, 15, 30), None);
+        assert_eq!(control(Remote::SetRate(1.33), &player, 15, 30), Some(Control::Speed(1.35)), "to the nearest step");
+        assert_eq!(control(Remote::SetRate(9.0), &player, 15, 30), Some(Control::Speed(3.0)));
         let now = Instant::now();
         let mut publisher = Publisher::default();
         assert!(publisher.update(&player, PlayState::Playing, now));
