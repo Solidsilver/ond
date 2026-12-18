@@ -19,6 +19,7 @@
 use super::Action;
 use super::library::{COVER_RADIUS, author_of, stand_in};
 use super::nav::Route;
+use super::phone::TOUCH;
 use super::view_ctx::ViewCtx;
 use super::virtual_list::VirtualList;
 use crate::widgets::elide;
@@ -33,7 +34,8 @@ use std::collections::HashMap;
 /// A row on the page: the cover, the title over the author and state.
 const ROW_H: f32 = 60.0;
 const ROW_COVER: f32 = 44.0;
-/// The … at a row's right end, and its menu's width.
+/// The … at a row's right end (a thumb's in the compact layout), and its
+/// menu's width.
 const MORE: f32 = 28.0;
 const MENU_W: f32 = 200.0;
 /// How far a book that can't play now fades: enough to read as out of
@@ -225,13 +227,15 @@ impl ViewCtx<'_> {
                 ui.label(egui::RichText::new(sub).size(13.0).color(t.muted));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let compact = self.phone.compact;
+                let button = |ui: &mut Ui, label: &str| if compact { kit::secondary_sized(ui, label, vec2(0.0, TOUCH)) } else { kit::secondary(ui, label) };
                 if active > 0 || snapshot.paused {
                     let (label, paused) = if snapshot.paused { ("Resume all", false) } else { ("Pause all", true) };
-                    if kit::secondary(ui, label).clicked() {
+                    if button(ui, label).clicked() {
                         self.actions.push(Action::PauseDownloads(paused));
                     }
                 }
-                if failed && !self.sync.offline && kit::secondary(ui, "Retry failed").clicked() {
+                if failed && !self.sync.offline && button(ui, "Retry failed").clicked() {
                     // A book that never reached the store is prepared again.
                     for key in self.downloads.errors.keys() {
                         self.actions.push(Action::DownloadBook(key.clone()));
@@ -289,7 +293,9 @@ impl ViewCtx<'_> {
         };
         let author = book.as_ref().map(author_of).filter(|a| !a.is_empty()).unwrap_or("Unknown author").to_owned();
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{} by {author}, {detail}", row.label)));
-        let more_rect = Rect::from_center_size(pos2(rect.right() - MORE / 2.0 - 6.0, rect.center().y), vec2(MORE, MORE));
+        let compact = self.phone.compact;
+        let more_d = if compact { TOUCH } else { MORE };
+        let more_rect = Rect::from_center_size(pos2(rect.right() - more_d / 2.0 - 6.0, rect.center().y), vec2(more_d, more_d));
         let more = ui.interact(more_rect, resp.id.with("more"), Sense::click());
         more.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("More for {}", row.label)));
         let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&more));
@@ -307,21 +313,42 @@ impl ViewCtx<'_> {
             let title = elide(ui, &row.label, FontId::proportional(13.0), t.text, room);
             let title_h = title.size().y;
             let line_color = if matches!(download, Some(BookDownload::Failed { .. })) { t.warn } else { t.muted };
-            let line = elide(ui, &format!("{author} · {detail}"), FontId::proportional(12.0), line_color, room);
+            // There's no hover on a phone to show what's cut: the line takes
+            // a second line there, which the row has room for.
+            let line = if compact {
+                let mut job = egui::text::LayoutJob::simple(format!("{author} · {detail}"), FontId::proportional(12.0), line_color, room);
+                job.wrap = egui::text::TextWrapping { max_rows: 2, overflow_character: Some('…'), ..job.wrap };
+                ui.painter().layout_job(job)
+            } else {
+                elide(ui, &format!("{author} · {detail}"), FontId::proportional(12.0), line_color, room)
+            };
             let top = rect.center().y - (title_h + 3.0 + line.size().y) / 2.0;
             ui.painter().galley(pos2(x, top), title, t.text);
             ui.painter().galley(pos2(x, top + title_h + 3.0), line, line_color);
             if let Some(d) = download {
                 kit::download_mark(ui, pos2(mark_x, rect.center().y), 13.0, d.mark());
             }
-            if more.hovered() || open {
-                ui.painter().rect_filled(more_rect, 5.0, t.selected);
+            // A thumb's target, lit no larger than the desktop's.
+            let lit = Rect::from_center_size(more_rect.center(), vec2(MORE, MORE));
+            if more.hovered() || more.is_pointer_button_down_on() || open {
+                ui.painter().rect_filled(lit, 5.0, t.selected);
             }
-            kit::focus_ring(ui, &more, more_rect, 5.0);
+            kit::focus_ring(ui, &more, lit, 5.0);
             icons::paint(ui.painter(), Rect::from_center_size(more_rect.center(), vec2(12.0, 12.0)), Icon::More, t.muted);
         }
         let mut chosen = None;
-        kit::popover_at(&more, MENU_W, egui::RectAlign::BOTTOM_END, |ui| chosen = self.download_commands(ui, &row.id));
+        let reason = match download {
+            Some(BookDownload::Failed { error: Some(error) }) if compact => Some(error.clone()),
+            _ => None,
+        };
+        kit::popover_at(&more, MENU_W, egui::RectAlign::BOTTOM_END, |ui| {
+            // The row may have cut the reason short; here it's whole.
+            if let Some(reason) = &reason {
+                kit::padded(ui, |ui| ui.add(egui::Label::new(egui::RichText::new(reason).size(12.0).color(t.warn)).wrap()));
+                kit::popover_rule(ui, 4.0);
+            }
+            chosen = self.download_commands(ui, &row.id);
+        });
         resp.context_menu(|ui| {
             ui.set_width(MENU_W);
             if let Some(c) = self.download_commands(ui, &row.id) {

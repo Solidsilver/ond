@@ -30,6 +30,12 @@
 //! every window and closes apps from its overview); a floating narrow window
 //! keeps them.
 //!
+//! The pages read `phone.compact` for the rest: every target is at least
+//! [`TOUCH`] on a side (the kit's `_sized` and `_touch` controls, the
+//! Player's pills with targets larger than they're drawn, a settings
+//! switch's whole row), text the desktop would elide with a tooltip has
+//! somewhere else to go, and nothing names a key to press.
+//!
 //! At [`crate::MIN_SIZE`] and larger nothing here draws, so the desktop
 //! layout is the same at every size it had before.
 
@@ -47,7 +53,7 @@ use shell::theme::{Tokens, semibold};
 pub(super) const TAB_H: f32 = 56.0;
 pub(super) const STRIP_H: f32 = 64.0;
 /// The least a touch target is, on either side.
-pub(super) const TOUCH: f32 = 44.0;
+pub(super) const TOUCH: f32 = shell::kit::TOUCH_TARGET;
 /// The page's side margins: the desktop's 28 is too much of 360.
 const MARGIN_X: i8 = 16;
 /// A swipe back starts within this of the window's left edge (inside the
@@ -818,5 +824,49 @@ mod tests {
         h.event(egui::Event::PointerButton { pos: to, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() });
         h.run_steps(2);
         assert_eq!(state(&h).ui.nav.current(), &Route::Library);
+    }
+    fn thumb_sized(what: &str, rect: Rect) {
+        assert!(rect.width() >= TOUCH - 0.5 && rect.height() >= TOUCH - 0.5, "{what} is under a thumb's size: {rect:?}");
+    }
+
+    #[test]
+    fn a_phones_downloads_have_a_thumbs_buttons_and_a_failure_says_why_in_full() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = window(dir.path(), PHONE, |app| {
+            downloaded(app);
+            app.go(Route::Downloads);
+        });
+        for label in ["Retry failed", "Pause all"] {
+            assert!(h.get_by_label(label).rect().height() >= TOUCH - 0.5, "{label}");
+        }
+        let mores: Vec<Rect> = h.query_all_by_label_contains("More for ").map(|n| n.rect()).collect();
+        assert!(!mores.is_empty());
+        for more in mores {
+            thumb_sized("a row's …", more);
+            assert!(more.right() <= PHONE[0], "{more:?}");
+        }
+        // The row may cut the reason short; its menu has all of it.
+        let failed = h.get_by_label_contains(", Download failed · Can't reach the server.").rect();
+        let more = h.query_all_by_label_contains("More for ").find(|n| n.rect().center().y > failed.top() && n.rect().center().y < failed.bottom()).unwrap();
+        more.click();
+        h.run_steps(3);
+        h.get_by_label("Can't reach the server.");
+        h.get_by_label("Retry download");
+    }
+
+    #[test]
+    fn a_phones_book_page_and_library_pickers_are_a_thumbs_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = window(dir.path(), PHONE, |app| {
+            app.go(Route::Library);
+            app.go(book_route(1));
+        });
+        thumb_sized("the book's …", h.get_by_label_contains("More for ").rect());
+        assert!(h.get_by_role_and_label(Role::Button, "Download").rect().height() >= TOUCH - 0.5);
+        let dir = tempfile::tempdir().unwrap();
+        let h = window(dir.path(), PHONE, |app| app.go(Route::Library));
+        for picker in ["Show: ", "Sort: "] {
+            assert!(h.get_by_label_contains(picker).rect().height() >= TOUCH - 0.5, "{picker}");
+        }
     }
 }

@@ -1151,7 +1151,8 @@ fn scenes(h: &mut Harness<'_, Option<RedeApp>>, s: &Shooter) {
 /// and a chapter tap's Undo), the Player in the window (with its
 /// last-minute notice and the chapters sheet over it), and the same at the
 /// shortest window Rede opens and on a phone turned on its side; then the
-/// window buttons on a maximized and a floating window. In its own window ([`phone_window`]), drawn
+/// window buttons on a maximized and a floating window; the sleep timer's
+/// menu and a failed download's, opened with a tap. In its own window ([`phone_window`]), drawn
 /// as a phone draws it rather than as a Mac does.
 fn phone_scenes(s: &Shooter) {
     let mut h = phone_window(if s.theme == "dark" { egui::Theme::Dark } else { egui::Theme::Light });
@@ -1265,6 +1266,33 @@ fn phone_scenes(s: &Shooter) {
         let mut app = player(None, false);
         app.bookmarked("Chapter 5", 14_200.0);
         app
+    });
+    // A tap on a pill or a row's … opens its menu at a thumb's size: the
+    // sleep timer's lengths, and a failed download's reason in full.
+    let opened = |h: &mut Harness<'_, Option<RedeApp>>, name: &str, build: &dyn Fn() -> RedeApp, tap: &dyn Fn(&Harness<'_, Option<RedeApp>>) -> egui::Pos2| {
+        *h.state_mut() = None;
+        h.ctx.data_mut(|d| d.remove_by_type::<egui::scroll_area::State>());
+        *h.state_mut() = Some(build());
+        h.run_steps(3);
+        let at = tap(h);
+        h.event(egui::Event::PointerMoved(at));
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
+        }
+        // A finger lifts away: nothing is left hovered.
+        h.event(egui::Event::PointerGone);
+        h.run_steps(3);
+        s.shoot(h, name);
+    };
+    opened(h, "phone-player-sleep-menu", &|| player(None, false), &|h| h.get_by_label("Sleep timer").rect().center());
+    let failed = || {
+        let mut app = at(Route::Downloads, false);
+        downloaded(&mut app);
+        app
+    };
+    opened(h, "phone-downloads-failed-menu", &failed, &|h| {
+        let row = h.get_by_label_contains("Can't reach the server.").rect();
+        h.query_all_by_label_contains("More for ").map(|n| n.rect()).find(|r| row.y_range().contains(r.center().y)).expect("the failed row's …").center()
     });
     scene(h, "phone-settings", &|| {
         let mut app = at(Route::Home, true);

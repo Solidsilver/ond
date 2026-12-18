@@ -583,7 +583,7 @@ impl ViewCtx<'_> {
     /// checked: the pill, where there's no room for it.
     fn filter_button(&mut self, ui: &mut Ui) {
         let t = Tokens::of(ui);
-        let resp = shell::kit::menu_label(ui, &format!("Show: {}", self.filter.label()), t.muted);
+        let resp = self.picker(ui, &format!("Show: {}", self.filter.label()), t.muted);
         shell::kit::popover_at(&resp, SORT_MENU_W, egui::RectAlign::BOTTOM_START, |ui| {
             for filter in LibraryFilter::ALL {
                 if shell::kit::check_row(ui, filter.label(), filter == self.filter) && filter != self.filter {
@@ -597,7 +597,7 @@ impl ViewCtx<'_> {
     /// the orders with the current one checked.
     fn sort_button(&mut self, ui: &mut Ui, text: &str) {
         let t = Tokens::of(ui);
-        let resp = shell::kit::menu_label(ui, text, t.muted);
+        let resp = self.picker(ui, text, t.muted);
         shell::kit::popover_at(&resp, SORT_MENU_W, egui::RectAlign::BOTTOM_END, |ui| {
             for sort in LibrarySort::ALL {
                 if shell::kit::check_row(ui, sort.label(), sort == self.sort) && sort != self.sort {
@@ -605,6 +605,12 @@ impl ViewCtx<'_> {
                 }
             }
         });
+    }
+
+    /// The filter's or the order's menu label: a thumb's height in the
+    /// compact layout.
+    fn picker(&self, ui: &mut Ui, text: &str, color: egui::Color32) -> egui::Response {
+        if self.phone.compact { shell::kit::menu_label_sized(ui, text, color, super::phone::TOUCH) } else { shell::kit::menu_label(ui, text, color) }
     }
 
     /// A library chosen with no books says so, and offers all of them. True

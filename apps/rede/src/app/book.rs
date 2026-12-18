@@ -39,9 +39,9 @@ const PROGRESS_W: f32 = 320.0;
 /// The … beside Play: as tall as the button it sits by.
 const MORE_SIDE: f32 = 32.0;
 /// On a phone, Play spans the header's column at a thumb's height, with the
-/// download's button and the … sharing a row under it.
-const PHONE_PLAY_H: f32 = 44.0;
-const PHONE_ROW_H: f32 = 40.0;
+/// download's button and the … sharing a row under it, as tall.
+const PHONE_PLAY_H: f32 = super::phone::TOUCH;
+const PHONE_ROW_H: f32 = super::phone::TOUCH;
 const PHONE_ROW_GAP: f32 = 8.0;
 /// The header text's height before it's first measured.
 const HEADER_TEXT_H_GUESS: f32 = 140.0;
