@@ -186,6 +186,11 @@ impl ViewCtx<'_> {
     /// The notice over the bottom of `within`, centred, while the timer is in
     /// its last minute.
     pub(super) fn sleep_notice(&mut self, ui: &Ui, within: Rect) {
+        // The sliding Player is a picture. A foreground Area would stay
+        // interactive and constrain itself to the screen while it moves.
+        if !ui.is_enabled() {
+            return;
+        }
         let Some(left) = self.player.sleep_remaining(Instant::now()).filter(|left| *left <= NOTICE_SECS) else { return };
         let t = Tokens::of(ui);
         let notice = Notice::new(ui, left, within.width() - 2.0 * NOTICE_INSET);

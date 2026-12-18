@@ -287,10 +287,15 @@ impl RedeApp {
                 let within = ui.max_rect();
                 self.notice_bar(ui);
                 self.page(ui);
-                self.view().sleep_notice(ui, within);
+                if shown == 0.0 {
+                    self.view().sleep_notice(ui, within);
+                }
                 within
             });
         if shown > 0.0 && self.player.book.is_some() {
+            // The moving picture takes no input. Shield the controls it
+            // covers too, including the tabs and the strip.
+            ui.interact(body, ui.scope_id().with("phone-transition"), Sense::CLICK | Sense::DRAG);
             self.sliding_player(ui.ctx(), body, shown, column);
         } else {
             // A swipe in from the page's left edge goes back, as phones do.
@@ -338,10 +343,16 @@ impl RedeApp {
     fn sliding_player(&mut self, ctx: &egui::Context, body: Rect, shown: f32, (margin, min_h): (egui::Margin, f32)) {
         let t = Tokens::of_ctx(ctx);
         let rect = body.translate(vec2(0.0, ((1.0 - shown) * body.height()).round()));
-        egui::Area::new(egui::Id::unique("rede-phone-player-slide")).order(egui::Order::Middle).fixed_pos(rect.min).constrain(false).interactable(false).show(
-            ctx,
-            |ui| {
+        egui::Area::new(egui::Id::unique("rede-phone-player-slide"))
+            .order(egui::Order::Middle)
+            .fixed_pos(rect.min)
+            .constrain(false)
+            .fade_in(false)
+            .interactable(false)
+            .show(ctx, |ui| {
                 // Over the page, with a soft edge above it as a sheet has.
+                ui.disable();
+                ui.set_opacity(1.0);
                 ui.set_clip_rect(body);
                 let dark = ui.visuals().dark_mode;
                 let shadow = egui::Shadow { offset: [0, -2], blur: 16, spread: 0, color: egui::Color32::from_black_alpha(if dark { 110 } else { 36 }) };
@@ -350,8 +361,7 @@ impl RedeApp {
                 ui.painter().hline(rect.x_range(), rect.top(), egui::Stroke::new(1.0, t.hairline));
                 let inner = rect - margin;
                 ui.scope_builder(UiBuilder::new().max_rect(inner).layout(Layout::top_down(Align::Min)), |ui| self.player_column(ui, min_h));
-            },
-        );
+            });
     }
 
     /// A press on the Player's cover (or, on a phone, its bar) dragged down
@@ -1117,6 +1127,21 @@ mod tests {
         h.get_by_label("Settings…").click();
         h.run_steps(3);
         assert_eq!(state(&h).sheet, Some(super::super::sheets::Sheet::Settings));
+    }
+
+    #[test]
+    fn a_tap_during_the_slide_cannot_switch_tabs_behind_the_player() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = window_stepped(dir.path(), PHONE, FRAME, |app| {
+            playing(app, true);
+            app.go(Route::Library);
+        });
+        h.get_by_label("Open the Player").click();
+        h.run_steps(4);
+        h.get_by_role_and_label(Role::Tab, "Stats").click();
+        settle(&mut h);
+        assert!(state(&h).phone.player_open);
+        assert_eq!(state(&h).ui.nav.current(), &Route::Library);
     }
 
     #[test]
