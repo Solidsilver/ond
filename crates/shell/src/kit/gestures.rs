@@ -28,36 +28,67 @@ const SLOP: f32 = 12.0;
 const KNOB_R: f32 = 18.0;
 const KNOB_IN: f32 = 10.0;
 
+/// A primary-button drag that doesn't take the press from a widget.
+pub struct Drag {
+    pub at: Pos2,
+    pub travel: Vec2,
+    pub released: bool,
+}
+
+/// Follow one finger from a press accepted by `starts` until release, or
+/// until `continues` rejects its travel. Call once per pass while enabled.
+/// The predicates run inside the input read lock.
+pub fn primary_drag(ctx: &Context, id: Id, starts: impl Fn(Pos2) -> bool, continues: impl Fn(Vec2) -> bool) -> Option<Drag> {
+    use egui::{Event, PointerButton::Primary, TouchPhase};
+    let pass = ctx.cumulative_pass_nr();
+    let mut from = ctx.data(|d| d.get_temp::<(u64, Pos2)>(id)).filter(|(next, _)| *next == pass).map(|(_, pos)| pos);
+    // winit sends release and PointerGone in the same frame on touch.
+    // The release still has the position, while latest_pos is already
+    // empty. PointerGone alone (a cancelled touch) must forget the press.
+    let drag = ctx.input(|i| {
+        for event in &i.events {
+            match *event {
+                Event::PointerButton { button: Primary, pressed: true, pos, .. } => from = starts(pos).then_some(pos),
+                Event::PointerButton { button: Primary, pressed: false, pos, .. } => {
+                    if let Some(start) = from.take().filter(|start| continues(pos - *start)) {
+                        return Some(Drag { at: pos, travel: pos - start, released: true });
+                    }
+                }
+                Event::PointerMoved(at) => from = from.filter(|start| continues(at - *start)),
+                Event::PointerGone | Event::Touch { phase: TouchPhase::Cancel, .. } | Event::WindowFocused(false) => from = None,
+                _ => {}
+            }
+        }
+        let at = i.pointer.latest_pos()?;
+        Some(Drag { at, travel: at - from?, released: false })
+    });
+    ctx.data_mut(|d| {
+        if let Some(start) = from {
+            d.insert_temp(id, (pass + 1, start));
+        } else {
+            d.remove::<(u64, Pos2)>(id);
+        }
+    });
+    drag
+}
+
 /// A swipe right from the left edge of `zone`, its progress kept under `id`.
 /// True on the frame the finger lifts past [`BACK_TRAVEL`], mostly sideways;
 /// the app goes back. `enabled` false (there's nowhere to go back to) starts
 /// none. Call it every frame the zone is drawn, after what's in it.
 pub fn back_swipe(ctx: &Context, id: Id, zone: Rect, enabled: bool) -> bool {
-    let (pressed, down, released, origin, at) =
-        ctx.input(|i| (i.pointer.any_pressed(), i.pointer.any_down(), i.pointer.any_released(), i.pointer.press_origin(), i.pointer.latest_pos()));
-    let mut from: Option<Pos2> = ctx.data(|d| d.get_temp(id)).flatten();
-    if pressed {
-        from = origin.filter(|o| enabled && zone.contains(*o) && o.x - zone.left() < BACK_EDGE);
+    if !enabled || zone.height() < 2.0 * KNOB_R {
+        return false;
     }
-    let travel = match (from, at) {
-        (Some(from), Some(at)) => at - from,
-        _ => Vec2::ZERO,
+    let Some(drag) = primary_drag(ctx, id, |o| zone.contains(o) && o.x - zone.left() < BACK_EDGE, |d| d.y.abs() <= SLOP || d.y.abs() <= d.x) else {
+        return false;
     };
-    // Mostly up or down: the page's scroll, and the swipe is over.
-    if travel.y.abs() > SLOP && travel.y.abs() > travel.x {
-        from = None;
+    let ready = drag.travel.x >= BACK_TRAVEL && drag.travel.x > 2.0 * drag.travel.y.abs();
+    if drag.released {
+        return ready;
     }
-    let mut back = false;
-    if released {
-        back = from.take().is_some() && travel.x >= BACK_TRAVEL && travel.x > 2.0 * travel.y.abs();
-    } else if down
-        && from.is_some()
-        && let Some(at) = at
-    {
-        paint_chevron(ctx, id, zone, at.y, travel.x);
-    }
-    ctx.data_mut(|d| d.insert_temp(id, from));
-    back
+    paint_chevron(ctx, id, zone, drag.at.y, drag.travel.x, ready);
+    false
 }
 
 /// How far along a back swipe `travel` across is: 0 at the edge, 1 where
@@ -68,13 +99,12 @@ fn progress(travel: f32) -> f32 {
 
 /// The round chevron at height `y`, slid in from the left of `zone` as far
 /// as the swipe has come; lit once it would go back.
-fn paint_chevron(ctx: &Context, id: Id, zone: Rect, y: f32, travel: f32) {
+fn paint_chevron(ctx: &Context, id: Id, zone: Rect, y: f32, travel: f32, ready: bool) {
     if travel <= 0.0 {
         return;
     }
     let t = Tokens::of_ctx(ctx);
     let p = progress(travel);
-    let ready = p >= 1.0;
     let x = egui::lerp(zone.left() - KNOB_R..=zone.left() + KNOB_IN + KNOB_R, p);
     let center = pos2(x, y.clamp(zone.top() + KNOB_R, zone.bottom() - KNOB_R));
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, id)).with_clip_rect(zone);
@@ -122,6 +152,23 @@ mod tests {
         // The next press starts afresh.
         swipe(&mut h, pos2(200.0, 300.0), pos2(200.0, 300.0));
         assert_eq!(*h.state(), 1);
+    }
+
+    #[test]
+    fn a_touch_release_before_pointer_gone_counts_but_a_cancel_does_not() {
+        let mut h = harness();
+        let button = |pos, pressed| egui::Event::PointerButton { pos, pressed, button: egui::PointerButton::Primary, modifiers: Default::default() };
+        let (start, end) = (pos2(4.0, 300.0), pos2(104.0, 300.0));
+        h.input_mut().events.extend([button(start, true), egui::Event::PointerMoved(end)]);
+        h.step();
+        h.input_mut().events.extend([button(end, false), egui::Event::PointerGone]);
+        h.step();
+        assert_eq!(*h.state(), 1);
+        h.input_mut().events.extend([button(start, true), egui::Event::PointerMoved(end), egui::Event::PointerGone]);
+        h.step();
+        h.event(button(end, false));
+        h.step();
+        assert_eq!(*h.state(), 1, "a late release after cancellation");
     }
 
     #[test]

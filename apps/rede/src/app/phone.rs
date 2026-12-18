@@ -48,7 +48,7 @@ use super::view_ctx::ViewCtx;
 use super::{Action, RedeApp, Route};
 use crate::player::Control;
 use crate::settings::Place;
-use egui::{Align, FontId, Layout, Pos2, Rect, Sense, Ui, UiBuilder, pos2, vec2};
+use egui::{Align, FontId, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use shell::icons::{self, Icon};
 use shell::theme::{Tokens, semibold};
 
@@ -95,9 +95,7 @@ pub struct State {
     pub player_open: bool,
     /// The Player sliding up from the strip or down to it.
     slide: Option<Slide>,
-    /// A pull down on the Player that may put it away: where the press
-    /// started, and how far down the Player has come with it, in points.
-    pull_from: Option<Pos2>,
+    /// How far down the Player has come with a pull, in points.
     pull: f32,
     /// The height the Player slides through: the page's and the bars' under
     /// the top bar, as last drawn.
@@ -138,7 +136,6 @@ impl State {
     /// Slides the Player from `from` to `to` (1 open, 0 away), starting `now`.
     fn slide(&mut self, from: f32, to: f32, now: f64) {
         self.pull = 0.0;
-        self.pull_from = None;
         self.slide = (from != to).then_some(Slide { from, to, start: now });
     }
 }
@@ -243,7 +240,6 @@ impl RedeApp {
             }
             self.pull_down(ui.ctx());
         } else {
-            self.phone.pull_from = None;
             self.phone.pull = 0.0;
         }
         // Each frame the Player draws says again where a pull may start.
@@ -298,7 +294,11 @@ impl RedeApp {
             self.sliding_player(ui.ctx(), body, shown, column);
         } else {
             // A swipe in from the page's left edge goes back, as phones do.
-            let parent = has_parent(&self.ui.nav, self.shown.phone_tabs);
+            let parent = self.sheet.is_none()
+                && self.ui.palette.is_none()
+                && !self.ui.panel.sheet
+                && !egui::Popup::is_any_open(ui.ctx())
+                && has_parent(&self.ui.nav, self.shown.phone_tabs);
             if shell::kit::back_swipe(ui.ctx(), egui::Id::unique("rede-phone-swipe-back"), page.response.rect, parent) {
                 self.actions.push(Action::Back);
             }
@@ -360,33 +360,32 @@ impl RedeApp {
     /// pointer, as a swipe back is; a column scrolled from its top keeps
     /// the drag for its scroll.
     fn pull_down(&mut self, ctx: &egui::Context) {
-        let (pressed, released, origin, at) =
-            ctx.input(|i| (i.pointer.any_pressed(), i.pointer.any_released(), i.pointer.press_origin(), i.pointer.latest_pos()));
-        if pressed {
-            let screen = ctx.content_rect();
-            let bar = Rect::from_min_max(screen.min, pos2(screen.right(), screen.top() + super::BAR_H));
-            let grab = ctx.data(|d| d.get_temp::<Rect>(grab_id()));
-            let on = |o: &Pos2| grab.is_some_and(|g| g.contains(*o)) || (fills_screen(ctx) && bar.contains(*o));
-            self.phone.pull_from = origin.filter(|o| on(o) && !self.phone.player_scrolled && self.phone.slide.is_none());
-        }
-        let Some(from) = self.phone.pull_from else { return };
-        let travel = at.map_or(egui::Vec2::ZERO, |at| at - from);
-        // Up, or more sideways than down: a scroll or a swipe, not a pull.
-        if travel.y < -PULL_SLOP || (travel.x.abs() > PULL_SLOP && travel.x.abs() > travel.y) {
-            self.phone.pull_from = None;
+        if self.sheet.is_some() || self.ui.palette.is_some() || egui::Popup::is_any_open(ctx) || self.phone.slide.is_some() {
             self.phone.pull = 0.0;
             return;
         }
-        self.phone.pull = travel.y.max(0.0);
-        if released {
+        let screen = ctx.content_rect();
+        let bar = Rect::from_min_max(screen.min, pos2(screen.right(), screen.top() + super::BAR_H));
+        let grab = ctx.data(|d| d.get_temp::<Rect>(grab_id()));
+        let maximized = fills_screen(ctx);
+        let drag = shell::kit::primary_drag(
+            ctx,
+            egui::Id::unique("rede-phone-pull"),
+            |o| (maximized && bar.contains(o)) || (!self.phone.player_scrolled && grab.is_some_and(|g| g.contains(o))),
+            |d| d.y >= -PULL_SLOP && (d.x.abs() <= PULL_SLOP || d.x.abs() <= d.y),
+        );
+        let Some(drag) = drag else {
+            self.phone.pull = 0.0;
+            return;
+        };
+        self.phone.pull = drag.travel.y.max(0.0);
+        if drag.released {
             if self.phone.pull >= PULL_CLOSE {
                 self.actions.push(Action::Phone(PhoneAction::ClosePlayer));
             } else {
-                let (at, _) = self.phone.shown(ctx.input(|i| i.time));
                 let now = ctx.input(|i| i.time);
-                self.phone.slide(at, 1.0, now);
+                self.phone.slide(self.phone.shown(now).0, 1.0, now);
             }
-            self.phone.pull_from = None;
         }
     }
 }
@@ -1047,8 +1046,10 @@ mod tests {
     }
 
     fn lift(h: &mut Harness<'static, Option<RedeApp>>, at: egui::Pos2) {
-        h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() });
-        h.event(egui::Event::PointerGone);
+        h.input_mut().events.extend([
+            egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() },
+            egui::Event::PointerGone,
+        ]);
     }
 
     #[test]
@@ -1067,6 +1068,37 @@ mod tests {
         lift(&mut h, to);
         settle(&mut h);
         assert!(!state(&h).phone.player_open && previous(&h).is_none());
+    }
+
+    #[test]
+    fn a_cancelled_pull_cannot_close_the_player_on_a_later_release() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = window_stepped(dir.path(), PHONE, FRAME, |app| {
+            playing(app, true);
+            app.phone.player_open = true;
+        });
+        let open = previous(&h).unwrap();
+        let to = pos2(180.0, 360.0);
+        press_and_drag(&mut h, pos2(180.0, 200.0), to);
+        h.remove_cursor();
+        h.step();
+        lift(&mut h, to);
+        settle(&mut h);
+        assert_eq!(previous(&h), Some(open));
+    }
+
+    #[test]
+    fn a_drag_in_the_speed_menu_does_not_pull_down_the_player() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = window_stepped(dir.path(), PHONE, FRAME, |app| {
+            playing(app, true);
+            app.phone.player_open = true;
+        });
+        h.get_by_label("Playback speed, 1.5×").click();
+        h.run_steps(4);
+        let start = h.get_by_label("0.8×").rect().center();
+        swipe(&mut h, start, start + vec2(0.0, PULL_CLOSE + 20.0));
+        assert!(state(&h).phone.player_open);
     }
 
     #[test]
