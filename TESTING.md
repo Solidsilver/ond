@@ -266,6 +266,9 @@ select AirPlay or another output in the system controls for now. Bookmarks
 - [ ] Open a series with a long name and a long book title in progress. Check that Resume fits and both columns stay inside the window. Open a book and check the centered cover and title.
 - [ ] Compare the keyboard opening in Search and when renaming a source. Check that the search hint and typed text line up with the icons, then tap a result.
 - [ ] In the Player, switch between artwork, Chapters, Bookmarks and Info. The scrubber and playback buttons should stay put. Scroll to another chapter and play it. Add a bookmark and check that the message leaves the controls accessible.
+- [ ] On Phosh, turn the phone on its side with a book playing: the tabs and the strip share one bar. Open the Player upright, then rotate both ways: it stays open, with the cover beside the controls on its side and nothing cut off. Open the chapters on its side and play one.
+- [ ] On Phosh, the title bar shows no close button beside Settings, in the library and in Settings. On a desktop, a floating window narrower than 640 still shows its window buttons; maximized, it shows none.
+- [ ] After the Flatpak is installed, Phosh's app drawer lists Rede with "Show only mobile-friendly apps" on, and GNOME Software shows it as adaptive.
 
 - [ ] Password sign-in works with a running, unlocked Secret Service keyring (GNOME Keyring or KWallet); quit and relaunch without signing in again.
 - [ ] Test the installed Linux archive and the Flatpak separately. Check that `gio mime x-scheme-handler/rede` lists `dev.solidsilver.rede.desktop`. On Phosh, check the browser prompt and app switching with touch.

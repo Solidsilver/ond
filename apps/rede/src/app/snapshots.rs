@@ -75,6 +75,7 @@ fn phone_window(theme: egui::Theme) -> Harness<'static, Option<RedeApp>> {
             |ui, app: &mut Option<RedeApp>| {
                 let Some(app) = app else { return };
                 whole_window(ui, |ui| if app.signing_in() { app.login_ui(ui) } else { app.main_ui(ui) });
+                shell::csd::overlay(ui.ctx(), Some(super::BAR_H));
             },
             None,
         );
@@ -1148,7 +1149,8 @@ fn scenes(h: &mut Harness<'_, Option<RedeApp>>, s: &Shooter) {
 /// The compact layout, at a phone's width: the places with the tabs and the
 /// now-playing strip, a book's page, the Player in the window (with its
 /// last-minute notice and the chapters sheet over it), and the same at the
-/// shortest window Rede opens. In its own window ([`phone_window`]), drawn
+/// shortest window Rede opens and on a phone turned on its side; then the
+/// window buttons on a maximized and a floating window. In its own window ([`phone_window`]), drawn
 /// as a phone draws it rather than as a Mac does.
 fn phone_scenes(s: &Shooter) {
     let mut h = phone_window(if s.theme == "dark" { egui::Theme::Dark } else { egui::Theme::Light });
@@ -1175,7 +1177,7 @@ fn phone_scenes(s: &Shooter) {
         if let Some(timer) = timer {
             sleep(&mut app, timer);
         }
-        app.phone.player = true;
+        app.phone.player_open = true;
         app.ui.panel.sheet = chapters;
         app
     };
@@ -1186,7 +1188,39 @@ fn phone_scenes(s: &Shooter) {
         scene(h, &format!("phone-player{suffix}"), &|| player(None, false));
         scene(h, &format!("phone-player-chapters{suffix}"), &|| player(None, true));
     }
+    // On its side: the tabs and the strip on one bar, and the Player with
+    // the cover (or the chapters) beside its controls.
+    for (size, suffix) in [([720.0, 330.0], ""), ([760.0, 300.0], "-short")] {
+        h.set_size(egui::vec2(size[0], size[1]));
+        scene(h, &format!("phone-landscape-library-playing{suffix}"), &|| at(Route::Library, true));
+        scene(h, &format!("phone-landscape-player{suffix}"), &|| player(None, false));
+        scene(h, &format!("phone-landscape-player-chapters{suffix}"), &|| player(None, true));
+    }
+    h.set_size(egui::vec2(720.0, 330.0));
+    scene(h, "phone-landscape-player-notice", &|| player(Some(Sleep::Ending), false));
+    // Our own window buttons (Linux): none on a maximized phone window, as
+    // Phosh has it, and the desktop's on a narrow floating one.
     h.set_size(egui::vec2(360.0, 720.0));
+    shell::csd::preview(&ctx, true);
+    shell::csd::set_window(&ctx, true, true);
+    shell::chrome::preview_unfolded(&ctx, true);
+    for (maximized, name) in [(true, "phone-maximized"), (false, "phone-floating")] {
+        let viewport = h.input_mut().viewports.entry(egui::ViewportId::ROOT).or_default();
+        viewport.fullscreen = Some(false);
+        viewport.maximized = Some(maximized);
+        scene(h, name, &|| at(Route::Library, true));
+        scene(h, &format!("{name}-settings"), &|| {
+            let mut app = at(Route::Home, true);
+            app.apply(Action::Settings(super::settings_page::SettingsAction::Menu));
+            app
+        });
+    }
+    shell::csd::preview(&ctx, false);
+    shell::csd::set_window(&ctx, false, false);
+    shell::chrome::preview_unfolded(&ctx, false);
+    let viewport = h.input_mut().viewports.entry(egui::ViewportId::ROOT).or_default();
+    viewport.fullscreen = Some(true);
+    viewport.maximized = None;
     scene(h, "phone-home", &|| at(Route::Home, true));
     scene(h, "phone-series", &|| at(Route::AllSeries, true));
     scene(h, "phone-series-detail", &|| at(Route::Series("Hainish".into()), false));

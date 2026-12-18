@@ -1,8 +1,9 @@
-//! The compact layout: the full window at a phone's width, made for a thumb.
+//! The compact layout: the full window at a phone's size, made for a thumb.
 //!
-//! Below the narrowest window the desktop layout was built for
-//! ([`crate::MIN_SIZE`]), the title bar's player, the sidebar and the
-//! breadcrumb don't fit. The full window keeps its pages but rearranges what
+//! Narrower or shorter than the smallest window the desktop layout was built
+//! for ([`crate::MIN_SIZE`]), the title bar's player, the sidebar and the
+//! breadcrumb don't fit: a phone held upright is too narrow, and turned on
+//! its side too short. The full window keeps its pages but rearranges what
 //! surrounds them, as a phone app would:
 //!
 //! - a slim top bar with Back (or, over the Player, a chevron that puts it
@@ -18,9 +19,19 @@
 //! do and a narrow desktop window shouldn't. [`Action::Mode`] asking for the
 //! Player opens this one instead, and Back, Escape or the chevron put it
 //! away. A swipe right from the page's left edge goes back, as phones do.
+//! The Player stays open while the window is briefly the desktop's size (a
+//! rotation, a resize); it just isn't drawn until the window is compact again.
 //!
-//! Wider than [`crate::MIN_SIZE`] nothing here draws, so the desktop layout
-//! is the same at every width it had before.
+//! A phone on its side ([`wide`]) has height to spare for nothing: the tabs
+//! and the strip share one bar, and the Player puts the cover beside its
+//! controls rather than over them.
+//!
+//! The window buttons stay off a maximized compact window (Phosh maximizes
+//! every window and closes apps from its overview); a floating narrow window
+//! keeps them.
+//!
+//! At [`crate::MIN_SIZE`] and larger nothing here draws, so the desktop
+//! layout is the same at every size it had before.
 
 use super::controls;
 use super::nav::Nav;
@@ -45,20 +56,40 @@ const EDGE: f32 = 16.0;
 const SWIPE: f32 = 72.0;
 const STRIP_COVER: f32 = 44.0;
 const STRIP_PLAY: f32 = 40.0;
+/// A compact window at least this wide, and wider than tall, is a phone on
+/// its side: room for the tabs and the strip side by side.
+const WIDE_MIN: f32 = 600.0;
+/// Each tab's width when they share the bar with the strip.
+const WIDE_TAB_W: f32 = 64.0;
 
-/// Whether a full window `width` wide draws the compact layout.
-pub fn compact(width: f32) -> bool {
-    width < crate::MIN_SIZE[0]
+/// Whether a full window `size` big draws the compact layout.
+pub fn compact(size: egui::Vec2) -> bool {
+    size.x < crate::MIN_SIZE[0] || size.y < crate::MIN_SIZE[1]
+}
+
+/// Whether a compact window `size` big is laid out on its side.
+pub fn wide(size: egui::Vec2) -> bool {
+    size.x >= WIDE_MIN && size.x > size.y
 }
 
 #[derive(Debug, Default, Clone, Copy)]
 pub struct State {
     /// This frame draws the compact layout (set before anything is drawn).
     pub compact: bool,
-    /// The Player is up over the page.
-    pub player: bool,
+    /// ...laid out on its side (see [`wide`]).
+    pub wide: bool,
+    /// The Player is open: drawn over the page while the window is compact,
+    /// kept while it isn't.
+    pub player_open: bool,
     /// Where a press that may become a swipe back started.
     swipe_from: Option<Pos2>,
+}
+
+impl State {
+    /// The Player is up over the page this frame.
+    pub fn player(&self) -> bool {
+        self.compact && self.player_open
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,7 +106,7 @@ fn has_parent(nav: &Nav, tabs: crate::settings::PhoneTabs) -> bool {
 
 impl RedeApp {
     pub(super) fn apply_phone(&mut self, action: PhoneAction) {
-        self.phone.player = match action {
+        self.phone.player_open = match action {
             PhoneAction::OpenPlayer => self.phone.compact,
             PhoneAction::ClosePlayer => false,
         };
@@ -102,7 +133,7 @@ impl RedeApp {
         } else {
             (whole.left() + reserved(ui.ctx(), Side::Left)).max(full.left())
         };
-        let player = self.phone.player;
+        let player = self.phone.player();
         let chapters = self.panel_shown();
         let mut view = self.view();
         ui.scope_builder(UiBuilder::new().max_rect(full).layout(Layout::left_to_right(Align::Center)), |ui| view.phone_bar(ui, player, chapters));
@@ -113,7 +144,7 @@ impl RedeApp {
     /// and the chapters sheet.
     pub(super) fn phone_body(&mut self, ui: &mut Ui) -> Rect {
         let t = Tokens::of(ui);
-        if self.phone.player {
+        if self.phone.player() {
             if self.sheet.is_none()
                 && self.ui.palette.is_none()
                 && !self.ui.panel.sheet
@@ -121,7 +152,10 @@ impl RedeApp {
             {
                 self.actions.push(Action::Phone(PhoneAction::ClosePlayer));
             }
-            let margin = egui::Margin { left: MARGIN_X, right: MARGIN_X, top: 8, bottom: 16 };
+            // On its side the window is short: the column fits only if the
+            // margins give it what they can.
+            let (top, bottom, min_h) = if self.phone.wide { (4, 8, super::player_view::WIDE_MIN_H) } else { (8, 16, super::player_view::LARGE_MIN_H) };
+            let margin = egui::Margin { left: MARGIN_X, right: MARGIN_X, top, bottom };
             return egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(t.bg).inner_margin(margin))
                 .show(ui, |ui| {
@@ -130,7 +164,7 @@ impl RedeApp {
                     // controls off: the window can't grow to fit it. The
                     // column is given its height, since the Player shares out
                     // what it has and a scroll area's is unbounded.
-                    let h = ui.available_height().max(super::player_view::LARGE_MIN_H);
+                    let h = ui.available_height().max(min_h);
                     egui::ScrollArea::vertical().id_salt("phone-player").auto_shrink([false; 2]).show(ui, |ui| {
                         let rect = Rect::from_min_size(ui.max_rect().min, vec2(ui.available_width(), h));
                         ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| self.view().large_player(ui));
@@ -139,12 +173,20 @@ impl RedeApp {
                 })
                 .inner;
         }
-        egui::Panel::bottom("phone-tabs")
-            .exact_size(TAB_H)
-            .resizable(false)
-            .frame(egui::Frame::new().fill(t.sidebar))
-            .show(ui, |ui| self.view().phone_tabs(ui));
-        if self.player.book.is_some() {
+        if self.phone.wide && self.player.book.is_some() {
+            egui::Panel::bottom("phone-tabs")
+                .exact_size(STRIP_H)
+                .resizable(false)
+                .frame(egui::Frame::new().fill(t.sidebar))
+                .show(ui, |ui| self.view().wide_bar(ui));
+        } else {
+            egui::Panel::bottom("phone-tabs")
+                .exact_size(TAB_H)
+                .resizable(false)
+                .frame(egui::Frame::new().fill(t.sidebar))
+                .show(ui, |ui| self.view().phone_tabs(ui));
+        }
+        if self.player.book.is_some() && !self.phone.wide {
             egui::Panel::bottom("phone-strip")
                 .exact_size(STRIP_H)
                 .resizable(false)
@@ -263,6 +305,8 @@ impl ViewCtx<'_> {
         let t = Tokens::of(ui);
         let full = ui.max_rect();
         ui.painter().hline(full.x_range(), full.top(), egui::Stroke::new(1.0, t.hairline));
+        // Centred in a bar taller than their own (beside the strip).
+        let drop = ((full.height() - TAB_H) / 2.0).max(0.0);
         let w = full.width() / self.phone_tabs.shown().count() as f32;
         let active = self.nav.place();
         for (i, place) in self.phone_tabs.shown().enumerate() {
@@ -279,12 +323,33 @@ impl ViewCtx<'_> {
             } else {
                 t.muted
             };
-            icons::paint(ui.painter(), Rect::from_center_size(pos2(rect.center().x, rect.top() + 20.0), vec2(20.0, 20.0)), icon, ink);
-            ui.painter().text(pos2(rect.center().x, rect.top() + 40.0), egui::Align2::CENTER_CENTER, name, FontId::proportional(11.0), ink);
+            icons::paint(ui.painter(), Rect::from_center_size(pos2(rect.center().x, rect.top() + drop + 20.0), vec2(20.0, 20.0)), icon, ink);
+            ui.painter().text(pos2(rect.center().x, rect.top() + drop + 40.0), egui::Align2::CENTER_CENTER, name, FontId::proportional(11.0), ink);
             if resp.clicked() && self.nav.current() != &route {
                 self.actions.push(Action::Go(route));
             }
         }
+    }
+
+    /// On its side, one bar: the tabs at their own width at the left and the
+    /// strip, on its own color, in the rest.
+    fn wide_bar(&mut self, ui: &mut Ui) {
+        let t = Tokens::of(ui);
+        let full = ui.max_rect();
+        let tabs_w = (WIDE_TAB_W * self.phone_tabs.shown().count() as f32).min(full.width() / 2.0).floor();
+        let tabs = Rect::from_min_max(full.min, pos2(full.left() + tabs_w, full.bottom()));
+        let strip = Rect::from_min_max(pos2(tabs.right(), full.top()), full.max);
+        ui.painter().rect_filled(strip, 0.0, t.panel);
+        ui.painter().vline(strip.left(), full.y_range(), egui::Stroke::new(1.0, t.hairline));
+        let mut left = ui.new_child(UiBuilder::new().id_salt("wide-tabs").max_rect(tabs));
+        left.set_clip_rect(tabs.intersect(ui.clip_rect()));
+        self.phone_tabs(&mut left);
+        // The strip's own margins, as its panel has them in portrait; its
+        // progress line runs the whole of it.
+        let inner = strip.shrink2(vec2(f32::from(MARGIN_X - 4), 0.0));
+        let mut right = ui.new_child(UiBuilder::new().id_salt("wide-strip").max_rect(inner));
+        right.set_clip_rect(strip.intersect(ui.clip_rect()));
+        self.phone_strip(&mut right);
     }
 
     /// The book loaded: where the chapter is as a line along the top, the
@@ -370,12 +435,134 @@ mod tests {
         h.state().as_ref().expect("the fixture app")
     }
 
+    /// A phone on its side, and a shorter one.
+    const SIDEWAYS: [f32; 2] = [720.0, 330.0];
+    const SIDEWAYS_SHORT: [f32; 2] = [760.0, 300.0];
+
     #[test]
-    fn the_compact_layout_takes_over_only_below_the_desktops_narrowest_window() {
-        assert!(compact(crate::COMPACT_MIN[0]));
-        assert!(compact(crate::MIN_SIZE[0] - 1.0));
-        assert!(!compact(crate::MIN_SIZE[0]));
-        assert!(!compact(FULL[0]));
+    fn the_compact_layout_takes_over_only_below_the_desktops_smallest_window() {
+        let (min, v) = (egui::Vec2::from(crate::MIN_SIZE), egui::vec2);
+        assert!(compact(egui::Vec2::from(crate::COMPACT_MIN)));
+        assert!(compact(min - v(1.0, 0.0)));
+        assert!(compact(min - v(0.0, 1.0)), "too short for the desktop layout");
+        assert!(compact(egui::Vec2::from(SIDEWAYS)) && compact(v(FULL[0], 300.0)));
+        assert!(!compact(min));
+        assert!(!compact(egui::Vec2::from(FULL)));
+        // On its side only when there's room for the tabs beside the strip:
+        // an upright phone with the keyboard up is wider than tall, but narrow.
+        assert!(wide(egui::Vec2::from(SIDEWAYS)) && wide(egui::Vec2::from(SIDEWAYS_SHORT)));
+        assert!(!wide(egui::Vec2::from(crate::COMPACT_MIN)) && !wide(egui::Vec2::from(PHONE)) && !wide(v(620.0, 700.0)));
+    }
+
+    #[test]
+    fn a_phone_on_its_side_has_the_tabs_and_the_strip_on_one_bar() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = window(dir.path(), SIDEWAYS, |app| playing(app, true));
+        assert!(state(&h).phone.compact && state(&h).phone.wide);
+        assert!(h.query_by_label_contains("Show chapters (").is_none(), "no desktop title bar");
+        let strip = h.get_by_label("Open the Player").rect();
+        let stats = h.get_by_role_and_label(Role::Tab, "Stats").rect();
+        assert!((strip.top() - stats.top()).abs() < 1.0 && stats.right() <= strip.left() + 1.0, "{stats:?} {strip:?}");
+        assert!((strip.bottom() - SIDEWAYS[1]).abs() < 1.0 && strip.height() >= STRIP_H - 1.0, "{strip:?}");
+        h.get_by_label("Back 15 seconds");
+        assert!(h.get_by_label("Play").rect().right() <= SIDEWAYS[0], "the strip's buttons inside the window");
+    }
+
+    #[test]
+    fn the_player_on_its_side_puts_the_cover_beside_its_controls_and_fits() {
+        for size in [SIDEWAYS, SIDEWAYS_SHORT] {
+            let dir = tempfile::tempdir().unwrap();
+            let h = window(dir.path(), size, |app| {
+                playing(app, true);
+                app.phone.player_open = true;
+            });
+            h.get_by_label("Close the Player");
+            let play = h.get_by_label("Play").rect();
+            assert!(play.center().x > size[0] / 2.0, "the controls beside the cover: {play:?}");
+            for control in
+                ["Play", &shell::keys::shown("Previous chapter (⇧←)"), &shell::keys::shown("Next chapter (⇧→)"), &shell::keys::shown("Add bookmark (⌘B)")]
+            {
+                let rect = h.get_by_label(control).rect();
+                assert!(rect.top() >= super::super::BAR_H && rect.bottom() <= size[1] && rect.right() <= size[0], "{size:?} {control}: {rect:?}");
+            }
+            let prev = h.get_by_label(&shell::keys::shown("Previous chapter (⇧←)")).rect();
+            let next = h.get_by_label(&shell::keys::shown("Next chapter (⇧→)")).rect();
+            assert!(next.right() - prev.left() < 420.0, "a column, not the window's width: {prev:?} {next:?}");
+        }
+    }
+
+    #[test]
+    fn the_chapters_on_its_side_take_the_covers_place_beside_the_controls() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = window(dir.path(), SIDEWAYS, |app| {
+            playing(app, true);
+            app.phone.player_open = true;
+            app.ui.panel.sheet = true;
+        });
+        let row = h.get_by_label_contains(", playing").rect();
+        let play = h.get_by_label("Play").rect();
+        assert!(row.right() < play.left() && row.height() >= super::super::panel::TOUCH_ROW_H - 0.5, "{row:?} {play:?}");
+        assert!(play.bottom() <= SIDEWAYS[1]);
+    }
+
+    #[test]
+    fn turning_the_phone_or_widening_the_window_keeps_the_player_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = window(dir.path(), PHONE, |app| playing(app, true));
+        h.get_by_label("Open the Player").click();
+        h.run_steps(3);
+        h.set_size(egui::Vec2::from(SIDEWAYS));
+        h.run_steps(3);
+        h.get_by_label("Close the Player");
+        // A frame or two at the desktop's size: the desktop layout, without
+        // the Player over it, and Back is the desktop's own.
+        h.set_size(egui::vec2(crate::MIN_SIZE[0], 560.0));
+        h.run_steps(3);
+        assert!(!state(&h).phone.compact && h.query_by_label("Close the Player").is_none());
+        h.get_by_label_contains("Show chapters (");
+        h.set_size(egui::Vec2::from(PHONE));
+        h.run_steps(3);
+        h.get_by_label("Close the Player");
+    }
+
+    /// A Linux window with our own window buttons, `maximized` or floating.
+    fn linux_window(dir: &Path, size: [f32; 2], maximized: bool) -> Harness<'static, Option<RedeApp>> {
+        let mut h = Harness::builder().with_size(egui::vec2(size[0], size[1])).with_os(egui::os::OperatingSystem::Nix).build_ui_state(
+            |ui, app: &mut Option<RedeApp>| {
+                if let Some(app) = app {
+                    whole_window(ui, |ui| app.main_ui(ui));
+                }
+                shell::csd::overlay(ui.ctx(), Some(super::super::BAR_H));
+            },
+            None,
+        );
+        shell::csd::preview(&h.ctx, true);
+        shell::csd::set_window(&h.ctx, true, true);
+        shell::chrome::preview_unfolded(&h.ctx, true);
+        h.input_mut().viewports.entry(egui::ViewportId::ROOT).or_default().maximized = Some(maximized);
+        let app = app(&h.ctx.clone(), dir, BOOKS.len());
+        *h.state_mut() = Some(app);
+        h.run_steps(3);
+        h
+    }
+
+    #[test]
+    fn a_maximized_phone_window_has_no_window_buttons_and_a_floating_one_keeps_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = linux_window(dir.path(), PHONE, true);
+        assert!(h.query_by_role_and_label(Role::Button, "Close").is_none());
+        let settings = h.get_by_role_and_label(Role::Button, "Settings").rect();
+        assert!(settings.right() >= PHONE[0] - 8.0, "the gear keeps the corner: {settings:?}");
+        // Settings' own bar, too.
+        h.get_by_role_and_label(Role::Button, "Settings").click();
+        h.run_steps(3);
+        h.get_by_label("Close Settings");
+        assert!(h.query_by_role_and_label(Role::Button, "Close").is_none());
+        drop(h);
+        let h = linux_window(dir.path(), PHONE, false);
+        let close = h.get_by_role_and_label(Role::Button, "Close").rect();
+        let settings = h.get_by_role_and_label(Role::Button, "Settings").rect();
+        assert!(settings.right() <= close.left(), "{settings:?} {close:?}");
     }
 
     #[test]
@@ -499,7 +686,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut h = window(dir.path(), crate::COMPACT_MIN, |app| {
             playing(app, true);
-            app.phone.player = true;
+            app.phone.player_open = true;
         });
         let bookmark = &shell::keys::shown("Add bookmark (⌘B)");
         h.get_by_label(bookmark).scroll_to_me();
@@ -525,24 +712,24 @@ mod tests {
         h.get_by_label("Play");
         h.get_by_label("Open the Player").click();
         h.run_steps(3);
-        assert!(state(&h).phone.player);
+        assert!(state(&h).phone.player_open);
         assert_eq!(state(&h).mode, crate::window::Mode::Full, "the window keeps its size");
         h.get_by_label(&shell::keys::shown("Previous chapter (⇧←)"));
         h.get_by_label(&shell::keys::shown("Add bookmark (⌘B)"));
         h.get_by_label("Close the Player").click();
         h.run_steps(2);
-        assert!(!state(&h).phone.player);
+        assert!(!state(&h).phone.player_open);
         // The desktop's Player shortcut opens this Player too, and Escape
         // puts it away.
         if let Some(app) = h.state_mut() {
             app.apply(Action::Mode(crate::window::Mode::Player));
         }
         h.run_steps(2);
-        assert!(state(&h).phone.player);
+        assert!(state(&h).phone.player_open);
         assert_eq!(state(&h).mode, crate::window::Mode::Full);
         h.key_press(egui::Key::Escape);
         h.run_steps(2);
-        assert!(!state(&h).phone.player);
+        assert!(!state(&h).phone.player_open);
     }
 
     #[test]
@@ -551,7 +738,7 @@ mod tests {
         let mut h = window(dir.path(), PHONE, |app| playing(app, true));
         h.get_by_label("Play").click();
         h.run_steps(2);
-        assert!(!state(&h).phone.player);
+        assert!(!state(&h).phone.player_open);
     }
 
     #[test]

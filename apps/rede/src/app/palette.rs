@@ -107,10 +107,10 @@ const TEXT: kit::PaletteText = kit::PaletteText {
 /// The compact layout's: a placeholder that fits a phone, and no keys.
 const TOUCH_TEXT: kit::PaletteText = kit::PaletteText { placeholder: "Search books, people and series", footer: "", no_matches: "No books match" };
 
-/// How the palette is laid out in a full window `width` wide: the whole
+/// How the palette is laid out in a full window `size` big: the whole
 /// window wherever the compact layout is drawn.
-fn layout(width: f32) -> kit::PaletteLayout {
-    if super::phone::compact(width) { kit::PaletteLayout::Full } else { kit::PaletteLayout::Sheet }
+fn layout(size: egui::Vec2) -> kit::PaletteLayout {
+    if super::phone::compact(size) { kit::PaletteLayout::Full } else { kit::PaletteLayout::Sheet }
 }
 
 impl RedeApp {
@@ -157,7 +157,7 @@ impl ViewCtx<'_> {
                 state.selected = first.unwrap_or(0);
             }
         }
-        let layout = layout(ctx.content_rect().width());
+        let layout = layout(ctx.content_rect().size());
         let text = if layout == kit::PaletteLayout::Full { &TOUCH_TEXT } else { &TEXT };
         let out = kit::palette_in(ctx, "rede-palette", text, state, &mut rows, layout);
         if let Some((_, play)) = out.clicked {
@@ -350,10 +350,12 @@ mod tests {
 
     #[test]
     fn the_palette_fills_a_phone_window_and_only_there() {
-        assert_eq!(layout(PHONE[0]), kit::PaletteLayout::Full);
-        assert_eq!(layout(crate::MIN_SIZE[0] - 1.0), kit::PaletteLayout::Full);
-        assert_eq!(layout(crate::MIN_SIZE[0]), kit::PaletteLayout::Sheet);
-        assert_eq!(layout(FULL[0]), kit::PaletteLayout::Sheet);
+        let min = egui::Vec2::from(crate::MIN_SIZE);
+        assert_eq!(layout(egui::Vec2::from(PHONE)), kit::PaletteLayout::Full);
+        assert_eq!(layout(min - egui::vec2(1.0, 0.0)), kit::PaletteLayout::Full);
+        assert_eq!(layout(egui::vec2(720.0, 330.0)), kit::PaletteLayout::Full, "a phone on its side");
+        assert_eq!(layout(min), kit::PaletteLayout::Sheet);
+        assert_eq!(layout(egui::Vec2::from(FULL)), kit::PaletteLayout::Sheet);
     }
 
     #[test]

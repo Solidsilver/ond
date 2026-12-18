@@ -57,9 +57,36 @@ const COVER_MIN: f32 = 120.0;
 const INLINE_HEADER_H: f32 = 48.0;
 const INLINE_GAP: f32 = 12.0;
 const INLINE_LIST_MIN: f32 = shell::kit::SEGMENTED_TOUCH_H + 6.0 + 16.0 + 8.0 + 3.0 * super::panel::TOUCH_ROW_H;
-/// Everything from the scrubber down, without a sleep notice: the same
-/// whatever is drawn above it.
-const CONTROLS_H: f32 = SCRUB_GAP + SCRUB_H + TIMES_GAP + TIMES_H + BOOK_LEFT_H + TRANSPORT_GAP + TRANSPORT_H + CONTROLS_GAP + Pill::ROOM.height;
+/// The gaps down the controls, from the scrubber to the pills.
+#[derive(Debug, Clone, Copy)]
+struct Gaps {
+    scrub: f32,
+    transport: f32,
+    controls: f32,
+}
+
+impl Gaps {
+    /// Everything from the scrubber down, without a sleep notice: the same
+    /// whatever is drawn above it.
+    const fn height(self) -> f32 {
+        self.scrub + SCRUB_H + TIMES_GAP + TIMES_H + BOOK_LEFT_H + self.transport + TRANSPORT_H + self.controls + Pill::ROOM.height
+    }
+}
+
+const TALL: Gaps = Gaps { scrub: SCRUB_GAP, transport: TRANSPORT_GAP, controls: CONTROLS_GAP };
+const CONTROLS_H: f32 = TALL.height();
+/// A phone on its side: the cover beside a column of the book, its chapter
+/// and the controls, tightened so a phone's height (about 300 points
+/// under the bar) holds it all without scrolling. The column keeps to a
+/// width the transport and pills need, and no wider.
+const WIDE: Gaps = Gaps { scrub: 8.0, transport: 10.0, controls: 10.0 };
+const WIDE_TITLE_SIZE: f32 = 20.0;
+const WIDE_CHAPTER_SIZE: f32 = 15.0;
+const WIDE_COLUMN_MIN: f32 = 320.0;
+const WIDE_COLUMN_MAX: f32 = 420.0;
+const WIDE_GAP: f32 = 28.0;
+/// The least height the wide Player fits in before it scrolls.
+pub(super) const WIDE_MIN_H: f32 = WIDE_TITLE_SIZE * 1.25 + TITLE_GAP + WIDE_CHAPTER_SIZE * 1.25 + WIDE.height();
 /// The least the cover's place gets: the smallest cover with the title and
 /// chapter at their usual one line each, or the chapters in its stead.
 const COVER_BLOCK_MIN: f32 = COVER_MIN + COVER_GAP + TITLE_SIZE * 1.25 + TITLE_GAP + CHAPTER_SIZE * 1.25;
@@ -122,8 +149,12 @@ impl ViewCtx<'_> {
             return;
         };
         let full = ui.available_rect_before_wrap();
-        let notice = self.sleep_notice_height(ui, full.width()).map_or(0.0, |h| h + NOTICE_GAP);
         let chapter_name = book.timeline.chapter(self.player.position).map(|i| book.timeline.chapters[i].title.as_str()).unwrap_or("Audiobook");
+        if self.phone.compact && self.phone.wide {
+            self.wide_player(ui, &t, full, chapter_name);
+            return;
+        }
+        let notice = self.sleep_notice_height(ui, full.width()).map_or(0.0, |h| h + NOTICE_GAP);
         let rest = CONTROLS_H + notice;
         ui.spacing_mut().item_spacing.y = 0.0;
         if self.phone.compact {
@@ -143,15 +174,78 @@ impl ViewCtx<'_> {
         } else {
             self.cover_block(ui, &t, full.height() - rest, chapter_name);
         }
-        ui.add_space(SCRUB_GAP);
+        self.player_controls(ui, &t, TALL, chapter_name);
+        if notice > 0.0 {
+            let within = Rect::from_min_max(full.min, pos2(full.right(), full.bottom() + f32::from(PLAYER_MARGIN_BOTTOM) - 2.0));
+            self.sleep_notice(ui, within);
+        }
+    }
+
+    /// The compact Player on its side: the cover (or, open, the chapters)
+    /// at the left, and beside it a column with the book and chapter over
+    /// the controls, centred down the window. Without the chapters the two
+    /// sit together in the middle of a wide window. The sleep timer's last
+    /// minute shows over the foot of the cover's side.
+    fn wide_player(&mut self, ui: &mut Ui, t: &Tokens, full: Rect, chapter_name: &str) {
+        let player = self.player;
+        let Some(book) = &player.book else { return };
+        ui.allocate_exact_size(full.size(), Sense::hover());
+        let col_w = (full.width() / 2.0).clamp(WIDE_COLUMN_MIN, WIDE_COLUMN_MAX).min(full.width()).floor();
+        let room = (full.width() - col_w - WIDE_GAP).max(0.0);
+        let chapters = self.chapters_inline();
+        let (left, column) = if chapters {
+            let left = Rect::from_min_size(full.min, vec2(room, full.height()));
+            (left, Rect::from_min_max(pos2(full.right() - col_w, full.top()), full.max))
+        } else {
+            let side = room.min(full.height()).floor();
+            let x = full.left() + ((full.width() - side - WIDE_GAP - col_w) / 2.0).max(0.0).floor();
+            let cover = Rect::from_min_size(pos2(x, full.center().y - side / 2.0), vec2(side, side));
+            (cover, Rect::from_min_size(pos2(cover.right() + WIDE_GAP, full.top()), vec2(col_w, full.height())))
+        };
+        if chapters {
+            // Esc puts the chapters away before it puts the Player away.
+            if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+                self.actions.push(Action::Panel(super::panel::PanelAction::CloseSheet));
+            }
+            let mut list = ui.new_child(UiBuilder::new().id_salt("inline-chapters").max_rect(left).layout(Layout::top_down(Align::Min)));
+            list.set_clip_rect(left.intersect(ui.clip_rect()));
+            self.panel(&mut list);
+        } else if left.width() >= COVER_MIN {
+            self.paint_cover(ui, left, egui::Align2::CENTER_CENTER);
+        }
+
+        let mut col = ui.new_child(UiBuilder::new().id_salt("wide-column").max_rect(column).layout(Layout::top_down(Align::Min)));
+        col.spacing_mut().item_spacing.y = 0.0;
+        let title = crate::widgets::elide(&col, &book.item.summary.title, FontId::new(WIDE_TITLE_SIZE, semibold()), t.text, col_w);
+        let chapter = crate::widgets::elide(&col, chapter_name, FontId::proportional(WIDE_CHAPTER_SIZE), t.muted, col_w);
+        let height = title.size().y + TITLE_GAP + chapter.size().y + WIDE.height();
+        col.add_space(((column.height() - height) / 2.0).max(0.0).floor());
+        col.vertical_centered(|ui| {
+            ui.add(egui::Label::new(title).selectable(false));
+            ui.add_space(TITLE_GAP);
+            ui.add(egui::Label::new(chapter).selectable(false));
+        });
+        self.player_controls(&mut col, t, WIDE, chapter_name);
+        // The column has no height to spare for the last-minute notice: it
+        // floats over the foot of the cover's side instead.
+        self.sleep_notice(ui, Rect::from_x_y_ranges(left.x_range(), full.y_range()));
+    }
+
+    /// The scrubber over the book's line, the times, the transport and the
+    /// pills, down the width of `ui`, with `gaps` between them.
+    fn player_controls(&mut self, ui: &mut Ui, t: &Tokens, gaps: Gaps, chapter_name: &str) {
+        let player = self.player;
+        let Some(book) = &player.book else { return };
+        let width = ui.available_width();
+        ui.add_space(gaps.scrub);
 
         let at = self.player.position;
         let (start, end) = book.timeline.chapter_range(at);
-        let (shown, seek) = controls::scrubber(ui, at, start, end, &t);
+        let (shown, seek) = controls::scrubber(ui, at, start, end, t);
         if let Some(at) = seek {
             self.actions.push(Action::Playback(Control::Seek(at)));
         }
-        controls::book_line(ui, &book.timeline, shown, &t);
+        controls::book_line(ui, &book.timeline, shown, t);
         ui.add_space(TIMES_GAP);
 
         // The chapter's times at the scrubber's ends, in the capsule's words;
@@ -159,24 +253,20 @@ impl ViewCtx<'_> {
         let (chapter_left, book_left) = book.timeline.remaining(shown, self.player.speed);
         let elapsed = crate::fmt::clock((shown - start).max(0.0));
         let left = format!("{} left", crate::fmt::clock(chapter_left));
-        let (row, resp) = ui.allocate_exact_size(vec2(full.width(), TIMES_H), Sense::hover());
+        let (row, resp) = ui.allocate_exact_size(vec2(width, TIMES_H), Sense::hover());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{chapter_name}, {elapsed} in, {left}")));
         let font = FontId::proportional(TIMES_SIZE);
         ui.painter().text(row.left_center(), egui::Align2::LEFT_CENTER, elapsed, font.clone(), t.muted);
         ui.painter().text(row.right_center(), egui::Align2::RIGHT_CENTER, left, font, t.muted);
         let book_text = book_left_line(book_left, self.player.speed);
-        let (row, resp) = ui.allocate_exact_size(vec2(full.width(), BOOK_LEFT_H), Sense::hover());
+        let (row, resp) = ui.allocate_exact_size(vec2(width, BOOK_LEFT_H), Sense::hover());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &book_text));
         ui.painter().text(row.center(), egui::Align2::CENTER_CENTER, &book_text, FontId::proportional(BOOK_LEFT_SIZE), t.muted.gamma_multiply(0.85));
 
-        ui.add_space(TRANSPORT_GAP);
-        self.large_transport(ui, &t);
-        ui.add_space(CONTROLS_GAP);
-        self.room_controls(ui, &t);
-        if notice > 0.0 {
-            let within = Rect::from_min_max(full.min, pos2(full.right(), full.bottom() + f32::from(PLAYER_MARGIN_BOTTOM) - 2.0));
-            self.sleep_notice(ui, within);
-        }
+        ui.add_space(gaps.transport);
+        self.large_transport(ui, t);
+        ui.add_space(gaps.controls);
+        self.room_controls(ui, t);
     }
 
     /// The cover as large as `height` allows over the book and chapter,
@@ -195,22 +285,30 @@ impl ViewCtx<'_> {
 
         ui.vertical_centered(|ui| {
             let (bounds, _) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
-            // The cover at its own shape, on the square's foot so it stays by
-            // the title: no backdrop around a cover that isn't square.
-            let cover = self.art.fitted(bounds, book.item.summary.cover.as_deref(), egui::Align2::CENTER_BOTTOM);
-            let shadow = egui::Shadow {
-                offset: [0, (side / 40.0) as i8],
-                blur: (side / 14.0).min(28.0) as u8,
-                spread: 0,
-                color: Color32::from_black_alpha(if ui.visuals().dark_mode { 110 } else { 46 }),
-            };
-            ui.painter().add(shadow.as_shape(cover, 8));
-            self.art.paint(ui, cover, book.item.summary.cover.as_deref(), 8, &super::library::stand_in(&book.item.summary));
+            // On the square's foot so it stays by the title.
+            self.paint_cover(ui, bounds, egui::Align2::CENTER_BOTTOM);
             ui.add_space(COVER_GAP);
             ui.add(egui::Label::new(title).selectable(false));
             ui.add_space(TITLE_GAP);
             ui.add(egui::Label::new(chapter).selectable(false));
         });
+    }
+
+    /// The cover at its own shape within the square `bounds`, placed by
+    /// `align`, with its shadow: no backdrop around a cover that isn't square.
+    fn paint_cover(&mut self, ui: &Ui, bounds: Rect, align: egui::Align2) {
+        let player = self.player;
+        let Some(book) = &player.book else { return };
+        let side = bounds.width();
+        let cover = self.art.fitted(bounds, book.item.summary.cover.as_deref(), align);
+        let shadow = egui::Shadow {
+            offset: [0, (side / 40.0) as i8],
+            blur: (side / 14.0).min(28.0) as u8,
+            spread: 0,
+            color: Color32::from_black_alpha(if ui.visuals().dark_mode { 110 } else { 46 }),
+        };
+        ui.painter().add(shadow.as_shape(cover, 8));
+        self.art.paint(ui, cover, book.item.summary.cover.as_deref(), 8, &super::library::stand_in(&book.item.summary));
     }
 
     /// The compact layout's Player with its chapters open: the cover gives
@@ -410,7 +508,7 @@ mod tests {
         );
         let mut app = app(&h.ctx.clone(), dir, BOOKS.len());
         playing(&mut app, true);
-        app.phone.player = true;
+        app.phone.player_open = true;
         *h.state_mut() = Some(app);
         h.run_steps(3);
         h
@@ -459,7 +557,7 @@ mod tests {
         let mut app = app(&h.ctx.clone(), dir.path(), BOOKS.len());
         playing(&mut app, true);
         app.phone.compact = true;
-        app.phone.player = true;
+        app.phone.player_open = true;
         app.ui.panel.narrow = true;
         app.ui.panel.sheet = true;
         *h.state_mut() = Some(app);
@@ -490,11 +588,11 @@ mod tests {
         open_chapters(&mut h);
         h.key_press(egui::Key::Escape);
         h.run_steps(3);
-        assert!(state(&h).phone.player && !state(&h).ui.panel.sheet);
+        assert!(state(&h).phone.player_open && !state(&h).ui.panel.sheet);
         open_chapters(&mut h);
         h.get_by_label("Close the Player").click();
         h.run_steps(3);
-        assert!(!state(&h).phone.player && !state(&h).ui.panel.sheet, "no chapters sheet left over the page");
+        assert!(!state(&h).phone.player_open && !state(&h).ui.panel.sheet, "no chapters sheet left over the page");
     }
 
     #[test]

@@ -566,9 +566,9 @@ impl RedeApp {
     fn apply(&mut self, action: Action) {
         // The compact Player draws its chapters in its own column; put away
         // with it, they mustn't stay open as a sheet over the page.
-        let compact_player = self.phone.player;
+        let compact_player = self.phone.player_open;
         self.apply_one(action);
-        if compact_player && !self.phone.player {
+        if compact_player && !self.phone.player_open {
             self.ui.panel.sheet = false;
         }
     }
@@ -583,12 +583,12 @@ impl RedeApp {
                 self.go(Route::Server(server::Section::Overview));
             }
             Action::Go(route) => {
-                self.phone.player = false;
+                self.phone.player_open = false;
                 self.go(route);
             }
             // In the compact layout Back puts its Player away first, as a
             // phone's back gesture would.
-            Action::Back if self.phone.player => self.apply_phone(phone::PhoneAction::ClosePlayer),
+            Action::Back if self.phone.player() => self.apply_phone(phone::PhoneAction::ClosePlayer),
             Action::Back => self.back(),
             Action::Forward => self.travel(Nav::forward),
             Action::BackBy(steps) => self.travel(|nav| nav.back_by(steps)),
@@ -668,7 +668,7 @@ impl RedeApp {
             // The compact layout keeps the window's size: its Player is drawn
             // in the window instead.
             Action::Mode(crate::window::Mode::Player) if self.phone.compact => self.apply_phone(phone::PhoneAction::OpenPlayer),
-            Action::Mode(crate::window::Mode::Full) if self.phone.player => self.apply_phone(phone::PhoneAction::ClosePlayer),
+            Action::Mode(crate::window::Mode::Full) if self.phone.player() => self.apply_phone(phone::PhoneAction::ClosePlayer),
             Action::Mode(mode) => self.set_mode(mode),
             Action::Shortcuts => {
                 self.ui.palette = None;
@@ -931,11 +931,11 @@ impl RedeApp {
     fn toasts_ui(&mut self, ui: &egui::Ui, within: egui::Rect) {
         self.sync_reconcile_toast();
         let mut within = within;
-        let player = self.mode == crate::window::Mode::Player || self.phone.player;
+        let player = self.mode == crate::window::Mode::Player || self.phone.player();
         match self.mode {
             crate::window::Mode::Mini => within.max.y -= player_view::MINI_PANEL_H - 8.0,
             crate::window::Mode::Player => within.max.y = within.top() + BAR_H + 150.0,
-            crate::window::Mode::Full if self.phone.player => within.max.y = within.top() + PHONE_TOASTS_H,
+            crate::window::Mode::Full if self.phone.player() => within.max.y = within.top() + PHONE_TOASTS_H,
             crate::window::Mode::Full => {}
         }
         if !player && let Some(h) = self.view().sleep_notice_height(ui, within.width()) {
@@ -971,15 +971,23 @@ impl RedeApp {
         // before the title bar, whose toggle says which.
         // The window's own width: what decides the columns, wherever the
         // root ui starts (the test harness draws inside a margin).
-        let width = ui.ctx().content_rect().width();
+        let size = ui.ctx().content_rect().size();
+        let width = size.x;
+        // The compact layout's Player outlives a frame or two at the
+        // desktop's size (a rotation, a resize), but not leaving the window.
+        self.phone.compact = self.mode == crate::window::Mode::Full && phone::compact(size);
+        self.phone.wide = self.phone.compact && phone::wide(size);
+        if self.mode != crate::window::Mode::Full {
+            self.phone.player_open = false;
+        }
+        if self.phone.compact {
+            shell::csd::hide_when_maximized(ui.ctx());
+        }
         let sidebar = sidebar::plan(width, self.shown.sidebar_collapsed);
-        self.ui.panel.narrow = !panel::docks(width - sidebar.unwrap_or(sidebar::RAIL_W));
+        // The compact layout has no docked column, however wide it is.
+        self.ui.panel.narrow = self.phone.compact || !panel::docks(width - sidebar.unwrap_or(sidebar::RAIL_W));
         if !self.ui.panel.narrow {
             self.ui.panel.sheet = false;
-        }
-        self.phone.compact = self.mode == crate::window::Mode::Full && phone::compact(width);
-        if !self.phone.compact {
-            self.phone.player = false;
         }
         // The keyboard can resize the window repeatedly. Avoid laying out
         // the library and requesting covers behind a full-screen page.

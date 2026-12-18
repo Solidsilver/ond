@@ -144,7 +144,7 @@ impl RedeApp {
         if !self.ui.panel.narrow || !self.ui.panel.sheet {
             return;
         }
-        if self.phone.compact && self.phone.player {
+        if self.phone.player() {
             self.ui.panel.reveal = false;
             return;
         }
@@ -184,7 +184,7 @@ impl ViewCtx<'_> {
 
     /// The compact layout's Player shows the column in its cover's place.
     pub(super) fn chapters_inline(&self) -> bool {
-        self.phone.compact && self.phone.player && self.panel.narrow && self.panel.sheet
+        self.phone.player() && self.panel.narrow && self.panel.sheet
     }
 
     /// The switch, then the tab it's on.
