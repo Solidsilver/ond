@@ -8,6 +8,11 @@ use egui::{Key, Modifiers};
 
 impl RedeApp {
     pub(super) fn window_keys(&mut self, ctx: &egui::Context) {
+        // The compact Player, its chapters and Settings all take Escape
+        // before drawing their menus. Give the topmost menu first refusal.
+        if self.phone.compact && egui::Popup::is_any_open(ctx) && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            egui::Popup::close_all(ctx);
+        }
         let typing = ctx.egui_wants_keyboard_input();
         let mode = ctx.input_mut(|i| {
             let shift = Modifiers::COMMAND | Modifiers::SHIFT;

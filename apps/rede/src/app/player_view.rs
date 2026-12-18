@@ -610,6 +610,25 @@ mod tests {
     }
 
     #[test]
+    fn escape_closes_the_speed_menu_before_the_player_or_its_chapters() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = phone_player(dir.path(), [360.0, 730.0]);
+        for chapters in [false, true] {
+            if chapters {
+                open_chapters(&mut h);
+            }
+            h.get_by_label("Playback speed, 1.5×").click();
+            h.run_steps(3);
+            h.get_by_label("Slower");
+            h.key_press(egui::Key::Escape);
+            h.run_steps(3);
+            assert!(h.query_by_label("Slower").is_none());
+            assert!(state(&h).phone.player_open);
+            assert_eq!(state(&h).ui.panel.sheet, chapters);
+        }
+    }
+
+    #[test]
     fn escape_puts_the_chapters_away_before_the_player_and_closing_the_player_leaves_no_sheet() {
         let dir = tempfile::tempdir().unwrap();
         let mut h = phone_player(dir.path(), [360.0, 730.0]);
