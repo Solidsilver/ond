@@ -1,5 +1,6 @@
 //! Controls that set a value: the segmented pill ([`segmented`],
-//! [`segmented_wide`], [`choice`], [`choice_touch`] at a thumb's size, and
+//! [`segmented_wide`], [`choice`], [`choice_touch`] and
+//! [`segmented_wide_touch`] at a thumb's size, and
 //! [`icon_choice`] for icons), the [`thin_slider`]
 //! (and [`step_slider`], a whole number on one beside its [`readout`]), the [`switch`], the
 //! [`stepper`] and its [`step_button`], the [`choice_chip`], the
@@ -18,7 +19,7 @@ use egui::{Color32, FontId, Rect, Response, Sense, Ui, vec2};
 pub fn segmented(ui: &mut Ui, options: &[&str], selected: usize) -> Option<usize> {
     let font = FontId::proportional(12.0);
     let natural: Vec<f32> = options.iter().map(|o| ui.painter().layout_no_wrap((*o).to_owned(), font.clone(), Color32::WHITE).size().x).collect();
-    segments(ui, options, &fit_segments(&natural, ui.available_width()), selected, SEGMENTED_H, 12.0)
+    segments(ui, options, &fit_segments(&natural, ui.available_width()), selected, SEGMENTED_H, 12.0, 0.0)
 }
 
 /// The segmented pill's height, and its height at a phone's size.
@@ -32,7 +33,7 @@ pub fn choice_touch<T: Copy + PartialEq>(ui: &mut Ui, all: &[T], current: &mut T
     let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
     let at = all.iter().position(|v| v == current).unwrap_or(0);
     let each = (width - 4.0) / labels.len().max(1) as f32;
-    match segments(ui, &labels, &vec![each; labels.len()], at, SEGMENTED_TOUCH_H, 13.5).map(|i| all[i]) {
+    match segments(ui, &labels, &vec![each; labels.len()], at, SEGMENTED_TOUCH_H, 13.5, 0.0).map(|i| all[i]) {
         Some(v) if v != *current => {
             *current = v;
             true
@@ -78,17 +79,29 @@ pub fn fit_segments(natural: &[f32], room: f32) -> Vec<f32> {
 /// [`segmented`] with equal segments filling `width`.
 pub fn segmented_wide(ui: &mut Ui, options: &[&str], selected: usize, width: f32) -> Option<usize> {
     let each = (width - 4.0) / options.len().max(1) as f32;
-    segments(ui, options, &vec![each; options.len()], selected, SEGMENTED_H, 12.0)
+    segments(ui, options, &vec![each; options.len()], selected, SEGMENTED_H, 12.0, 0.0)
 }
 
-fn segments(ui: &mut Ui, options: &[&str], widths: &[f32], selected: usize, height: f32, text: f32) -> Option<usize> {
+/// [`segmented_wide`] for a touch screen: the pill [`SEGMENTED_TOUCH_H`]
+/// tall with larger labels, each segment's target reaching above and below
+/// it to a thumb's [`super::TOUCH_TARGET`].
+pub fn segmented_wide_touch(ui: &mut Ui, options: &[&str], selected: usize, width: f32) -> Option<usize> {
+    let each = (width - 4.0) / options.len().max(1) as f32;
+    let reach = ((super::TOUCH_TARGET - SEGMENTED_TOUCH_H) / 2.0).max(0.0);
+    segments(ui, options, &vec![each; options.len()], selected, SEGMENTED_TOUCH_H, 13.5, reach)
+}
+
+/// The pill `height` tall, its segments' targets `reach` past it above and
+/// below (it takes that room too).
+fn segments(ui: &mut Ui, options: &[&str], widths: &[f32], selected: usize, height: f32, text: f32, reach: f32) -> Option<usize> {
     let t = Tokens::of(ui);
     let font = FontId::proportional(text);
     let widths = widths.to_vec();
-    let size = vec2(widths.iter().sum::<f32>() + 4.0, height);
+    let size = vec2(widths.iter().sum::<f32>() + 4.0, height + 2.0 * reach);
     // Segments take their ids from the pill's own: two controls in one scope
     // can share a label (ReplayGain and Streaming both have "Auto").
     let (rect, pill) = ui.allocate_exact_size(size, Sense::hover());
+    let rect = if reach > 0.0 { rect.shrink2(vec2(0.0, reach)) } else { rect };
     // The corners grow with the pill, so a touch-sized one keeps its shape.
     let (outer, inner) = (height * 7.0 / SEGMENTED_H, height * 5.0 / SEGMENTED_H);
     ui.painter().rect_filled(rect, outer, t.field);
@@ -96,10 +109,12 @@ fn segments(ui: &mut Ui, options: &[&str], widths: &[f32], selected: usize, heig
     let mut clicked = None;
     for (i, (opt, w)) in options.iter().zip(widths).enumerate() {
         let r = Rect::from_min_size(egui::pos2(x, rect.top() + 2.0), vec2(w, rect.height() - 4.0));
-        let resp = ui.interact(r, pill.id.with(("seg", i)), Sense::click());
+        // A reaching target takes in the pill's own rim as well.
+        let target = if reach > 0.0 { r.expand2(vec2(0.0, reach + 2.0)) } else { r };
+        let resp = ui.interact(target, pill.id.with(("seg", i)), Sense::click());
         if i == selected {
             ui.painter().rect_filled(r, inner, t.bg);
-        } else if resp.hovered() {
+        } else if resp.hovered() || (reach > 0.0 && resp.is_pointer_button_down_on()) {
             ui.painter().rect_filled(r, inner, t.hover);
         }
         focus_ring(ui, &resp, r.shrink(2.0), 3.0);
@@ -153,10 +168,20 @@ pub fn thin_slider(ui: &mut Ui, value: &mut f32, width: f32, label: &str) -> Res
 /// [`thin_slider`] with a small dot of `mark` in its knob (it says what the
 /// slider sets, e.g. a device's own volume).
 pub fn thin_slider_marked(ui: &mut Ui, value: &mut f32, width: f32, label: &str, mark: Option<Color32>) -> Response {
+    slider(ui, value, width, label, mark, 18.0)
+}
+
+/// [`thin_slider`] drawn the same in a target `height` tall: a thumb's, on
+/// a touch screen.
+pub fn thin_slider_sized(ui: &mut Ui, value: &mut f32, width: f32, label: &str, height: f32) -> Response {
+    slider(ui, value, width, label, None, height.max(18.0))
+}
+
+fn slider(ui: &mut Ui, value: &mut f32, width: f32, label: &str, mark: Option<Color32>, height: f32) -> Response {
     let t = Tokens::of(ui);
     let fill = t.accent;
     let enabled = ui.is_enabled();
-    let (rect, mut resp) = ui.allocate_exact_size(vec2(width, 18.0), Sense::click_and_drag());
+    let (rect, mut resp) = ui.allocate_exact_size(vec2(width, height), Sense::click_and_drag());
     let knob_r = 6.0;
     let track = Rect::from_min_max(egui::pos2(rect.left() + knob_r, rect.center().y - 1.5), egui::pos2(rect.right() - knob_r, rect.center().y + 1.5));
     let before = *value;
@@ -615,6 +640,22 @@ mod tests {
         h.get_by_label("Less skip").click();
         h.run();
         assert_eq!(h.state().1, 10);
+    }
+
+    #[test]
+    fn a_touch_segmented_pill_reaches_a_thumbs_height_and_picks() {
+        use egui_kittest::kittest::Queryable;
+        let mut h = themed(None, |ui, picked: &mut Option<usize>| {
+            if let Some(i) = segmented_wide_touch(ui, &["1×", "1.5×", "2×"], 0, 240.0) {
+                *picked = Some(i);
+            }
+        });
+        h.run();
+        let seg = h.get_by_label("1.5×").rect();
+        assert!(seg.height() >= super::super::TOUCH_TARGET, "{seg:?}");
+        h.get_by_label("2×").click();
+        h.run();
+        assert_eq!(h.state().1, Some(2));
     }
 
     #[test]

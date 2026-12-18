@@ -94,7 +94,17 @@ fn unavailable(ui: &mut Ui, icon: Option<Icon>, text: &str, size: Option<Vec2>) 
 /// A filled button for a destructive choice (Delete in a confirmation).
 pub fn danger(ui: &mut Ui, text: &str) -> Response {
     let t = Tokens::of(ui);
-    filled(ui, None, text, Fill { text: Color32::WHITE, rest: t.danger, hover: t.danger.gamma_multiply(0.88), pad: 32.0 }, None)
+    filled(ui, None, text, danger_fill(&t), None)
+}
+
+/// [`danger`] at least `size`: a thumb's height on a touch screen.
+pub fn danger_sized(ui: &mut Ui, text: &str, size: Vec2) -> Response {
+    let t = Tokens::of(ui);
+    filled(ui, None, text, danger_fill(&t), Some(size))
+}
+
+fn danger_fill(t: &Tokens) -> Fill {
+    Fill { text: Color32::WHITE, rest: t.danger, hover: t.danger.gamma_multiply(0.88), pad: 32.0 }
 }
 
 /// A quiet button with a tinted fill (Shuffle next to Play).
@@ -125,13 +135,21 @@ pub fn secondary_danger_sized(ui: &mut Ui, text: &str, size: Vec2) -> Response {
 /// A quiet button: muted text (and an icon) that fills on hover, for a
 /// command that shouldn't shout, as a popover's footer has.
 pub fn quiet_button(ui: &mut Ui, icon: Option<Icon>, text: &str) -> Response {
+    quiet_button_sized(ui, icon, text, vec2(0.0, 26.0))
+}
+
+/// [`quiet_button`] at least `size`, its icon and text where they'd be at
+/// the left and centred down it, lit while pressed: a thumb's, on a touch
+/// screen.
+pub fn quiet_button_sized(ui: &mut Ui, icon: Option<Icon>, text: &str, size: Vec2) -> Response {
     let t = Tokens::of(ui);
     let galley = ui.painter().layout_no_wrap(text.to_owned(), FontId::proportional(12.5), t.text);
     let icon_w = if icon.is_some() { 16.0 } else { 0.0 };
-    let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + icon_w + 16.0, 26.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + icon_w + 16.0, 0.0).max(size), Sense::click());
     if ui.is_rect_visible(rect) {
-        let ink = if resp.hovered() { t.text } else { t.muted };
-        if resp.hovered() {
+        let hot = resp.hovered() || (size.y > 26.0 && resp.is_pointer_button_down_on());
+        let ink = if hot { t.text } else { t.muted };
+        if hot {
             ui.painter().rect_filled(rect, 6.0, t.hover);
         }
         focus_ring(ui, &resp, rect, 6.0);

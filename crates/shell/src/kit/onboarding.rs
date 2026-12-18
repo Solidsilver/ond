@@ -203,7 +203,12 @@ pub fn onboarding(ui: &mut Ui, sheet: &Onboarding<'_>, form: impl FnOnce(&mut Ui
                     OnboardingStep::Form(i) => {
                         let kind = &sheet.kinds[i];
                         if sheet.offers_back() {
-                            if quiet_button(ui, Some(Icon::ChevronLeft), "Back").clicked() {
+                            let back = if super::touch(ui.ctx()) {
+                                super::quiet_button_sized(ui, Some(Icon::ChevronLeft), "Back", egui::vec2(super::TOUCH_TARGET, super::TOUCH_TARGET))
+                            } else {
+                                quiet_button(ui, Some(Icon::ChevronLeft), "Back")
+                            };
+                            if back.clicked() {
                                 event = Some(OnboardingEvent::Back);
                             }
                             ui.add_space(4.0);

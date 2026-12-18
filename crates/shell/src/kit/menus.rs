@@ -5,7 +5,9 @@
 //! [`nested_check_row`], one nested under the row above it with a count at
 //! its end), [`info_row`] (a fact) and [`switch_row`] (a setting that's on or
 //! off; [`switch_row_sized`] at a thumb's height); and the [`menu_label`]
-//! (or [`menu_label_sized`]) and [`menu_heading`] that open a menu.
+//! (or [`menu_label_sized`]) and [`menu_heading`] that open a menu. The
+//! command and choice rows are a thumb's height in a pass the app draws
+//! for a touch screen ([`super::set_touch`]), wherever the menu is opened.
 
 use super::controls::switch;
 use super::focus_ring;
@@ -16,9 +18,9 @@ use egui::{Color32, FontId, Rect, Response, Sense, Ui, vec2};
 /// and the menu closes.
 pub fn menu_row(ui: &mut Ui, label: &str) -> bool {
     let t = Tokens::of(ui);
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), menu_row_h(ui)), Sense::click());
     if ui.is_rect_visible(rect) {
-        if resp.hovered() {
+        if lit(ui, &resp) {
             ui.painter().rect_filled(rect, 5.0, t.hover);
         }
         focus_ring(ui, &resp, rect.shrink(2.0), 3.0);
@@ -50,9 +52,9 @@ pub fn nested_check_row(ui: &mut Ui, label: &str, count: Option<&str>, checked: 
 
 fn check_row_with(ui: &mut Ui, label: &str, checked: bool, indent: f32, count: Option<&str>) -> bool {
     let t = Tokens::of(ui);
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), menu_row_h(ui)), Sense::click());
     if ui.is_rect_visible(rect) {
-        if resp.hovered() {
+        if lit(ui, &resp) {
             ui.painter().rect_filled(rect, 5.0, t.hover);
         }
         focus_ring(ui, &resp, rect.shrink(2.0), 3.0);
@@ -83,6 +85,21 @@ fn check_row_with(ui: &mut Ui, label: &str, checked: bool, indent: f32, count: O
         return true;
     }
     false
+}
+
+/// A [`menu_row`]'s and a [`check_row`]'s height on the desktop.
+pub const MENU_ROW_H: f32 = 24.0;
+
+/// A menu row's height this pass: the desktop's, or a thumb's while the
+/// app draws for a touch screen ([`super::set_touch`]).
+fn menu_row_h(ui: &Ui) -> f32 {
+    if super::touch(ui.ctx()) { super::TOUCH_TARGET } else { MENU_ROW_H }
+}
+
+/// Whether a menu row is lit: hovered, or on a touch screen (where nothing
+/// hovers) held down.
+fn lit(ui: &Ui, resp: &Response) -> bool {
+    resp.hovered() || (super::touch(ui.ctx()) && resp.is_pointer_button_down_on())
 }
 
 /// The room a [`check_row`] keeps at its left for the check.
@@ -295,6 +312,39 @@ mod tests {
         h.get_by_label("Kids").click();
         h.run();
         assert_eq!(h.state().1, Some(1));
+    }
+
+    #[test]
+    fn menu_rows_are_a_thumbs_height_in_a_touch_pass_and_the_desktops_otherwise() {
+        use egui_kittest::kittest::Queryable;
+        for touch in [false, true] {
+            let mut h = themed((), move |ui, _| {
+                if touch {
+                    crate::kit::set_touch(ui.ctx());
+                }
+                menu_row(ui, "Start over");
+                check_row(ui, "Title", true);
+                nested_check_row(ui, "Kids", Some("3"), false, 18.0);
+            });
+            h.run();
+            let want = if touch { crate::kit::TOUCH_TARGET } else { MENU_ROW_H };
+            for label in ["Start over", "Title", "Kids"] {
+                assert_eq!(h.get_by_label(label).rect().height(), want, "{label}, touch {touch}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_touch_pass_lasts_the_one_pass() {
+        let mut h = themed(Vec::new(), |ui, seen: &mut Vec<bool>| {
+            if seen.is_empty() {
+                crate::kit::set_touch(ui.ctx());
+            }
+            seen.push(crate::kit::touch(ui.ctx()));
+        });
+        h.run_steps(2);
+        let seen = &h.state().1;
+        assert!(seen.first() == Some(&true) && seen.last() == Some(&false), "{seen:?}");
     }
 
     #[test]

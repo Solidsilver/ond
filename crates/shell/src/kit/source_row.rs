@@ -240,35 +240,53 @@ fn row_menu(ui: &mut Ui, color: SourceColor, menu: &SourceRowMenu<'_>) -> Option
 }
 
 /// The eight source colours in a row, each a swatch named for a screen
-/// reader, `current` ringed. The one clicked, if any.
+/// reader, `current` ringed. The one clicked, if any. On a touch screen
+/// ([`super::set_touch`]) each is a thumb's target, four to a row.
 pub fn source_color_picker(ui: &mut Ui, current: SourceColor) -> Option<SourceColor> {
-    let t = Tokens::of(ui);
     let mut picked = None;
+    if super::touch(ui.ctx()) {
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+            for row in SourceColor::ALL.chunks(4) {
+                ui.horizontal(|ui| {
+                    for &color in row {
+                        picked = color_swatch(ui, color, current, super::TOUCH_TARGET, 11.0).or(picked);
+                    }
+                });
+            }
+        });
+        return picked;
+    }
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = SWATCH_GAP;
         for color in SourceColor::ALL {
-            let (rect, resp) = ui.allocate_exact_size(vec2(SWATCH, SWATCH), Sense::click());
-            let on = color == current;
-            if ui.is_rect_visible(rect) {
-                let c = rect.center();
-                ui.painter().circle_filled(c, SWATCH / 2.0 - 3.0, dot_color(ui, color));
-                if on {
-                    ui.painter().circle_stroke(c, SWATCH / 2.0 - 0.75, egui::Stroke::new(1.5, t.text));
-                } else if resp.hovered() {
-                    ui.painter().circle_stroke(c, SWATCH / 2.0 - 0.75, egui::Stroke::new(1.0, t.muted));
-                }
-                if resp.has_focus() {
-                    ui.painter().circle_stroke(c, SWATCH / 2.0 + 1.0, egui::Stroke::new(1.5, t.accent));
-                }
-            }
-            let name = theme::SOURCE_COLOR_NAMES[color.as_usize()];
-            resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, name));
-            if resp.on_hover_text(name).clicked() {
-                picked = Some(color);
-            }
+            picked = color_swatch(ui, color, current, SWATCH, SWATCH / 2.0 - 3.0).or(picked);
         }
     });
     picked
+}
+
+/// One colour, `r` round in a target `cell` square, ringed when it's
+/// `current`. It, when clicked.
+fn color_swatch(ui: &mut Ui, color: SourceColor, current: SourceColor, cell: f32, r: f32) -> Option<SourceColor> {
+    let t = Tokens::of(ui);
+    let (rect, resp) = ui.allocate_exact_size(vec2(cell, cell), Sense::click());
+    let on = color == current;
+    if ui.is_rect_visible(rect) {
+        let c = rect.center();
+        ui.painter().circle_filled(c, r, dot_color(ui, color));
+        if on {
+            ui.painter().circle_stroke(c, r + 2.25, egui::Stroke::new(1.5, t.text));
+        } else if resp.hovered() {
+            ui.painter().circle_stroke(c, r + 2.25, egui::Stroke::new(1.0, t.muted));
+        }
+        if resp.has_focus() {
+            ui.painter().circle_stroke(c, r + 4.0, egui::Stroke::new(1.5, t.accent));
+        }
+    }
+    let name = theme::SOURCE_COLOR_NAMES[color.as_usize()];
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, name));
+    resp.on_hover_text(name).clicked().then_some(color)
 }
 
 /// The name as a field in `field`. `Some` once it's done: with the new name

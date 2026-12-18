@@ -1,7 +1,9 @@
 //! Sheets over the window: the [`sheet_frame`] they're drawn in, the
 //! [`sheet_header`] with its ×, a [`confirm`] that asks before something
 //! that can't be taken back, and the one [`shortcuts_sheet`] both apps fill
-//! with their own keys (and the [`fade_below`] it scrolls with).
+//! with their own keys (and the [`fade_below`] it scrolls with). The × and
+//! a question's answers are a thumb's size in a pass the app draws for a
+//! touch screen ([`super::set_touch`]).
 
 use crate::icons::Icon;
 use crate::theme::{Tokens, semibold};
@@ -19,11 +21,13 @@ pub fn sheet_frame(ctx: &egui::Context) -> egui::Frame {
 pub fn sheet_header(ui: &mut Ui, title: &str) -> bool {
     let t = Tokens::of(ui);
     let mut close = false;
+    // A thumb's × on a touch screen; the heading's line grows to hold it.
+    let side = if super::touch(ui.ctx()) { super::TOUCH_TARGET } else { 24.0 };
     ui.horizontal(|ui| {
-        ui.set_height(24.0);
+        ui.set_height(side);
         ui.label(egui::RichText::new(title).font(FontId::new(15.0, semibold())).color(t.text));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            close = crate::icons::sized_button(ui, Icon::Close, &crate::keys::shown("Close (esc)"), vec2(24.0, 24.0), 10.0, Some(t.muted)).clicked();
+            close = crate::icons::sized_button(ui, Icon::Close, &crate::keys::shown("Close (esc)"), vec2(side, side), 10.0, Some(t.muted)).clicked();
         });
     });
     close
@@ -56,14 +60,25 @@ fn question(ui: &mut Ui, title: &str, body: &str, verb: &str, danger: bool) -> O
     ui.add_space(18.0);
     let enter = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
     let mut answer = None;
+    // The answers at a thumb's height on a touch screen, as wide as their words.
+    let size = super::touch(ui.ctx()).then_some(vec2(0.0, super::TOUCH_TARGET));
     ui.horizontal(|ui| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let yes = if danger { super::danger(ui, verb) } else { super::primary(ui, None, verb) };
+            let yes = match (danger, size) {
+                (true, None) => super::danger(ui, verb),
+                (true, Some(size)) => super::danger_sized(ui, verb, size),
+                (false, None) => super::primary(ui, None, verb),
+                (false, Some(size)) => super::primary_sized(ui, None, verb, size),
+            };
             if yes.clicked() || enter {
                 answer = Some(true);
             }
             ui.add_space(4.0);
-            if super::secondary(ui, "Cancel").clicked() {
+            let cancel = match size {
+                None => super::secondary(ui, "Cancel"),
+                Some(size) => super::secondary_sized(ui, "Cancel", size),
+            };
+            if cancel.clicked() {
                 answer = Some(false);
             }
         });

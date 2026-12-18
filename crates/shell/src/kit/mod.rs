@@ -5,21 +5,25 @@
 //! Everything is re-exported here, so callers write `kit::switch`.
 //!
 //! - [`text`]: [`elide`], [`elide_middle`], [`elide_job`], the quiet
-//!   [`link`] and [`link_line`] that underline on hover, a page's title
+//!   [`link`] and [`link_line`] that underline on hover ([`link_sized`] in
+//!   a thumb's target), a page's title
 //!   ([`page_heading`]), the muted
 //!   [`section`] label, [`key_cap`] (a combo drawn as a key), [`chip`] (a
 //!   finding in tinted text), and the one [`empty_state`].
 //! - [`buttons`]: the filled [`primary`], [`secondary`], [`danger`] (and
 //!   [`primary_unavailable`], [`secondary_danger`]; [`primary_sized`] and
 //!   [`primary_unavailable_sized`] span a phone's column, and
-//!   [`secondary_sized`] and [`secondary_danger_sized`] are a thumb's
-//!   height), the [`quiet_button`],
+//!   [`secondary_sized`], [`secondary_danger_sized`] and [`danger_sized`]
+//!   are a thumb's height), the [`quiet_button`] (and
+//!   [`quiet_button_sized`]),
 //!   [`heart_button`] and [`hover_heart`], [`tile_button`] (round, on a
 //!   tile's art), [`chip_button`] (a small tinted chip, Rede's speed and
 //!   sleep timer),
 //!   and the [`focus_ring`] every self-painted control shows under Tab.
-//! - [`controls`]: the segmented pill ([`segmented`], [`segmented_wide`],
-//!   [`choice`]; [`icon_choice`] for icons), [`thin_slider`] (and [`thin_slider_marked`]; [`step_slider`] steps a
+//! - [`controls`]: the segmented pill ([`segmented`], [`segmented_wide`]
+//!   and [`segmented_wide_touch`],
+//!   [`choice`]; [`icon_choice`] for icons), [`thin_slider`] (and [`thin_slider_marked`], and
+//!   [`thin_slider_sized`] in a thumb's target; [`step_slider`] steps a
 //!   whole number on one, beside its [`readout`]), [`switch`]
 //!   (and [`switch_tinted`], [`switch_sized`] in a thumb's target, and
 //!   [`paint_switch`] for a target of the caller's), [`stepper`] and its
@@ -166,6 +170,28 @@ pub use tasks::*;
 pub use text::*;
 pub use toasts::Toasts;
 pub use updates::*;
+
+/// This pass draws for a touch screen: the kit's menu rows, a sheet's ×
+/// and its answers, a source's menu and the first-run sheet's Back take a
+/// thumb's size ([`TOUCH_TARGET`]) rather than the desktop's. The app says
+/// so each frame its compact layout draws, before anything that opens a
+/// menu; a menu deep inside the kit can't be handed a size. Lasts the one
+/// pass, as `csd::hide_when_maximized` does, so a window that grows back to
+/// the desktop's size draws the desktop's controls on its next frame.
+pub fn set_touch(ctx: &egui::Context) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(touch_id(), pass));
+}
+
+/// Whether this pass draws for a touch screen (see [`set_touch`]).
+pub fn touch(ctx: &egui::Context) -> bool {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data(|d| d.get_temp::<u64>(touch_id())) == Some(pass)
+}
+
+fn touch_id() -> egui::Id {
+    egui::Id::unique("kit-touch-pass")
+}
 
 /// A harness whose first frame installs the theme (its fonts arrive a
 /// frame later) and whose later frames draw `body`.

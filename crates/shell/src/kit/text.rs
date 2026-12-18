@@ -1,5 +1,5 @@
 //! Text: one line cut to fit ([`elide`] and its kin), the quiet [`link`]s
-//! that underline on hover, a [`page_heading`], the muted [`section`] label, a key combo drawn
+//! that underline on hover (and [`link_sized`], a thumb's target), a [`page_heading`], the muted [`section`] label, a key combo drawn
 //! as a [`key_cap`], a [`chip`] of tinted text, and the one [`empty_state`].
 
 use crate::icons::Icon;
@@ -55,19 +55,29 @@ pub fn link(ui: &mut Ui, text: &str, font: FontId, color: Color32) -> Response {
     // across the whole row) instead of widening its column.
     let cap = if ui.layout().main_wrap { ui.max_rect().width() } else { ui.available_width() };
     let wrap = TextWrapping { max_width: cap.max(24.0), ..Default::default() };
-    link_with(ui, text, font, color, wrap).0
+    link_with(ui, text, font, color, wrap, 0.0).0
+}
+
+/// [`link`] in a target at least `height` tall, its text centred down it:
+/// a thumb's, on a touch screen, where a line of small text is too thin to
+/// hit.
+pub fn link_sized(ui: &mut Ui, text: &str, font: FontId, color: Color32, height: f32) -> Response {
+    let cap = if ui.layout().main_wrap { ui.max_rect().width() } else { ui.available_width() };
+    let wrap = TextWrapping { max_width: cap.max(24.0), ..Default::default() };
+    link_with(ui, text, font, color, wrap, height).0
 }
 
 /// A link kept to one line of at most `width`, cut with an ellipsis; the whole
 /// text shows on hover when it was cut.
 pub fn link_line(ui: &mut Ui, text: &str, font: FontId, color: Color32, width: f32) -> Response {
-    let (resp, cut) = link_with(ui, text, font, color, elide_wrap(width));
+    let (resp, cut) = link_with(ui, text, font, color, elide_wrap(width), 0.0);
     if cut { resp.on_hover_text(text) } else { resp }
 }
 
-/// The link, and whether its text was cut to fit (the layout says so, so the
-/// whole text needn't be laid out again to find out).
-fn link_with(ui: &mut Ui, text: &str, font: FontId, color: Color32, wrap: TextWrapping) -> (Response, bool) {
+/// The link in a target at least `height` tall, and whether its text was
+/// cut to fit (the layout says so, so the whole text needn't be laid out
+/// again to find out).
+fn link_with(ui: &mut Ui, text: &str, font: FontId, color: Color32, wrap: TextWrapping, height: f32) -> (Response, bool) {
     let job = |underline: bool| {
         let mut job = LayoutJob::single_section(
             text.to_owned(),
@@ -83,10 +93,11 @@ fn link_with(ui: &mut Ui, text: &str, font: FontId, color: Color32, wrap: TextWr
     };
     let galley = ui.painter().layout_job(job(false));
     let cut = galley.elided;
-    let (rect, resp) = ui.allocate_exact_size(galley.size(), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(galley.size().max(vec2(0.0, height)), Sense::click());
     if ui.is_rect_visible(rect) {
+        let at = if rect.height() > galley.size().y { egui::pos2(rect.left(), rect.center().y - galley.size().y / 2.0) } else { rect.min };
         let galley = if resp.hovered() { ui.painter().layout_job(job(true)) } else { galley };
-        ui.painter().galley(rect.min, galley, color);
+        ui.painter().galley(at, galley, color);
     }
     let label = text.to_owned();
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, &label));
@@ -168,8 +179,8 @@ mod tests {
     fn a_one_line_link_knows_when_its_text_was_cut() {
         let mut h = themed(Vec::new(), |ui, cuts: &mut Vec<bool>| {
             let font = FontId::proportional(13.0);
-            cuts.push(link_with(ui, "Short", font.clone(), Color32::WHITE, elide_wrap(400.0)).1);
-            cuts.push(link_with(ui, "A title far too long for forty points", font, Color32::WHITE, elide_wrap(40.0)).1);
+            cuts.push(link_with(ui, "Short", font.clone(), Color32::WHITE, elide_wrap(400.0), 0.0).1);
+            cuts.push(link_with(ui, "A title far too long for forty points", font, Color32::WHITE, elide_wrap(40.0), 0.0).1);
         });
         h.run();
         assert_eq!(h.state().1.last_chunk::<2>(), Some(&[false, true]));
