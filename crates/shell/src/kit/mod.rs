@@ -10,7 +10,8 @@
 //!   [`section`] label, [`key_cap`] (a combo drawn as a key), [`chip`] (a
 //!   finding in tinted text), and the one [`empty_state`].
 //! - [`buttons`]: the filled [`primary`], [`secondary`], [`danger`] (and
-//!   [`primary_unavailable`], [`secondary_danger`]), the [`quiet_button`],
+//!   [`primary_unavailable`], [`secondary_danger`]; [`primary_sized`] and
+//!   [`primary_unavailable_sized`] span a phone's column), the [`quiet_button`],
 //!   [`heart_button`] and [`hover_heart`], [`tile_button`] (round, on a
 //!   tile's art), [`chip_button`] (a small tinted chip, Rede's speed and
 //!   sleep timer),
@@ -94,7 +95,8 @@
 //!   [`level_legend`], and a [`share_bar`].
 //! - [`download`]: the [`DownloadMark`] painted by [`download_mark`] on
 //!   whatever is downloaded or on its way (a check in a ring, a filling
-//!   ring, a warning), and the [`download_button`] beside a page's Play.
+//!   ring, a warning), and the [`download_button`] beside a page's Play
+//!   ([`download_button_sized`] under a phone's).
 //! - [`nav`]: [`nav_row`], the row above a page's heading with back,
 //!   forward and the breadcrumb, which says what was clicked as a
 //!   [`NavClick`].

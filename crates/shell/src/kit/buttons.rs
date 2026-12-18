@@ -6,7 +6,7 @@
 
 use crate::icons::Icon;
 use crate::theme::{Tokens, semibold};
-use egui::{Color32, FontId, Rect, Response, Sense, Ui, vec2};
+use egui::{Color32, FontId, Rect, Response, Sense, Ui, Vec2, vec2};
 
 /// How a filled button looks: text colour, fill at rest and on hover, and the
 /// horizontal padding (both sides together).
@@ -28,14 +28,16 @@ pub fn focus_ring(ui: &Ui, resp: &Response, rect: Rect, radius: f32) {
 }
 
 /// The body every filled button shares: an optional icon, then the label.
-fn filled(ui: &mut Ui, icon: Option<Icon>, text: &str, f: Fill) -> Response {
+/// As wide as they are, or at least `size` with them centred in it.
+fn filled(ui: &mut Ui, icon: Option<Icon>, text: &str, f: Fill, size: Option<Vec2>) -> Response {
     let galley = ui.painter().layout_no_wrap(text.to_owned(), FontId::new(13.0, semibold()), f.text);
     let icon_w = if icon.is_some() { 16.0 } else { 0.0 };
-    let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + icon_w + f.pad, 30.0), Sense::click());
+    let natural = vec2(galley.size().x + icon_w + f.pad, 30.0);
+    let (rect, resp) = ui.allocate_exact_size(size.map_or(natural, |size| size.max(natural)), Sense::click());
     if ui.is_rect_visible(rect) {
         ui.painter().rect_filled(rect, 6.0, if resp.hovered() { f.hover } else { f.rest });
         focus_ring(ui, &resp, rect, 6.0);
-        let mut x = rect.left() + f.pad / 2.0;
+        let mut x = if size.is_some() { rect.center().x - (natural.x - f.pad) / 2.0 } else { rect.left() + f.pad / 2.0 };
         if let Some(icon) = icon {
             crate::icons::paint(ui.painter(), Rect::from_center_size(egui::pos2(x + 5.0, rect.center().y), vec2(10.0, 10.0)), icon, f.text);
             x += icon_w;
@@ -51,7 +53,18 @@ fn filled(ui: &mut Ui, icon: Option<Icon>, text: &str, f: Fill) -> Response {
 /// The filled accent button (Play).
 pub fn primary(ui: &mut Ui, icon: Option<Icon>, text: &str) -> Response {
     let t = Tokens::of(ui);
-    filled(ui, icon, text, Fill { text: t.on_accent, rest: t.accent, hover: t.accent.gamma_multiply(0.88), pad: 32.0 })
+    filled(ui, icon, text, primary_fill(&t), None)
+}
+
+/// [`primary`] at least `size`, its icon and label centred: Play across a
+/// phone's column.
+pub fn primary_sized(ui: &mut Ui, icon: Option<Icon>, text: &str, size: Vec2) -> Response {
+    let t = Tokens::of(ui);
+    filled(ui, icon, text, primary_fill(&t), Some(size))
+}
+
+fn primary_fill(t: &Tokens) -> Fill {
+    Fill { text: t.on_accent, rest: t.accent, hover: t.accent.gamma_multiply(0.88), pad: 32.0 }
 }
 
 /// [`primary`] for an action that isn't there yet: the same shape, in the
@@ -59,12 +72,21 @@ pub fn primary(ui: &mut Ui, icon: Option<Icon>, text: &str) -> Response {
 /// in either theme. It takes hovers, so a tooltip can say why
 /// (`on_disabled_hover_text`), but not clicks.
 pub fn primary_unavailable(ui: &mut Ui, icon: Option<Icon>, text: &str) -> Response {
+    unavailable(ui, icon, text, None)
+}
+
+/// [`primary_unavailable`] at least `size`, as [`primary_sized`] is.
+pub fn primary_unavailable_sized(ui: &mut Ui, icon: Option<Icon>, text: &str, size: Vec2) -> Response {
+    unavailable(ui, icon, text, Some(size))
+}
+
+fn unavailable(ui: &mut Ui, icon: Option<Icon>, text: &str, size: Option<Vec2>) -> Response {
     let t = Tokens::of(ui);
     ui.scope(|ui| {
         // These colours are already the disabled look; egui's own fade on
         // top would wash them out.
         ui.visuals_mut().disabled_alpha = 1.0;
-        ui.add_enabled_ui(false, |ui| filled(ui, icon, text, Fill { text: t.muted, rest: t.field, hover: t.field, pad: 32.0 })).inner
+        ui.add_enabled_ui(false, |ui| filled(ui, icon, text, Fill { text: t.muted, rest: t.field, hover: t.field, pad: 32.0 }, size)).inner
     })
     .inner
 }
@@ -72,20 +94,20 @@ pub fn primary_unavailable(ui: &mut Ui, icon: Option<Icon>, text: &str) -> Respo
 /// A filled button for a destructive choice (Delete in a confirmation).
 pub fn danger(ui: &mut Ui, text: &str) -> Response {
     let t = Tokens::of(ui);
-    filled(ui, None, text, Fill { text: Color32::WHITE, rest: t.danger, hover: t.danger.gamma_multiply(0.88), pad: 32.0 })
+    filled(ui, None, text, Fill { text: Color32::WHITE, rest: t.danger, hover: t.danger.gamma_multiply(0.88), pad: 32.0 }, None)
 }
 
 /// A quiet button with a tinted fill (Shuffle next to Play).
 pub fn secondary(ui: &mut Ui, text: &str) -> Response {
     let t = Tokens::of(ui);
-    filled(ui, None, text, Fill { text: t.accent, rest: t.field, hover: t.selected, pad: 28.0 })
+    filled(ui, None, text, Fill { text: t.accent, rest: t.field, hover: t.selected, pad: 28.0 }, None)
 }
 
 /// [`secondary`] for something that can't be taken back (Sign out): red
 /// text, the same quiet fill.
 pub fn secondary_danger(ui: &mut Ui, text: &str) -> Response {
     let t = Tokens::of(ui);
-    filled(ui, None, text, Fill { text: t.danger, rest: t.field, hover: t.selected, pad: 28.0 })
+    filled(ui, None, text, Fill { text: t.danger, rest: t.field, hover: t.selected, pad: 28.0 }, None)
 }
 
 /// A quiet button: muted text (and an icon) that fills on hover, for a

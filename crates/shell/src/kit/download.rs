@@ -73,6 +73,17 @@ pub fn download_mark(ui: &Ui, center: egui::Pos2, size: f32, m: DownloadMark) {
 /// "Downloaded", "Download failed" in the warning colour). Its menu, if it
 /// opens one, is the caller's.
 pub fn download_button(ui: &mut Ui, mark: Option<DownloadMark>, text: &str) -> Response {
+    download_body(ui, mark, text, None)
+}
+
+/// [`download_button`] at least `size`, its mark and words centred, as
+/// [`primary_sized`](super::primary_sized) is: beside the … under a phone's
+/// Play.
+pub fn download_button_sized(ui: &mut Ui, mark: Option<DownloadMark>, text: &str, size: egui::Vec2) -> Response {
+    download_body(ui, mark, text, Some(size))
+}
+
+fn download_body(ui: &mut Ui, mark: Option<DownloadMark>, text: &str, size: Option<egui::Vec2>) -> Response {
     let t = Tokens::of(ui);
     let ink = match mark {
         None => t.accent,
@@ -80,17 +91,20 @@ pub fn download_button(ui: &mut Ui, mark: Option<DownloadMark>, text: &str) -> R
         Some(_) => t.text,
     };
     let galley = ui.painter().layout_no_wrap(text.to_owned(), FontId::new(13.0, semibold()), ink);
-    let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 18.0 + 28.0, 30.0), Sense::click());
+    let natural = vec2(galley.size().x + 18.0 + 28.0, 30.0);
+    let (rect, resp) = ui.allocate_exact_size(size.map_or(natural, |size| size.max(natural)), Sense::click());
     if ui.is_rect_visible(rect) {
         let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
         ui.painter().rect_filled(rect, 6.0, if resp.hovered() || open { t.selected } else { t.field });
         focus_ring(ui, &resp, rect, 6.0);
-        let glyph = egui::pos2(rect.left() + 14.0 + 5.0, rect.center().y);
+        // The mark and words start here: centred in a wider button.
+        let left = if size.is_some() { rect.center().x - (natural.x - 28.0) / 2.0 - 14.0 } else { rect.left() };
+        let glyph = egui::pos2(left + 14.0 + 5.0, rect.center().y);
         match mark {
             None => icons::paint(ui.painter(), Rect::from_center_size(glyph, vec2(11.0, 11.0)), Icon::Download, ink),
             Some(m) => download_mark(ui, glyph, 13.0, m),
         }
-        ui.painter().galley(egui::pos2(rect.left() + 14.0 + 18.0, rect.center().y - galley.size().y / 2.0), galley, ink);
+        ui.painter().galley(egui::pos2(left + 14.0 + 18.0, rect.center().y - galley.size().y / 2.0), galley, ink);
     }
     let (label, enabled) = (text.to_owned(), ui.is_enabled());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &label));
