@@ -37,6 +37,8 @@ const PLAYBACK_W: f32 = 296.0;
 const VOLUME_ROW: f32 = 30.0;
 const SPEAKER: f32 = 22.0;
 const SPEAKER_GLYPH: f32 = 15.0;
+/// The speed slider's − and +, as the kit's steppers have them.
+const STEP: f32 = 26.0;
 
 impl ViewCtx<'_> {
     /// The Playback popover the speed chip and pill open: the speed, large,
@@ -94,12 +96,13 @@ impl ViewCtx<'_> {
     /// listening; under them, once skipping has cut something from this
     /// book, how much.
     fn speech_switches(&mut self, ui: &mut Ui) {
+        let row_h = if self.phone.compact { super::phone::TOUCH } else { kit::SWITCH_ROW_H };
         let mut voice = self.playback.voice_boost;
-        if kit::switch_row(ui, "Voice boost", &mut voice) {
+        if kit::switch_row_sized(ui, "Voice boost", &mut voice, row_h) {
             self.actions.push(Action::Prefs(super::PrefsAction::VoiceBoost(voice)));
         }
         let mut skip = self.playback.skip_silence;
-        if kit::switch_row(ui, "Skip silence", &mut skip) {
+        if kit::switch_row_sized(ui, "Skip silence", &mut skip, row_h) {
             self.actions.push(Action::Prefs(super::PrefsAction::SkipSilence(skip)));
         }
         if let Some(saved) = saved_line(self.playback.skip_silence, self.player.silence_saved) {
@@ -120,6 +123,10 @@ impl ViewCtx<'_> {
             ui.set_height(30.0);
             let value = crate::timeline::speed_label(speed);
             ui.label(RichText::new(&value).font(FontId::new(24.0, semibold())).color(t.text));
+            // A phone has no keys to step with.
+            if self.phone.compact {
+                return;
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 kit::key_cap(ui, "]");
@@ -140,24 +147,26 @@ impl ViewCtx<'_> {
         }
         ui.add_space(10.0);
         let (lo, hi) = SPEED_RANGE;
+        let step = if self.phone.compact { super::phone::TOUCH } else { STEP };
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            if kit::step_button(ui, Icon::Minus, "Slower", speed > lo).clicked() {
+            if kit::step_button_sized(ui, Icon::Minus, "Slower", speed > lo, step).clicked() {
                 self.actions.push(Action::Playback(Control::Speed(snap(speed - SPEED_STEP))));
             }
-            let slider_w = ui.available_width() - 26.0 - 4.0;
+            let slider_w = ui.available_width() - step - 4.0;
             let mut v = (speed - lo) / (hi - lo);
             if kit::thin_slider(ui, &mut v, slider_w, "Speed").changed() {
                 self.actions.push(Action::Playback(Control::Speed(snap(lo + v * (hi - lo)))));
             }
-            if kit::step_button(ui, Icon::Plus, "Faster", speed < hi).clicked() {
+            if kit::step_button_sized(ui, Icon::Plus, "Faster", speed < hi, step).clicked() {
                 self.actions.push(Action::Playback(Control::Speed(snap(speed + SPEED_STEP))));
             }
         });
         ui.add_space(2.0);
         ui.horizontal(|ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(width, 14.0), Sense::hover());
-            let ends = [(rect.left() + 30.0, egui::Align2::LEFT_CENTER, "0.5×"), (rect.right() - 30.0, egui::Align2::RIGHT_CENTER, "3×")];
+            let inset = step + 4.0;
+            let ends = [(rect.left() + inset, egui::Align2::LEFT_CENTER, "0.5×"), (rect.right() - inset, egui::Align2::RIGHT_CENTER, "3×")];
             for (x, align, text) in ends {
                 ui.painter().text(pos2(x, rect.center().y), align, text, FontId::proportional(10.5), t.muted);
             }
@@ -201,24 +210,28 @@ pub(super) fn round_play(ui: &mut Ui, d: f32, fill: Color32, knock: Color32, pau
 }
 
 /// How large a pill is drawn: the Player's is read from across the room. Padding and glyphs scale with the type.
+/// `target` is the least its hit area is on either side, the pill drawn in
+/// the middle of it: a thumb's, in the compact layout.
 #[derive(Clone, Copy)]
 pub(super) struct Pill {
     pub height: f32,
     pub font: f32,
+    pub target: f32,
 }
 
 impl Pill {
-    pub const ROOM: Self = Self { height: 30.0, font: 14.0 };
+    pub const ROOM: Self = Self { height: 30.0, font: 14.0, target: 30.0 };
+    pub const ROOM_TOUCH: Self = Self { target: super::phone::TOUCH, ..Self::ROOM };
 
     fn scale(self) -> f32 {
         self.font / 12.0
     }
 }
 
-/// How wide [`pill`] draws with this content.
+/// How wide [`pill`]'s target is with this content.
 pub(super) fn pill_width(ui: &Ui, size: Pill, icon: Option<Icon>, text: Option<&str>) -> f32 {
     let text_w = text.map_or(0.0, |text| ui.painter().layout_no_wrap(text.to_owned(), FontId::new(size.font, semibold()), Color32::WHITE).size().x);
-    pill_layout(size, icon.is_some(), text.is_some(), text_w).0
+    pill_layout(size, icon.is_some(), text.is_some(), text_w).0.max(size.target)
 }
 
 /// The pill's width, and where its icon and its text start from its left.
@@ -236,9 +249,11 @@ pub(super) fn pill(ui: &mut Ui, t: &Tokens, size: Pill, icon: Option<Icon>, text
     let s = size.scale();
     let galley = text.map(|text| ui.painter().layout_no_wrap(text.to_owned(), FontId::new(size.font, semibold()), t.text));
     let (w, icon_x, text_x) = pill_layout(size, icon.is_some(), galley.is_some(), galley.as_ref().map_or(0.0, |g| g.size().x));
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, size.height), Sense::click());
+    let (target, resp) = ui.allocate_exact_size(vec2(w.max(size.target), size.height.max(size.target)), Sense::click());
+    let rect = drawn_in(target, vec2(w, size.height), size.target);
     let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
-    ui.painter().rect_filled(rect, rect.height() / 2.0, if resp.hovered() || open { t.selected } else { t.field });
+    let pressed = resp.hovered() || resp.is_pointer_button_down_on() || open;
+    ui.painter().rect_filled(rect, rect.height() / 2.0, if pressed { t.selected } else { t.field });
     shell::kit::focus_ring(ui, &resp, rect, rect.height() / 2.0);
     if let Some(icon) = icon {
         let glyph = Rect::from_min_size(pos2(rect.left() + icon_x, rect.center().y - size.font / 2.0), vec2(size.font, size.font));
@@ -255,14 +270,24 @@ pub(super) fn pill(ui: &mut Ui, t: &Tokens, size: Pill, icon: Option<Icon>, text
 /// A round button the size of a pill, for a command rather than a menu: no
 /// chevron, the glyph centred. The Player's bookmark.
 pub(super) fn pill_button(ui: &mut Ui, t: &Tokens, size: Pill, icon: Icon, label: &str) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(size.height, size.height), Sense::click());
-    ui.painter().rect_filled(rect, rect.height() / 2.0, if resp.hovered() { t.selected } else { t.field });
+    let side = size.height.max(size.target);
+    let (target, resp) = ui.allocate_exact_size(vec2(side, side), Sense::click());
+    let rect = drawn_in(target, vec2(size.height, size.height), size.target);
+    let pressed = resp.hovered() || resp.is_pointer_button_down_on();
+    ui.painter().rect_filled(rect, rect.height() / 2.0, if pressed { t.selected } else { t.field });
     shell::kit::focus_ring(ui, &resp, rect, rect.height() / 2.0);
     let glyph = size.font;
     icons::paint(ui.painter(), Rect::from_center_size(rect.center(), vec2(glyph, glyph)), icon, if resp.hovered() { t.text } else { t.muted });
     let label = shell::keys::shown(label).into_owned();
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label)
+}
+
+/// A pill `size` big in the middle of its `target`: the target itself when
+/// the pill is no smaller (the desktop's, which land on the pixels they
+/// always have).
+fn drawn_in(target: Rect, size: egui::Vec2, least: f32) -> Rect {
+    if size.x >= least && size.y >= least { target } else { Rect::from_center_size(target.center(), size) }
 }
 
 /// The speed as a pill, in the Player.

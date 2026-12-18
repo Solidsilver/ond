@@ -57,29 +57,37 @@ const COVER_MIN: f32 = 120.0;
 const INLINE_HEADER_H: f32 = 48.0;
 const INLINE_GAP: f32 = 12.0;
 const INLINE_LIST_MIN: f32 = shell::kit::SEGMENTED_TOUCH_H + 6.0 + 16.0 + 8.0 + 3.0 * super::panel::TOUCH_ROW_H;
-/// The gaps down the controls, from the scrubber to the pills.
-#[derive(Debug, Clone, Copy)]
+/// The gaps down the controls, from the scrubber to the pills, and the
+/// pills they end with.
+#[derive(Clone, Copy)]
 struct Gaps {
     scrub: f32,
     transport: f32,
     controls: f32,
+    pills: Pill,
 }
 
 impl Gaps {
     /// Everything from the scrubber down, without a sleep notice: the same
     /// whatever is drawn above it.
     const fn height(self) -> f32 {
-        self.scrub + SCRUB_H + TIMES_GAP + TIMES_H + BOOK_LEFT_H + self.transport + TRANSPORT_H + self.controls + Pill::ROOM.height
+        let pills = if self.pills.target > self.pills.height { self.pills.target } else { self.pills.height };
+        self.scrub + SCRUB_H + TIMES_GAP + TIMES_H + BOOK_LEFT_H + self.transport + TRANSPORT_H + self.controls + pills
     }
 }
 
-const TALL: Gaps = Gaps { scrub: SCRUB_GAP, transport: TRANSPORT_GAP, controls: CONTROLS_GAP };
-const CONTROLS_H: f32 = TALL.height();
+const TALL: Gaps = Gaps { scrub: SCRUB_GAP, transport: TRANSPORT_GAP, controls: CONTROLS_GAP, pills: Pill::ROOM };
+/// How far a pill's target reaches past it, above and below, in the compact
+/// layout. The gap above the pills and the margin under them give it up, so
+/// the pills are drawn where they were.
+pub(super) const PILL_PAD: f32 = (Pill::ROOM_TOUCH.target - Pill::ROOM_TOUCH.height) / 2.0;
+/// The compact layout's [`TALL`]: the pills a thumb's targets.
+const TALL_TOUCH: Gaps = Gaps { controls: CONTROLS_GAP - PILL_PAD, pills: Pill::ROOM_TOUCH, ..TALL };
 /// A phone on its side: the cover beside a column of the book, its chapter
 /// and the controls, tightened so a phone's height (about 300 points
 /// under the bar) holds it all without scrolling. The column keeps to a
 /// width the transport and pills need, and no wider.
-const WIDE: Gaps = Gaps { scrub: 8.0, transport: 10.0, controls: 10.0 };
+const WIDE: Gaps = Gaps { scrub: 8.0, transport: 10.0, controls: 10.0 - PILL_PAD, pills: Pill::ROOM_TOUCH };
 const WIDE_TITLE_SIZE: f32 = 20.0;
 const WIDE_CHAPTER_SIZE: f32 = 15.0;
 const WIDE_COLUMN_MIN: f32 = 320.0;
@@ -92,9 +100,9 @@ pub(super) const WIDE_MIN_H: f32 = WIDE_TITLE_SIZE * 1.25 + TITLE_GAP + WIDE_CHA
 const COVER_BLOCK_MIN: f32 = COVER_MIN + COVER_GAP + TITLE_SIZE * 1.25 + TITLE_GAP + CHAPTER_SIZE * 1.25;
 const TOP_MIN: f32 =
     if COVER_BLOCK_MIN > INLINE_HEADER_H + INLINE_GAP + INLINE_LIST_MIN { COVER_BLOCK_MIN } else { INLINE_HEADER_H + INLINE_GAP + INLINE_LIST_MIN };
-/// The least height the Player's column fits in: below it, a window that
-/// can't grow (the compact layout's Player) scrolls instead.
-pub(super) const LARGE_MIN_H: f32 = TOP_MIN + CONTROLS_H;
+/// The least height the compact layout's Player column fits in: below it,
+/// the column scrolls, since the window can't grow.
+pub(super) const LARGE_MIN_H: f32 = TOP_MIN + TALL_TOUCH.height();
 
 /// The Player's transport: as Ond's Player sets its own, a round play/pause
 /// with the skips beside it and the chapter buttons, smaller, outside them.
@@ -155,7 +163,8 @@ impl ViewCtx<'_> {
             return;
         }
         let notice = self.sleep_notice_height(ui, full.width()).map_or(0.0, |h| h + NOTICE_GAP);
-        let rest = CONTROLS_H + notice;
+        let gaps = if self.phone.compact { TALL_TOUCH } else { TALL };
+        let rest = gaps.height() + notice;
         ui.spacing_mut().item_spacing.y = 0.0;
         if self.phone.compact {
             // At a phone's size the controls stay put at the foot, whatever
@@ -174,9 +183,11 @@ impl ViewCtx<'_> {
         } else {
             self.cover_block(ui, &t, full.height() - rest, chapter_name);
         }
-        self.player_controls(ui, &t, TALL, chapter_name);
+        self.player_controls(ui, &t, gaps, chapter_name);
         if notice > 0.0 {
-            let within = Rect::from_min_max(full.min, pos2(full.right(), full.bottom() + f32::from(PLAYER_MARGIN_BOTTOM) - 2.0));
+            // The compact column reaches lower by the pills' reach.
+            let foot = if self.phone.compact { PILL_PAD } else { 0.0 };
+            let within = Rect::from_min_max(full.min, pos2(full.right(), full.bottom() + f32::from(PLAYER_MARGIN_BOTTOM) - 2.0 - foot));
             self.sleep_notice(ui, within);
         }
     }
@@ -193,13 +204,16 @@ impl ViewCtx<'_> {
         let col_w = (full.width() / 2.0).clamp(WIDE_COLUMN_MIN, WIDE_COLUMN_MAX).min(full.width()).floor();
         let room = (full.width() - col_w - WIDE_GAP).max(0.0);
         let chapters = self.chapters_inline();
+        // Only the pills' targets reach into the margin under the column;
+        // the cover's side keeps it.
+        let beside = Rect::from_min_max(full.min, pos2(full.right(), full.bottom() - PILL_PAD));
         let (left, column) = if chapters {
-            let left = Rect::from_min_size(full.min, vec2(room, full.height()));
+            let left = Rect::from_min_size(full.min, vec2(room, beside.height()));
             (left, Rect::from_min_max(pos2(full.right() - col_w, full.top()), full.max))
         } else {
-            let side = room.min(full.height()).floor();
+            let side = room.min(beside.height()).floor();
             let x = full.left() + ((full.width() - side - WIDE_GAP - col_w) / 2.0).max(0.0).floor();
-            let cover = Rect::from_min_size(pos2(x, full.center().y - side / 2.0), vec2(side, side));
+            let cover = Rect::from_min_size(pos2(x, beside.center().y - side / 2.0), vec2(side, side));
             (cover, Rect::from_min_size(pos2(cover.right() + WIDE_GAP, full.top()), vec2(col_w, full.height())))
         };
         if chapters {
@@ -228,7 +242,7 @@ impl ViewCtx<'_> {
         self.player_controls(&mut col, t, WIDE, chapter_name);
         // The column has no height to spare for the last-minute notice: it
         // floats over the foot of the cover's side instead.
-        self.sleep_notice(ui, Rect::from_x_y_ranges(left.x_range(), full.y_range()));
+        self.sleep_notice(ui, Rect::from_x_y_ranges(left.x_range(), beside.y_range()));
     }
 
     /// The scrubber over the book's line, the times, the transport and the
@@ -266,7 +280,7 @@ impl ViewCtx<'_> {
         ui.add_space(gaps.transport);
         self.large_transport(ui, t);
         ui.add_space(gaps.controls);
-        self.room_controls(ui, t);
+        self.room_controls(ui, t, gaps.pills);
     }
 
     /// The cover as large as `height` allows over the book and chapter,
@@ -346,15 +360,17 @@ impl ViewCtx<'_> {
 
     /// The bookmark, sleep and speed pills, each a control of its own,
     /// centred as one group under the transport.
-    fn room_controls(&mut self, ui: &mut Ui, t: &Tokens) {
-        let size = Pill::ROOM;
+    fn room_controls(&mut self, ui: &mut Ui, t: &Tokens, size: Pill) {
         let speed = self.player.speed;
         let sleep_w = controls::pill_width(ui, size, Some(Icon::Moon), self.sleep_text().as_deref());
         let speed_w = controls::pill_width(ui, size, None, Some(&crate::timeline::speed_label(speed)));
         let gap = 10.0;
+        // The bookmark's target reaches past it on both sides; the group is
+        // centred and spaced by what's drawn.
+        let reach = (size.target - size.height).max(0.0) / 2.0;
         let total = size.height + gap + sleep_w + gap + speed_w;
-        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), size.height), Sense::hover());
-        let start = row.left() + ((row.width() - total) / 2.0).max(0.0);
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), size.height + 2.0 * reach), Sense::hover());
+        let start = row.left() + ((row.width() - total) / 2.0).max(0.0) - reach;
         let mut line = ui.new_child(
             UiBuilder::new()
                 .id_salt("room-controls")
@@ -366,6 +382,9 @@ impl ViewCtx<'_> {
             && let Some(add) = super::bookmarks::at_current_position(self.player)
         {
             self.actions.push(add);
+        }
+        if reach > 0.0 {
+            line.add_space(-reach);
         }
         self.sleep_control(&mut line, size);
         let pill = controls::speed_pill(&mut line, t, speed, size);
@@ -699,5 +718,53 @@ mod tests {
     fn the_books_time_left_reads_as_one_sentence() {
         assert_eq!(super::book_left_line(17_820.0, 1.5), "4h 57m left in the book at 1.5×");
         assert_eq!(super::book_left_line(59.0, 1.0), "1m left in the book");
+    }
+    fn thumb_sized(what: &str, rect: egui::Rect) {
+        let touch = super::super::phone::TOUCH;
+        assert!(rect.width() >= touch - 0.5 && rect.height() >= touch - 0.5, "{what} is under a thumb's size: {rect:?}");
+    }
+
+    const PILLS: [&str; 3] = ["Add bookmark (⌘B)", "Sleep timer", "Playback speed, 1.5×"];
+
+    #[test]
+    fn the_compact_players_pills_are_a_thumbs_targets_upright_and_on_its_side() {
+        for size in [[360.0, 720.0], [720.0, 330.0], [760.0, 300.0]] {
+            let dir = tempfile::tempdir().unwrap();
+            let h = phone_player(dir.path(), size);
+            let pills: Vec<egui::Rect> = PILLS.iter().map(|p| h.get_by_label(&shell::keys::shown(p)).rect()).collect();
+            for (name, rect) in PILLS.iter().zip(&pills) {
+                thumb_sized(name, *rect);
+                assert!(rect.bottom() <= size[1] && rect.right() <= size[0], "{name} at {size:?}: {rect:?}");
+            }
+            assert!(pills.windows(2).all(|w| w[0].right() <= w[1].left() + 0.5), "the targets don't overlap: {pills:?}");
+        }
+    }
+
+    #[test]
+    fn the_compact_players_sleep_and_speed_menus_have_a_thumbs_targets_and_no_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = phone_player(dir.path(), [360.0, 720.0]);
+        h.get_by_label("Sleep timer").click();
+        h.run_steps(3);
+        for chip in ["5 min", "End of chapter", "Less custom timer", "More custom timer"] {
+            assert!(h.get_by_label(chip).rect().height() >= super::super::phone::TOUCH - 0.5, "{chip}");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = phone_player(dir.path(), [360.0, 720.0]);
+        h.get_by_label("Playback speed, 1.5×").click();
+        h.run_steps(3);
+        thumb_sized("Slower", h.get_by_label("Slower").rect());
+        thumb_sized("Faster", h.get_by_label("Faster").rect());
+        assert!(h.query_by_label("Step").is_none(), "no keys to step with on a phone");
+        // The switch's row is a thumb's height: a tap 18 below the switch's
+        // middle, beside its name, still flips it.
+        let switch = h.get_by_label("Voice boost").rect();
+        let at = egui::pos2(switch.left() - 100.0, switch.center().y + 18.0);
+        h.event(egui::Event::PointerMoved(at));
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
+        }
+        h.run_steps(3);
+        assert!(h.state().as_ref().unwrap().prefs.get(|s| s.playback.voice_boost));
     }
 }

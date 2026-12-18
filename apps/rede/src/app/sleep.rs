@@ -21,8 +21,11 @@ use std::time::Instant;
 const PRESETS: [u32; 6] = [5, 15, 30, 45, 60, 90];
 /// The lengths the custom cell steps through: the timer takes 5 to 120.
 const SLEEP_LENGTHS: [u32; 10] = [5, 10, 15, 20, 30, 45, 60, 75, 90, 120];
-/// The popover's width, and the gap between its chips.
+/// The popover's width, and the gap between its chips. In the compact
+/// layout it's wider, so the chips can be a thumb's size and the custom
+/// cell's − and + still leave its value room.
 const SLEEP_W: f32 = 264.0;
+const SLEEP_TOUCH_W: f32 = 320.0;
 const GRID_GAP: f32 = 6.0;
 /// What the running timer's button says: the engine's extension, 10 minutes.
 const EXTEND_SHORT: &str = "Add 10 min";
@@ -78,7 +81,8 @@ impl ViewCtx<'_> {
     }
 
     fn sleep_menu_with(&mut self, pill: &Response, left: Option<f64>) {
-        kit::popover(pill, SLEEP_W, |ui| {
+        let w = if self.phone.compact { SLEEP_TOUCH_W } else { SLEEP_W };
+        kit::popover(pill, w, |ui| {
             kit::popover_title(ui, "Sleep timer", left.is_none().then_some("Off"));
             ui.add_space(10.0);
             let at_chapter_end = self.sleeps_at_chapter_end();
@@ -99,12 +103,13 @@ impl ViewCtx<'_> {
     fn sleep_grid(&mut self, ui: &mut Ui, at_chapter_end: bool) {
         let w = ui.available_width();
         let cell = (w - 2.0 * GRID_GAP) / 3.0;
+        let chip_h = if self.phone.compact { super::phone::TOUCH } else { kit::CHIP_H };
         let start = |actions: &mut Vec<Action>, choice| actions.push(Action::Playback(Control::Sleep(Some(choice))));
         for row in PRESETS.chunks(3) {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = GRID_GAP;
                 for &minutes in row {
-                    if kit::choice_chip(ui, &format!("{minutes} min"), false, Some(cell)).clicked() {
+                    if kit::choice_chip_sized(ui, &format!("{minutes} min"), false, Some(cell), chip_h).clicked() {
                         start(self.actions, Choice::Minutes(minutes));
                         ui.close();
                     }
@@ -115,12 +120,12 @@ impl ViewCtx<'_> {
         let half = (w - GRID_GAP) / 2.0;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = GRID_GAP;
-            if kit::choice_chip(ui, "End of chapter", at_chapter_end, Some(half)).clicked() && !at_chapter_end {
+            if kit::choice_chip_sized(ui, "End of chapter", at_chapter_end, Some(half), chip_h).clicked() && !at_chapter_end {
                 start(self.actions, Choice::Chapter);
                 ui.close();
             }
             let mut prefs = self.playback;
-            let custom = kit::stepper_chip(ui, &mut prefs.sleep_minutes, &SLEEP_LENGTHS, half, CUSTOM, |m| format!("{m} min"));
+            let custom = kit::stepper_chip_sized(ui, &mut prefs.sleep_minutes, &SLEEP_LENGTHS, vec2(half, chip_h), CUSTOM, |m| format!("{m} min"));
             if custom.stepped {
                 self.actions.push(Action::Prefs(PrefsAction::Playback(prefs)));
             }

@@ -154,7 +154,11 @@ impl RedeApp {
             }
             // On its side the window is short: the column fits only if the
             // margins give it what they can.
-            let (top, bottom, min_h) = if self.phone.wide { (4, 8, super::player_view::WIDE_MIN_H) } else { (8, 16, super::player_view::LARGE_MIN_H) };
+            // The pills' targets reach into the bottom margin (see
+            // `player_view::PILL_PAD`), so it gives that up.
+            let pad = super::player_view::PILL_PAD as i8;
+            let (top, bottom, min_h) =
+                if self.phone.wide { (4, 8 - pad, super::player_view::WIDE_MIN_H) } else { (8, 16 - pad, super::player_view::LARGE_MIN_H) };
             let margin = egui::Margin { left: MARGIN_X, right: MARGIN_X, top, bottom };
             return egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(t.bg).inner_margin(margin))
