@@ -168,6 +168,34 @@ fn a_long_pause_rewinds_on_resume_and_short_pauses_do_not() {
 }
 
 #[test]
+fn a_seek_during_a_long_pause_resumes_at_the_chosen_chapter() {
+    let engine = Fake::default();
+    let mut player = Player::default();
+    let now = Instant::now();
+    player.load(opened(true), 1.0, &engine, now).unwrap();
+    let mut notes = Vec::new();
+    player.control(Control::Toggle, 5.0, &engine, now, &mut notes);
+    let later = now + Duration::from_secs(600);
+    player.control(Control::Seek(40.0), 5.0, &engine, later, &mut notes);
+    player.control(Control::Toggle, 5.0, &engine, later, &mut notes);
+    assert_eq!(player.position, 40.0);
+    assert!(!player.paused);
+}
+
+#[test]
+fn following_another_device_keeps_the_long_pause_rewind() {
+    let engine = Fake::default();
+    let mut player = Player::default();
+    let now = Instant::now();
+    player.load(opened(true), 1.0, &engine, now).unwrap();
+    let mut notes = Vec::new();
+    player.control(Control::Toggle, 5.0, &engine, now, &mut notes);
+    player.follow_position(40.0, &engine);
+    player.control(Control::Toggle, 5.0, &engine, now + Duration::from_secs(600), &mut notes);
+    assert_eq!(player.position, 35.0);
+}
+
+#[test]
 fn reports_count_wall_time_and_exclude_pause_and_buffering() {
     let engine = Fake::default();
     let mut player = Player::default();

@@ -221,6 +221,12 @@ impl Player {
         }
     }
 
+    /// Following another device on resume keeps the pause rewind and
+    /// doesn't report a new local seek back to the server.
+    pub fn follow_position(&mut self, at: f64, engine: &dyn Transport) {
+        self.seek(at, engine);
+    }
+
     fn seek(&mut self, at: f64, engine: &dyn Transport) {
         let Some(book) = &self.book else { return };
         let Some((file, offset)) = book.timeline.locate(at) else { return };
@@ -345,6 +351,9 @@ impl Player {
                     Control::NextChapter => timeline.next_chapter(self.position),
                     _ => unreachable!(),
                 };
+                // An explicit seek during a long pause chooses the exact
+                // place to resume. Rewinding could cross a chapter boundary.
+                self.paused_at = None;
                 self.seek(at, engine);
                 self.report(false, false, notes);
             }

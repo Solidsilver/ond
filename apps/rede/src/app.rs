@@ -196,7 +196,7 @@ pub enum Action {
     PlayBook(String),
     /// A chapter chosen on a book's page: the book plays from its start,
     /// opened first if it isn't the one loaded. A jump that costs the loaded
-    /// book its place offers Undo ([`RedeApp::offer_jump_back`]).
+    /// book its place offers Undo.
     PlayBookAt {
         id: String,
         time: f64,
@@ -330,6 +330,7 @@ pub struct RedeApp {
     listening: Option<crate::listening::Listening>,
     playback_generation: u64,
     opening: bool,
+    chapter_jump: Option<playing::ChapterJump>,
     resume_pending: bool,
     /// When a resume pull has waited long enough to play from the local
     /// position instead.
@@ -449,6 +450,7 @@ impl RedeApp {
             listening: None,
             playback_generation: 0,
             opening: false,
+            chapter_jump: None,
             resume_pending: false,
             resume_deadline: None,
             sleep_wake: Default::default(),
@@ -641,29 +643,8 @@ impl RedeApp {
                 self.remove_all_downloads();
             }
             Action::PlayBook(id) => self.play_book(id, None),
-            Action::PlayBookAt { id, time, chapter } => {
-                let back = self.jump_back(&id, time);
-                let generation = self.playback_generation;
-                let moved = if self.player.book.as_ref().is_some_and(|b| b.key.item == id) && self.player.active {
-                    self.playback_control(crate::player::Control::Seek(time));
-                    if self.player.paused {
-                        self.playback_control(crate::player::Control::Toggle);
-                    }
-                    true
-                } else {
-                    self.play_book(id, Some(time));
-                    // Not signed in, nothing was opened: nothing to undo.
-                    self.playback_generation != generation
-                };
-                if moved {
-                    self.offer_jump_back(back, &chapter);
-                }
-            }
-            Action::SeekChapter { time, chapter } => {
-                let back = self.player.book.as_ref().and_then(|b| self.jump_back(&b.key.item, time));
-                self.playback_control(crate::player::Control::Seek(time));
-                self.offer_jump_back(back, &chapter);
-            }
+            Action::PlayBookAt { id, time, chapter } => self.play_chapter(id, time, chapter),
+            Action::SeekChapter { time, chapter } => self.seek_chapter(time, chapter),
             Action::MarkFinished(id) => self.mark_finished(id),
             Action::MarkUnfinished(id) => self.mark_unfinished(id),
             Action::StartOver(id) => self.start_over(id),

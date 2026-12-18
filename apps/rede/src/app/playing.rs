@@ -16,6 +16,14 @@ const RESUME_WAIT: Duration = Duration::from_millis(2_500);
 /// chapter just begun costs nothing worth undoing.
 const JUMP_UNDO_SECS: f64 = 30.0;
 
+/// A chapter jump belongs to the current playback generation. An open
+/// can take longer than the toast lasts, so hold it until the book loads.
+pub(super) struct ChapterJump {
+    back: accounts::ItemKey,
+    time: f64,
+    message: String,
+}
+
 impl RedeApp {
     fn ensure_engine(&mut self) -> Result<(), Failure> {
         if self.engine.is_none() {
@@ -52,6 +60,7 @@ impl RedeApp {
             return;
         };
         self.playback_control(Control::Stop);
+        self.clear_chapter_jump();
         self.player.book = None;
         self.playback_generation += 1;
         self.opening = true;
@@ -60,19 +69,53 @@ impl RedeApp {
         listening.send(Request::Open { generation: self.playback_generation, key, at });
     }
 
-    /// Where Undo would take a chapter jump to `time` in book `id` back to,
-    /// if the jump costs the loaded book its place.
-    pub(super) fn jump_back(&self, id: &str, time: f64) -> Option<(accounts::ItemKey, f64)> {
-        let book = self.player.book.as_ref()?;
-        undo_place(&book.key, self.player.position, id, time)
+    pub(super) fn play_chapter(&mut self, id: String, time: f64, chapter: String) {
+        if self.player.active && self.player.book.as_ref().is_some_and(|b| b.key.item == id) {
+            self.seek_chapter(time, chapter);
+            if self.player.paused {
+                // The listener just chose where to start. A resume pull
+                // could put them straight back at the old position.
+                self.resume_pending = false;
+                self.resume_deadline = None;
+                self.apply_playback_control(Control::Toggle);
+            }
+            return;
+        }
+        let jump = self.chapter_jump(&id, time, chapter);
+        let before = self.playback_generation;
+        self.play_book(id, Some(time));
+        if self.playback_generation != before {
+            self.chapter_jump = jump;
+        }
     }
 
-    /// "Jumped to" the chapter, with Undo back to `back`: the same book's
-    /// earlier place, or the book that was loaded, reopened there. It fades
-    /// as any confirmation does.
-    pub(super) fn offer_jump_back(&mut self, back: Option<(accounts::ItemKey, f64)>, chapter: &str) {
-        if let Some((item, time)) = back {
-            self.ui.toasts.note(format!("Jumped to {}", chapter.trim()), "Undo", Action::JumpToBookmark { item, time });
+    pub(super) fn seek_chapter(&mut self, time: f64, chapter: String) {
+        // A row can still be on screen when the last file ends. Seeking
+        // through its closed session would report the book unfinished.
+        let Some(book) = self.player.book.as_ref().filter(|_| self.player.active) else { return };
+        let time = book.timeline.clamp(time);
+        let jump = self.chapter_jump(&book.key.item, time, chapter);
+        self.playback_control(Control::Seek(time));
+        self.clear_chapter_jump();
+        self.chapter_jump = jump;
+        self.offer_jump_back();
+    }
+
+    fn chapter_jump(&self, id: &str, time: f64, chapter: String) -> Option<ChapterJump> {
+        let book = self.player.book.as_ref().filter(|_| self.player.active)?;
+        let (back, time) = undo_place(&book.key, self.player.position, id, time)?;
+        Some(ChapterJump { back, time, message: format!("Jumped to {}", chapter.trim()) })
+    }
+
+    pub(super) fn clear_chapter_jump(&mut self) {
+        if let Some(jump) = self.chapter_jump.take() {
+            self.ui.toasts.remove(&jump.message);
+        }
+    }
+
+    fn offer_jump_back(&mut self) {
+        if let Some(jump) = &self.chapter_jump {
+            self.ui.toasts.note(jump.message.clone(), "Undo", Action::JumpToBookmark { item: jump.back.clone(), time: jump.time });
             self.ctx.request_repaint();
         }
     }
@@ -282,17 +325,24 @@ impl RedeApp {
                 match result {
                     Ok(opened) => {
                         if let Err(error) = self.ensure_engine() {
+                            self.clear_chapter_jump();
                             self.show_failure(error);
                             return;
                         }
                         let result = self.player.load(*opened, self.shown.playback.speed, self.engine.as_ref().unwrap(), Instant::now());
                         if let Err(error) = result {
+                            self.clear_chapter_jump();
                             self.show_error(error);
+                        } else {
+                            self.offer_jump_back();
                         }
                         self.remove_stopped_downloads();
                         self.send_activity();
                     }
-                    Err(error) => self.show_failure(error),
+                    Err(error) => {
+                        self.clear_chapter_jump();
+                        self.show_failure(error);
+                    }
                 }
             }
             Event::Refreshed { generation, result } if generation == self.playback_generation => match result {
@@ -330,7 +380,7 @@ impl RedeApp {
             Event::ResumeReady { generation } if generation == self.playback_generation && self.resume_pending => {
                 self.resume_pending = false;
                 self.resume_deadline = None;
-                if self.player.paused {
+                if self.player.active && self.player.paused {
                     self.apply_playback_control(Control::Toggle);
                 }
             }
@@ -370,7 +420,7 @@ impl RedeApp {
             if now >= deadline {
                 self.resume_pending = false;
                 self.resume_deadline = None;
-                if self.player.paused {
+                if self.player.active && self.player.paused {
                     self.apply_playback_control(Control::Toggle);
                 }
             } else {
@@ -456,6 +506,70 @@ mod tests {
         assert_eq!(undo_place(&book, 14_200.0, "book-0", 27_200.0), Some((book.clone(), 14_200.0)));
         assert_eq!(undo_place(&book, 14_200.0, "book-0", 14_200.0 - JUMP_UNDO_SECS), None, "back to the chapter just begun");
         assert_eq!(undo_place(&book, 14_200.0, "book-1", 14_200.0), Some((book.clone(), 14_200.0)), "another book, wherever it starts");
+    }
+
+    #[test]
+    fn a_failed_chapter_open_never_announces_a_jump() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = super::super::fixture::app(&egui::Context::default(), dir.path(), 2);
+        super::super::fixture::playing(&mut app, true);
+        let (worker, mut requests) = crate::listening::Listening::capture();
+        app.listening = Some(worker);
+        app.apply(Action::PlayBookAt { id: "book-1".into(), time: 3400.0, chapter: "Second".into() });
+        let open = std::iter::from_fn(|| requests.try_recv().ok()).find(|r| matches!(r, Request::Open { .. })).unwrap();
+        let Request::Open { generation, key, at } = open else { unreachable!() };
+        assert_eq!((key.item.as_str(), at), ("book-1", Some(3400.0)));
+        assert!(app.ui.toasts.texts().is_empty());
+        app.playback_event(Event::Opened { generation, result: Err(Failure::Local("No files".into())) });
+        assert!(app.ui.toasts.texts().is_empty());
+    }
+
+    #[test]
+    fn a_finished_book_ignores_a_late_chapter_tap_but_explicit_undo_reopens_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = super::super::fixture::app(&egui::Context::default(), dir.path(), 1);
+        super::super::fixture::playing(&mut app, true);
+        let (worker, mut requests) = crate::listening::Listening::capture();
+        app.listening = Some(worker);
+        let item = app.player.book.as_ref().unwrap().key.clone();
+        app.player.active = false;
+        app.player.position = 40_920.0;
+        app.apply(Action::SeekChapter { time: 0.0, chapter: "First".into() });
+        assert!(app.ui.toasts.texts().is_empty());
+        assert!(requests.try_recv().is_err());
+        app.apply(Action::JumpToBookmark { item: item.clone(), time: 14_200.0 });
+        assert!(std::iter::from_fn(|| requests.try_recv().ok()).any(|r| matches!(r, Request::Open { key, at: Some(14_200.0), .. } if key == item)));
+    }
+
+    #[test]
+    fn a_chapter_choice_supersedes_an_earlier_resume_and_its_pull() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = super::super::fixture::app(&egui::Context::default(), dir.path(), 1);
+        super::super::fixture::playing(&mut app, true);
+        let (worker, mut requests) = crate::listening::Listening::capture();
+        app.listening = Some(worker);
+        app.playback_control(Control::Toggle);
+        assert!(app.resume_pending);
+        app.apply(Action::PlayBookAt { id: "book-0".into(), time: 3400.0, chapter: "Second".into() });
+        assert!(!app.resume_pending);
+        assert_eq!(std::iter::from_fn(|| requests.try_recv().ok()).filter(|r| matches!(r, Request::Resume { .. })).count(), 1);
+        // A paused seek has already reported its position when an earlier
+        // pull comes back. Even its separate reconciliation must lose.
+        let item = app.player.book.as_ref().unwrap().key.clone();
+        let progress = |secs, stamp| sources::Progress {
+            item: item.clone(),
+            position: sources::Position::from_secs(secs),
+            finished: false,
+            at: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(stamp)),
+        };
+        app.player.position = 3400.0;
+        app.positions.insert(item.item.clone(), progress(3400.0, 3));
+        app.playback_event(Event::Reconciled(crate::listening::Reconciled { previous: progress(14_200.0, 1), current: progress(18_000.0, 2) }));
+        assert_eq!(app.player.position, 3400.0);
+        assert!(app.reconciliation.is_none());
+        assert_eq!(app.ui.toasts.button("Jumped to Second"), Some("Undo"));
+        let _ = app.teardown_session();
+        assert!(app.ui.toasts.texts().is_empty());
     }
 
     #[test]

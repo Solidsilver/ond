@@ -274,6 +274,9 @@ impl ViewCtx<'_> {
             area = area.vertical_scroll_offset(offset.max(0.0));
         }
         area.show_rows(ui, row_h, chapters.len(), |ui, rows| {
+            if !self.player.active {
+                ui.disable();
+            }
             for n in rows {
                 let chapter = &chapters[n];
                 let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
@@ -281,7 +284,7 @@ impl ViewCtx<'_> {
                 let current = at >= chapter.start && at < chapter.end;
                 resp.widget_info(|| {
                     let state = if current { ", playing" } else { "" };
-                    egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{}, {length}{state}", chapter.title))
+                    egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), format!("{}, {length}{state}", chapter.title))
                 });
                 if resp.hovered() && !current {
                     ui.painter().rect_filled(row, 4.0, t.hover);

@@ -357,6 +357,7 @@ impl RedeApp {
         self.playback_control(crate::player::Control::Stop);
         self.playback_generation += 1;
         self.opening = false;
+        self.clear_chapter_jump();
         let finished = self.listening.take().map(crate::listening::Listening::finish);
         if let Some(engine) = self.engine.take() {
             engine.shutdown(Duration::from_secs(2));
