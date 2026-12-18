@@ -91,7 +91,11 @@ URLs private. They contain a short-lived authorization code.
 | `--socket=pulseaudio` | The runtime's ALSA pulse plugin routes playback to PulseAudio or pipewire-pulse |
 | `--share=network` | The Audiobookshelf server |
 | `--talk-name=org.freedesktop.secrets` | Sign-in tokens in the secret service (GNOME Keyring on Phosh) |
+| `--own-name=org.mpris.MediaPlayer2.rede` | MPRIS: the lock screen's and quick settings' media controls, and headset buttons |
 | `--share=ipc` | X11 shared memory under the fallback |
+
+Holding off suspend while a book plays goes through the Inhibit portal, which
+every Flatpak may talk to, so it needs no permission here.
 
 Keep the native PipeWire socket out of the sandbox. Nura can run PipeWire
 with only virtual sinks while PulseAudio owns the speaker. Given both,

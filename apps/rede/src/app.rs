@@ -313,8 +313,10 @@ pub struct RedeApp {
     /// The sheet over the window, if one is open.
     sheet: Option<sheets::Sheet>,
     engine: Option<audio::EngineHandle>,
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     now_playing: crate::now_playing::Publisher,
+    /// Holds off suspend while a book plays, so a locked phone keeps playing.
+    awake: shell::inhibit::Suspend,
     listening: Option<crate::listening::Listening>,
     playback_generation: u64,
     opening: bool,
@@ -343,7 +345,7 @@ impl RedeApp {
         // The window opened from this plan (see `main`); our title bar follows it.
         crate::window().0.apply_frame(&cc.egui_ctx);
         let app = Self::build(&cc.egui_ctx, Paths::resolve()?)?;
-        #[cfg(target_os = "macos")]
+        #[cfg(unix)]
         app.bridge.media_keys();
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         app.bridge.receive_urls();
@@ -402,7 +404,7 @@ impl RedeApp {
             None => Some(LoginForm::default()),
         };
         let onboarding = login.is_some().then(shell::kit::OnboardingStep::default);
-        #[cfg(target_os = "macos")]
+        #[cfg(unix)]
         shell::now_playing::intervals(f64::from(saved.playback.skip_back), f64::from(saved.playback.skip_forward));
         let connecting = active.as_ref().is_some_and(|a| !a.signed_out);
         if let Some(account) = active.filter(|a| !a.signed_out) {
@@ -431,8 +433,9 @@ impl RedeApp {
             window: window::State::default(),
             sheet: None,
             engine: None,
-            #[cfg(target_os = "macos")]
+            #[cfg(unix)]
             now_playing: Default::default(),
+            awake: shell::inhibit::Suspend::new("Playing an audiobook"),
             listening: None,
             playback_generation: 0,
             opening: false,
@@ -516,13 +519,15 @@ impl RedeApp {
             Msg::Engine { .. } => {}
             Msg::PlaybackTick { session, report } if session == self.bridge.session() => self.report_playback(report),
             Msg::PlaybackTick { .. } => {}
-            #[cfg(target_os = "macos")]
+            #[cfg(unix)]
+            Msg::Remote(shell::now_playing::Remote::Raise) => self.ctx.send_viewport_cmd(egui::ViewportCommand::Focus),
+            #[cfg(unix)]
             Msg::Remote(remote) => {
                 if let Some(control) = crate::now_playing::control(remote, &self.player, self.shown.playback.skip_back, self.shown.playback.skip_forward) {
                     self.playback_control(control);
                 }
             }
-            #[cfg(target_os = "macos")]
+            #[cfg(unix)]
             Msg::Artwork { session, id, bytes } => {
                 if session == self.bridge.session() && self.player.book.as_ref().is_some_and(|b| b.key.to_string() == id) {
                     shell::now_playing::set_artwork(id, bytes);
@@ -751,7 +756,7 @@ impl RedeApp {
                     // and not the engine's whole volume.
                     self.player.set_volume(playback.level(), engine);
                 }
-                #[cfg(target_os = "macos")]
+                #[cfg(unix)]
                 shell::now_playing::intervals(f64::from(playback.skip_back), f64::from(playback.skip_forward));
             }
             PrefsAction::VoiceBoost(enabled) => {
@@ -1102,7 +1107,7 @@ impl eframe::App for RedeApp {
         if let Some(seen) = self.window.seen {
             self.prefs.edit(|s| s.window.remember(seen));
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(unix)]
         shell::now_playing::publish(None, shell::now_playing::State::Stopped, 0.0);
         self.finish_playback();
         self.prefs.flush();

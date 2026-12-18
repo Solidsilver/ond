@@ -6,7 +6,7 @@
 //! The current artwork lives on the main thread too, so each publish can rebuild
 //! the whole info dictionary instead of patching the previous one.
 
-use super::{Info, Remote, State};
+use super::{App, Info, Remote, State};
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
 use objc2::AnyThread;
@@ -35,7 +35,8 @@ thread_local! {
 }
 
 /// Registers the remote command handlers. `handler` runs on the main thread.
-pub fn install(handler: Arc<dyn Fn(Remote) + Send + Sync>, skip: bool) {
+/// `skip` turns on the skip-interval buttons (see [`intervals`]).
+pub fn install(_app: App, handler: Arc<dyn Fn(Remote) + Send + Sync>, skip: bool) {
     DispatchQueue::main().exec_async(move || {
         // SAFETY: MediaPlayer calls on the main queue, which is where we are.
         unsafe {

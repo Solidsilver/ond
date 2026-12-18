@@ -48,6 +48,7 @@ appstreamcli validate --no-net --explain "$files/share/metainfo/$APP_ID.metainfo
 # Exposing its socket makes cpal prefer a silent loopback. Keep playback on
 # the runtime's ALSA pulse plugin, which also works with pipewire-pulse.
 # The secret service holds the Audiobookshelf tokens (keyring over zbus).
+# MPRIS gives the lock screen and quick settings their media controls.
 # ReserveDevice1 is only asked for by bit-perfect mode, which also needs
 # /dev/snd; that is left out here (--device=dri, not all), so bit-perfect
 # reports the device as unavailable and playback stays on the sound server.
@@ -57,7 +58,8 @@ flatpak build-finish "$build" \
   --socket=wayland --socket=fallback-x11 \
   --device=dri \
   --socket=pulseaudio \
-  --talk-name=org.freedesktop.secrets
+  --talk-name=org.freedesktop.secrets \
+  --own-name=org.mpris.MediaPlayer2.rede
 
 if ! grep -q '^sockets=.*pulseaudio;' "$build/metadata" || grep -q 'xdg-run/pipewire-0' "$build/metadata"; then
   echo "Rede needs the PulseAudio socket without direct PipeWire access" >&2

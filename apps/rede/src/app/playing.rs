@@ -205,7 +205,8 @@ impl RedeApp {
     }
 
     fn playback_notes(&mut self, notes: Vec<Note>) {
-        #[cfg(target_os = "macos")]
+        self.keep_awake();
+        #[cfg(unix)]
         if self.now_playing.update(&self.player, self.engine.as_ref().map_or(audio::PlayState::Stopped, |e| e.status.state()), Instant::now())
             && let (Some(book), Some(source)) = (&self.player.book, &self.session.source)
             && let Some(cover) = &book.item.summary.cover
@@ -375,6 +376,15 @@ impl RedeApp {
         });
         if let Some(control) = control {
             self.actions.push(Action::Playback(control));
+        }
+    }
+
+    /// Holds off suspend while a book is playing, and only then. Tests never
+    /// ask the system: they have no session bus to ask.
+    pub(super) fn keep_awake(&mut self) {
+        let playing = self.player.book.is_some() && self.player.active && !self.player.paused;
+        if cfg!(not(test)) {
+            self.awake.hold(playing);
         }
     }
 

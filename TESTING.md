@@ -88,7 +88,7 @@ Snapshots draw each zoom offscreen; they can't move a real window. Check in both
 Try at least one GNOME and one KDE Plasma session, Wayland and X11 if you can.
 - [ ] Installs with `./install.sh`; Ond appears in the app grid with its icon, and the running window gets the same icon in the dock/taskbar (app id `dev.solidsilver.ond`).
 - [ ] Playback goes through PipeWire in Normal mode: `pw-top` lists Ond while playing. The output picker lists the ALSA sound cards; bit-perfect takes the card from PipeWire and gives it back a few seconds after playback stops (`pw-top` shows the sink go and come back). Unplugging the active device falls back cleanly.
-- [ ] Media controls: GNOME's top-bar player / KDE's media widget show title, artist, album and cover; play/pause, next, previous and the seek bar work. Clicking the player should bring Ond forward; on Wayland the compositor may only flag it as wanting attention (it won't hand over focus without an activation token), which is fine. Media keys work. `playerctl metadata` shows the track.
+- [ ] Media controls: GNOME's top-bar player / KDE's media widget show title, artist, album and cover; play/pause, next, previous and the seek bar work. Clicking the player should bring Ond forward; on Wayland the compositor may only flag it as wanting attention (it won't hand over focus without an activation token), which is fine. Media keys work. `playerctl metadata` shows the track. The backend now lives in `shell::now_playing`: check it still behaves as before.
 - [ ] Ctrl+Alt+←/→ (skip 10 s): GNOME uses these to switch workspaces by default, so they may never reach Ond there. Note whether they do.
 - [ ] KDE Connect or GSConnect controls playback from a phone.
 - [ ] The password survives a relaunch (GNOME Keyring / KWallet).
@@ -269,6 +269,10 @@ select AirPlay or another output in the system controls for now. Bookmarks
 - [ ] On Phosh, turn the phone on its side with a book playing: the tabs and the strip share one bar. Open the Player upright, then rotate both ways: it stays open, with the cover beside the controls on its side and nothing cut off. Open the chapters on its side and play one.
 - [ ] On Phosh, the title bar shows no close button beside Settings, in the library and in Settings. On a desktop, a floating window narrower than 640 still shows its window buttons; maximized, it shows none.
 - [ ] After the Flatpak is installed, Phosh's app drawer lists Rede with "Show only mobile-friendly apps" on, and GNOME Software shows it as adaptive.
+- [ ] Lock the phone while a book plays. The lock screen's media controls show the book, the chapter line and the authors with the cover; play/pause works, and next/previous skip forward/back by Settings' intervals. Change speed and check the position still tracks on the lock screen.
+- [ ] The quick-settings media widget shows the same; its seek (where offered) lands on the book's timeline across chapters and files. Tapping it brings Rede forward.
+- [ ] With wired and Bluetooth headsets, play/pause toggles and the next/previous buttons skip by the intervals rather than changing chapter.
+- [ ] Set idle suspend to its shortest delay, play a book and lock the screen. Playback continues well past the delay. Pause, and the phone suspends on schedule again; repeat after stopping and after signing out. `gdbus call --session -d org.gnome.SessionManager -o /org/gnome/SessionManager -m org.gnome.SessionManager.IsInhibited 4` reports true only while playing.
 
 - [ ] Password sign-in works with a running, unlocked Secret Service keyring (GNOME Keyring or KWallet); quit and relaunch without signing in again.
 - [ ] Test the installed Linux archive and the Flatpak separately. Check that `gio mime x-scheme-handler/rede` lists `dev.solidsilver.rede.desktop`. On Phosh, check the browser prompt and app switching with touch.
@@ -276,7 +280,7 @@ select AirPlay or another output in the system controls for now. Bookmarks
 - [ ] Quit Rede while the browser is open and finish within five minutes. The browser should launch Rede and finish the pending sign-in. Repeat after cancelling the attempt in Rede and confirm the old link cannot sign in.
 - [ ] With only the shared `audiobookshelf://oauth` allowed, check that Rede explains how to enable its own redirect. Keep authorization URLs, codes and tokens out of bug reports.
 - [ ] PipeWire playback, speed, voice boost and silence removal work; repeat on ALSA where available. Output follows the system device.
-- [ ] On Wayland and X11: app icon/menu entry, dragging and resizing, Full/Player/Mini, keyboard shortcuts and idle CPU. MPRIS/media keys are not supported in this beta.
+- [ ] On Wayland and X11: app icon/menu entry, dragging and resizing, Full/Player/Mini, keyboard shortcuts and idle CPU. Media keys play, pause and skip by the skip intervals; `playerctl -p rede metadata` shows the book.
 - [ ] Download, quit, disconnect, relaunch and listen offline; reconnect and check progress and listening sessions on ABS.
 
 ## Rede OpenID sign-in on macOS
