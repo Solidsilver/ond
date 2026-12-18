@@ -38,6 +38,9 @@
 //!   quieter one, either able to say it's waiting), the [`or_divider`]
 //!   between two ways in, a [`notice`] to read, and a [`folder_list`] (the
 //!   folders a source reads, each with a ×, and Choose folder…).
+//! - [`gestures`]: [`back_swipe`], a swipe in from the left edge that
+//!   goes back, with a chevron that follows the finger ([`BACK_EDGE`] and
+//!   [`BACK_TRAVEL`] are where it starts and how far it goes).
 //! - [`logos`]: [`server_logo`], the bundled logo of the server a source
 //!   is on ([`ServerKind`]), in colour or one colour for the theme
 //!   ([`LogoStyle`]), and About's [`logo_credit`] for them.
@@ -133,6 +136,7 @@ pub mod controls;
 pub mod covers;
 pub mod download;
 pub mod form;
+pub mod gestures;
 pub mod logos;
 pub mod menus;
 pub mod nav;
@@ -155,6 +159,7 @@ pub use controls::*;
 pub use covers::*;
 pub use download::*;
 pub use form::*;
+pub use gestures::*;
 pub use logos::*;
 pub use menus::*;
 pub use nav::*;
