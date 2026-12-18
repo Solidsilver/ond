@@ -43,6 +43,11 @@ pub fn snapshot(player: &Player, output: PlayState) -> Option<Snapshot> {
     })
 }
 
+/// How Rede names itself to the system's media controls.
+#[cfg(target_os = "macos")]
+pub const APP: shell::now_playing::App =
+    shell::now_playing::App { name: "rede", identity: "Rede", desktop_entry: "dev.solidsilver.rede", can_raise: false, rates: (0.5, 3.0) };
+
 pub fn control(remote: Remote, player: &Player, back: u32, forward: u32) -> Option<Control> {
     match remote {
         Remote::Play if player.paused || !player.active => Some(Control::Toggle),
@@ -53,6 +58,7 @@ pub fn control(remote: Remote, player: &Player, back: u32, forward: u32) -> Opti
         Remote::Previous => Some(Control::Skip(-f64::from(back))),
         Remote::SkipBy(by) => Some(Control::Skip(by)),
         Remote::Seek(at) => Some(Control::Seek(at)),
+        Remote::Raise => None,
     }
 }
 

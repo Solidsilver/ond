@@ -469,6 +469,7 @@ impl Bridge {
         let tx = self.tx.clone();
         let notify = self.notify.clone();
         shell::now_playing::install(
+            crate::now_playing::APP,
             Arc::new(move |command| {
                 let _ = tx.send(Msg::Remote(command));
                 notify();

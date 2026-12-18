@@ -72,8 +72,6 @@ rfd = "0.17.2"
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 libc = "0.2"
-# MPRIS: GNOME's and KDE's media controls, media keys, and KDE Connect / GSConnect.
-mpris-server = "0.10.0"
 # Reads the desktop's title bar button layout from the settings portal.
 zbus = "5.19.0"
 

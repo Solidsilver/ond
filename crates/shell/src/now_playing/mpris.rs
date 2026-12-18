@@ -3,8 +3,12 @@
 //!
 //! mpris-server's player isn't `Send`, so it lives on a thread of its own with
 //! a single-threaded runtime, and updates reach it over a channel.
+//!
+//! MPRIS has no skip-interval buttons: a client's relative Seek carries its
+//! own offset and arrives as [`Remote::SkipBy`], so `skip` and [`intervals`]
+//! have nothing to set here.
 
-use super::{Info, Remote, State};
+use super::{App, Info, Remote, State};
 use mpris_server::{Metadata, PlaybackStatus, Player, Time, TrackId};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -17,9 +21,9 @@ enum Msg {
 
 static TX: OnceLock<UnboundedSender<Msg>> = OnceLock::new();
 
-/// Claims `org.mpris.MediaPlayer2.ond` on the session bus. `handler` runs on
-/// the MPRIS thread.
-pub fn install(handler: Arc<dyn Fn(Remote) + Send + Sync>) {
+/// Claims `org.mpris.MediaPlayer2.<name>` on the session bus. `handler` runs
+/// on the MPRIS thread.
+pub fn install(app: App, handler: Arc<dyn Fn(Remote) + Send + Sync>, _skip: bool) {
     let (tx, rx) = unbounded_channel();
     if TX.set(tx).is_err() {
         return;
@@ -30,7 +34,7 @@ pub fn install(handler: Arc<dyn Fn(Remote) + Send + Sync>) {
             Err(e) => return tracing::warn!("MPRIS off: no runtime ({e})"),
         };
         tokio::task::LocalSet::new().block_on(&rt, async move {
-            if let Err(e) = serve(handler, rx).await {
+            if let Err(e) = serve(app, handler, rx).await {
                 tracing::warn!("MPRIS off: {e}");
             }
         });
@@ -39,6 +43,9 @@ pub fn install(handler: Arc<dyn Fn(Remote) + Send + Sync>) {
         tracing::warn!("MPRIS off: {e}");
     }
 }
+
+/// Nothing to set; see the module header.
+pub fn intervals(_back: f64, _forward: f64) {}
 
 /// Sets what's playing and where. `None` clears it.
 pub fn publish(info: Option<Info>, state: State, elapsed: f64) {
@@ -55,12 +62,13 @@ pub fn set_artwork(track_id: String, bytes: Vec<u8>) {
     }
 }
 
-async fn serve(handler: Arc<dyn Fn(Remote) + Send + Sync>, mut rx: UnboundedReceiver<Msg>) -> mpris_server::zbus::Result<()> {
-    let player = Player::builder("ond")
-        .identity("Ond")
-        // `dev.solidsilver.ond.desktop`, for the app's name and icon.
-        .desktop_entry("dev.solidsilver.ond")
-        .can_raise(true)
+async fn serve(app: App, handler: Arc<dyn Fn(Remote) + Send + Sync>, mut rx: UnboundedReceiver<Msg>) -> mpris_server::zbus::Result<()> {
+    let player = Player::builder(app.name)
+        .identity(app.identity)
+        .desktop_entry(app.desktop_entry)
+        .can_raise(app.can_raise)
+        .minimum_rate(app.rates.0)
+        .maximum_rate(app.rates.1)
         .can_play(true)
         .can_pause(true)
         .can_go_next(true)
@@ -91,7 +99,8 @@ async fn serve(handler: Arc<dyn Fn(Remote) + Send + Sync>, mut rx: UnboundedRece
     });
     tokio::task::spawn_local(player.run());
 
-    let art_dir = std::env::var_os("XDG_RUNTIME_DIR").map_or_else(std::env::temp_dir, PathBuf::from).join("ond");
+    let root = object_root(app.desktop_entry);
+    let art_dir = std::env::var_os("XDG_RUNTIME_DIR").map_or_else(std::env::temp_dir, PathBuf::from).join(app.name);
     let mut art: Option<(String, PathBuf)> = None;
     let mut last: Option<(Option<Info>, State)> = None;
     while let Some(msg) = rx.recv().await {
@@ -100,7 +109,7 @@ async fn serve(handler: Arc<dyn Fn(Remote) + Send + Sync>, mut rx: UnboundedRece
                 // The same track can come again with more known about it (a
                 // late album name, a duration), so compare everything.
                 let unchanged = last.as_ref().is_some_and(|(i, _)| *i == info);
-                let r = update(&player, info.as_ref(), state, elapsed, unchanged, &art).await;
+                let r = update(&player, &root, info.as_ref(), state, elapsed, unchanged, &art).await;
                 last = Some((info, state));
                 r
             }
@@ -108,7 +117,7 @@ async fn serve(handler: Arc<dyn Fn(Remote) + Send + Sync>, mut rx: UnboundedRece
                 let Some(path) = save_art(&art_dir, &track_id, &bytes, art.take()) else { continue };
                 art = Some((track_id, path));
                 match &last {
-                    Some((Some(info), _)) if Some(&info.key.item) == art.as_ref().map(|(id, _)| id) => player.set_metadata(metadata(info, &art)).await,
+                    Some((Some(info), _)) if Some(&info.track_id) == art.as_ref().map(|(id, _)| id) => player.set_metadata(metadata(&root, info, &art)).await,
                     _ => Ok(()),
                 }
             }
@@ -122,6 +131,7 @@ async fn serve(handler: Arc<dyn Fn(Remote) + Send + Sync>, mut rx: UnboundedRece
 
 async fn update(
     player: &Player,
+    root: &str,
     info: Option<&Info>,
     state: State,
     elapsed: f64,
@@ -133,8 +143,9 @@ async fn update(
         return player.set_playback_status(PlaybackStatus::Stopped).await;
     };
     if !unchanged {
-        player.set_metadata(metadata(info, art)).await?;
+        player.set_metadata(metadata(root, info, art)).await?;
     }
+    player.set_rate(info.rate).await?;
     // MPRIS has no "buffering": clients extrapolate from the rate, and a drift
     // republish corrects them once audio flows.
     player
@@ -150,26 +161,41 @@ async fn update(
     player.seeked(at).await
 }
 
-fn metadata(info: &Info, art: &Option<(String, PathBuf)>) -> Metadata {
+fn metadata(root: &str, info: &Info, art: &Option<(String, PathBuf)>) -> Metadata {
     let mut m = Metadata::new();
-    m.set_trackid(Some(track_id(&info.key.item)));
+    m.set_trackid(Some(track_id(root, &info.track_id)));
     m.set_title(Some(info.title.clone()));
     m.set_artist(info.artist.clone().map(|a| [a]));
     m.set_album(info.album.clone());
     m.set_length(info.duration_secs.map(|d| Time::from_micros((d * 1e6) as i64)));
-    let art = art.as_ref().filter(|(id, _)| *id == info.key.item);
+    let art = art.as_ref().filter(|(id, _)| *id == info.track_id);
     m.set_art_url(art.and_then(|(_, path)| url::Url::from_file_path(path).ok()).map(String::from));
     m
 }
 
-/// A D-Bus object path for the track: `/dev/solidsilver/ond/track/<id>`, with
-/// anything outside `[A-Za-z0-9_]` replaced.
-fn track_id(id: &str) -> TrackId {
-    let clean: String = id.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
-    if clean.is_empty() {
+/// The object path tracks live under: the desktop entry's parts as path
+/// elements, so `dev.solidsilver.ond` gives `/dev/solidsilver/ond/track`.
+fn object_root(desktop_entry: &str) -> String {
+    let mut root = String::new();
+    for part in desktop_entry.split('.').filter(|p| !p.is_empty()) {
+        root.push('/');
+        root.push_str(&clean(part));
+    }
+    root + "/track"
+}
+
+/// A D-Bus object path for the track: `<root>/<id>`, with anything outside
+/// `[A-Za-z0-9_]` replaced.
+fn track_id(root: &str, id: &str) -> TrackId {
+    let id = clean(id);
+    if id.is_empty() {
         return TrackId::NO_TRACK;
     }
-    TrackId::try_from(format!("/dev/solidsilver/ond/track/{clean}")).unwrap_or(TrackId::NO_TRACK)
+    TrackId::try_from(format!("{root}/{id}")).unwrap_or(TrackId::NO_TRACK)
+}
+
+fn clean(s: &str) -> String {
+    s.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect()
 }
 
 /// Writes the cover where the shell can read it (the per-user runtime dir),
@@ -195,7 +221,9 @@ mod tests {
 
     #[test]
     fn track_ids_become_valid_object_paths() {
-        assert_eq!(track_id("a1-b2.c3").to_string(), "/dev/solidsilver/ond/track/a1_b2_c3");
-        assert_eq!(track_id(""), TrackId::NO_TRACK);
+        let root = object_root("dev.solidsilver.ond");
+        assert_eq!(track_id(&root, "a1-b2.c3").to_string(), "/dev/solidsilver/ond/track/a1_b2_c3");
+        assert_eq!(track_id(&root, ""), TrackId::NO_TRACK);
+        assert_eq!(object_root("org.example.my-app"), "/org/example/my_app/track");
     }
 }

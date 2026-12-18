@@ -1,11 +1,15 @@
-//! Ond's music policy over the shared macOS playback integration.
+//! Ond's music policy over the shared playback integration: MediaPlayer on
+//! macOS, MPRIS on Linux and the BSDs.
 
 use super::{Info, Remote, State};
 use shell::now_playing as shared;
 use std::sync::Arc;
 
+const APP: shared::App = shared::App { name: "ond", identity: "Ond", desktop_entry: "dev.solidsilver.ond", can_raise: true, rates: (1.0, 1.0) };
+
 pub fn install(handler: Arc<dyn Fn(Remote) + Send + Sync>) {
     shared::install(
+        APP,
         Arc::new(move |command| {
             handler(match command {
                 shared::Remote::Play => Remote::Play,
@@ -15,6 +19,7 @@ pub fn install(handler: Arc<dyn Fn(Remote) + Send + Sync>) {
                 shared::Remote::Previous => Remote::Previous,
                 shared::Remote::Seek(at) => Remote::Seek(at),
                 shared::Remote::SkipBy(by) => Remote::SkipBy(by),
+                shared::Remote::Raise => Remote::Raise,
             })
         }),
         false,

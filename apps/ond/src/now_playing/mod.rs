@@ -9,20 +9,15 @@
 //! Remote commands (media keys, Control Center) come back to the app as
 //! [`Remote`]s, because acting on them needs the queue.
 //!
-//! One module per system, each with the same `install` / `publish` /
-//! `set_artwork`: MediaPlayer on macOS, MPRIS on Linux and the BSDs, the System
-//! Media Transport Controls on Windows.
+//! Each system's module has the same `install` / `publish` / `set_artwork`:
+//! `system` puts Ond's policy over the shared backends in
+//! [`shell::now_playing`] (MediaPlayer on macOS, MPRIS on Linux and the BSDs),
+//! and `smtc` drives the System Media Transport Controls on Windows.
 
-#[cfg(target_os = "macos")]
-mod macos;
-#[cfg(target_os = "macos")]
-use macos as system;
-#[cfg(all(unix, not(target_os = "macos")))]
-mod mpris;
-#[cfg(all(unix, not(target_os = "macos")))]
-use mpris as system;
 #[cfg(windows)]
 mod smtc;
+#[cfg(unix)]
+mod system;
 #[cfg(windows)]
 use smtc as system;
 #[cfg(windows)]
