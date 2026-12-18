@@ -5,6 +5,7 @@
 //! lock screen and quick settings, GNOME and KDE): the book is the title, the
 //! chapter line the artist, the authors the album, and the rate the speed,
 //! which a client can set (to the speed control's steps).
+//!
 //! A book has no next track, so the system's Next and Previous skip by the
 //! user's intervals, which is what headset buttons should do mid-book.
 //!
@@ -65,7 +66,10 @@ pub const APP: shell::now_playing::App = shell::now_playing::App {
     name: "rede",
     identity: "Rede",
     desktop_entry: "dev.solidsilver.rede",
-    can_raise: true,
+    // Raising would focus the window, which winit's Wayland backend can't do
+    // without an activation token, and MPRIS's Raise carries none. Better no
+    // menu item than one that does nothing.
+    can_raise: false,
     rates: (0.5, 3.0),
     controls_when_stopped: false,
 };
@@ -83,7 +87,7 @@ pub fn control(remote: Remote, player: &Player, back: u32, forward: u32) -> Opti
         Remote::Previous => Some(Control::Skip(-f64::from(back))),
         Remote::SkipBy(by) => Some(Control::Skip(by)),
         Remote::Seek(at) => Some(Control::Seek(at)),
-        // The app raises its window itself; it's not a playback control.
+        // Not offered (see `APP`).
         Remote::Raise => None,
     }
 }

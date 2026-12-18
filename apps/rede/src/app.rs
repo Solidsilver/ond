@@ -520,8 +520,6 @@ impl RedeApp {
             Msg::PlaybackTick { session, report } if session == self.bridge.session() => self.report_playback(report),
             Msg::PlaybackTick { .. } => {}
             #[cfg(unix)]
-            Msg::Remote(shell::now_playing::Remote::Raise) => self.ctx.send_viewport_cmd(egui::ViewportCommand::Focus),
-            #[cfg(unix)]
             Msg::Remote(remote) => self.remote(remote),
             #[cfg(unix)]
             Msg::Artwork { session, id, bytes } => {
