@@ -7,6 +7,10 @@
 //! A book has no next track, so the system's Next and Previous skip by the
 //! user's intervals, which is what headset buttons should do mid-book.
 //!
+//! Stop pauses and keeps the place. Ending the listening session is the
+//! app's own Stop; a lock-screen or headset Stop is someone putting the book
+//! down for a while, and should come back to where they were.
+//!
 //! Skips and seeks need a book in play. Once one finishes or stops, the
 //! player still holds it, and a stray headset Previous would reopen it short
 //! of its end and report it unfinished; so nothing moves it then, and MPRIS
