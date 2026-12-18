@@ -11,7 +11,9 @@
 //!   finding in tinted text), and the one [`empty_state`].
 //! - [`buttons`]: the filled [`primary`], [`secondary`], [`danger`] (and
 //!   [`primary_unavailable`], [`secondary_danger`]; [`primary_sized`] and
-//!   [`primary_unavailable_sized`] span a phone's column), the [`quiet_button`],
+//!   [`primary_unavailable_sized`] span a phone's column, and
+//!   [`secondary_sized`] and [`secondary_danger_sized`] are a thumb's
+//!   height), the [`quiet_button`],
 //!   [`heart_button`] and [`hover_heart`], [`tile_button`] (round, on a
 //!   tile's art), [`chip_button`] (a small tinted chip, Rede's speed and
 //!   sleep timer),
@@ -19,9 +21,13 @@
 //! - [`controls`]: the segmented pill ([`segmented`], [`segmented_wide`],
 //!   [`choice`]; [`icon_choice`] for icons), [`thin_slider`] (and [`thin_slider_marked`]; [`step_slider`] steps a
 //!   whole number on one, beside its [`readout`]), [`switch`]
-//!   (and [`switch_tinted`]), [`stepper`] and its [`step_button`], and
-//!   [`choice_chip`] (one of a grid of choices, lit when on) and
-//!   [`stepper_chip`] (one whose value is the user's own, stepped in place).
+//!   (and [`switch_tinted`], [`switch_sized`] in a thumb's target, and
+//!   [`paint_switch`] for a target of the caller's), [`stepper`] and its
+//!   [`step_button`], [`choice_chip`] (one of a grid of choices, lit when
+//!   on) and [`stepper_chip`] (one whose value is the user's own, stepped in
+//!   place), and the [`accent_swatches`]. Each has a form for a touch
+//!   screen: [`stepper_sized`], [`step_button_sized`], [`choice_chip_sized`],
+//!   [`stepper_chip_sized`] and [`accent_swatches_touch`].
 //! - [`form`]: a form's pieces, for signing in and a source's settings: a
 //!   [`TextField`] with its [`field_label`], [`field_error`] and
 //!   [`field_help`], the full-width [`form_button`] (the main way in, or a
@@ -32,8 +38,9 @@
 //!   is on ([`ServerKind`]), in colour or one colour for the theme
 //!   ([`LogoStyle`]), and About's [`logo_credit`] for them.
 //! - [`rows`]: a [`group`] of [`setting`]s (or [`row_with`] and its
-//!   [`Head`]), hairlines between them ([`divider`]), [`managed`] to lock
-//!   one; [`kv_section`], [`kv_row`] and [`kv_text`] (a label and its value,
+//!   [`Head`], or [`row_sized`] for a taller control), hairlines between
+//!   them ([`divider`]), [`managed`] to lock one, and [`switch_setting`],
+//!   a row a touch screen flips whole ([`TOUCH_TARGET`] is a thumb's least); [`kv_section`], [`kv_row`] and [`kv_text`] (a label and its value,
 //!   the values lined up, as an info panel lists facts); [`row_fill`] (a list
 //!   row's selection or hover); [`LIST_W`], the widest a list of rows grows;
 //!   and [`sidebar_row`] (or [`sidebar_row_logo`], led by a server's logo).
@@ -41,8 +48,9 @@
 //!   [`padded`] to line a block up with its rows, [`popover_title`],
 //!   [`popover_rule`], [`menu_row`] (a command), [`check_row`] (one of a
 //!   set of choices) and [`nested_check_row`] (one under the row above it,
-//!   with a count), [`info_row`] (a fact), [`switch_row`], and [`menu_label`]
-//!   (a quiet button with a chevron that opens one) or [`menu_heading`] (a
+//!   with a count), [`info_row`] (a fact), [`switch_row`] (or
+//!   [`switch_row_sized`]), and [`menu_label`] (a quiet button with a
+//!   chevron that opens one; [`menu_label_sized`] at a thumb's height) or [`menu_heading`] (a
 //!   section heading that does).
 //! - [`sheets`]: [`sheet_frame`] (the frame a sheet over the window is drawn
 //!   in), [`sheet_header`] (its title, and a × that closes it), a question

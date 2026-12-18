@@ -103,11 +103,23 @@ pub fn secondary(ui: &mut Ui, text: &str) -> Response {
     filled(ui, None, text, Fill { text: t.accent, rest: t.field, hover: t.selected, pad: 28.0 }, None)
 }
 
+/// [`secondary`] at least `size`: a thumb's height on a touch screen.
+pub fn secondary_sized(ui: &mut Ui, text: &str, size: Vec2) -> Response {
+    let t = Tokens::of(ui);
+    filled(ui, None, text, Fill { text: t.accent, rest: t.field, hover: t.selected, pad: 28.0 }, Some(size))
+}
+
 /// [`secondary`] for something that can't be taken back (Sign out): red
 /// text, the same quiet fill.
 pub fn secondary_danger(ui: &mut Ui, text: &str) -> Response {
     let t = Tokens::of(ui);
     filled(ui, None, text, Fill { text: t.danger, rest: t.field, hover: t.selected, pad: 28.0 }, None)
+}
+
+/// [`secondary_danger`] at least `size`, as [`secondary_sized`] is.
+pub fn secondary_danger_sized(ui: &mut Ui, text: &str, size: Vec2) -> Response {
+    let t = Tokens::of(ui);
+    filled(ui, None, text, Fill { text: t.danger, rest: t.field, hover: t.selected, pad: 28.0 }, Some(size))
 }
 
 /// A quiet button: muted text (and an icon) that fills on hover, for a

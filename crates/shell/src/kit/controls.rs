@@ -2,8 +2,10 @@
 //! [`segmented_wide`], [`choice`], [`choice_touch`] at a thumb's size, and
 //! [`icon_choice`] for icons), the [`thin_slider`]
 //! (and [`step_slider`], a whole number on one beside its [`readout`]), the [`switch`], the
-//! [`stepper`] and its [`step_button`], the [`choice_chip`], and the
-//! [`stepper_chip`] (a chip whose value it steps).
+//! [`stepper`] and its [`step_button`], the [`choice_chip`], the
+//! [`stepper_chip`] (a chip whose value it steps), and the accent
+//! swatches. The `_sized` and `_touch` forms are the same controls at a
+//! thumb's size, for the compact layout; their defaults are the desktop's.
 
 use super::focus_ring;
 use super::text::elide;
@@ -247,36 +249,63 @@ pub fn switch(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
 
 /// [`switch`] whose track is `on_color` when on (bit-perfect's green).
 pub fn switch_tinted(ui: &mut Ui, on: &mut bool, label: &str, on_color: Color32) -> Response {
-    let t = Tokens::of(ui);
-    let (rect, mut resp) = ui.allocate_exact_size(vec2(30.0, 26.0), Sense::click());
+    switch_with(ui, on, label, on_color, vec2(SWITCH_W, 26.0))
+}
+
+/// [`switch`] drawn the same size in a target `size` big: a thumb's, on a
+/// touch screen.
+pub fn switch_sized(ui: &mut Ui, on: &mut bool, label: &str, size: egui::Vec2) -> Response {
+    let accent = Tokens::of(ui).accent;
+    switch_with(ui, on, label, accent, size.max(vec2(SWITCH_W, 26.0)))
+}
+
+/// A switch's track's width: the least room one takes across.
+pub const SWITCH_W: f32 = 30.0;
+
+fn switch_with(ui: &mut Ui, on: &mut bool, label: &str, on_color: Color32, size: egui::Vec2) -> Response {
+    let (rect, mut resp) = ui.allocate_exact_size(size, Sense::click());
     if resp.clicked() {
         *on = !*on;
         resp.mark_changed();
     }
-    if ui.is_rect_visible(rect) {
-        let sw = Rect::from_center_size(rect.center(), vec2(30.0, 18.0));
-        let how_on = ui.ctx().animate_bool_responsive(resp.id, *on);
-        let track = if *on { on_color } else { t.selected };
-        ui.painter().rect_filled(sw, 9.0, track);
-        let x = egui::lerp(sw.left() + 9.0..=sw.right() - 9.0, how_on);
-        ui.painter().circle_filled(egui::pos2(x, sw.center().y), 7.0, Color32::WHITE);
-        focus_ring(ui, &resp, sw, 9.0);
-    }
+    paint_switch(ui, &resp, rect.center(), *on, on_color);
     let (on, label) = (*on, label.to_owned());
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, true, on, &label));
     resp
+}
+
+/// A switch's track and knob centred on `center`, eased by `resp`'s id
+/// between off and on, for a control whose target is larger than the
+/// switch (a whole settings row).
+pub fn paint_switch(ui: &Ui, resp: &Response, center: egui::Pos2, on: bool, on_color: Color32) {
+    let t = Tokens::of(ui);
+    let sw = Rect::from_center_size(center, vec2(SWITCH_W, 18.0));
+    if !ui.is_rect_visible(sw) {
+        return;
+    }
+    let how_on = ui.ctx().animate_bool_responsive(resp.id, on);
+    let track = if on { on_color } else { t.selected };
+    ui.painter().rect_filled(sw, 9.0, track);
+    let x = egui::lerp(sw.left() + 9.0..=sw.right() - 9.0, how_on);
+    ui.painter().circle_filled(egui::pos2(x, sw.center().y), 7.0, Color32::WHITE);
+    focus_ring(ui, resp, sw, 9.0);
 }
 
 /// A choice shown as a chip: a rounded cell in the field's fill, lit with
 /// the accent when `on`, deeper on hover. `width` sets its width (a grid of
 /// them lines up); `None` fits the text.
 pub fn choice_chip(ui: &mut Ui, text: &str, on: bool, width: Option<f32>) -> Response {
+    choice_chip_sized(ui, text, on, width, CHIP_H)
+}
+
+/// [`choice_chip`] `height` tall: a thumb's, on a touch screen.
+pub fn choice_chip_sized(ui: &mut Ui, text: &str, on: bool, width: Option<f32>, height: f32) -> Response {
     let t = Tokens::of(ui);
     let font = if on { FontId::new(12.5, semibold()) } else { FontId::proportional(12.5) };
     let ink = if on { t.accent } else { t.text };
     let galley = ui.painter().layout_no_wrap(text.to_owned(), font, ink);
     let w = width.unwrap_or(galley.size().x + 20.0);
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, CHIP_H), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, height), Sense::click());
     if ui.is_rect_visible(rect) {
         let fill = match (on, resp.hovered()) {
             (true, hot) => t.accent.gamma_multiply(if hot { 0.24 } else { 0.16 }),
@@ -310,13 +339,27 @@ pub struct StepperChip {
 /// and starts it. `label` names it for a screen reader: the chip is
 /// "`label`, `text`", the ends "Less `label`" and "More `label`".
 pub fn stepper_chip<T: Copy + PartialOrd>(ui: &mut Ui, value: &mut T, steps: &[T], width: f32, label: &str, text: impl Fn(T) -> String) -> StepperChip {
+    stepper_chip_sized(ui, value, steps, vec2(width, CHIP_H), label, text)
+}
+
+/// [`stepper_chip`] `size` big, its ends as wide as it is tall: a thumb's,
+/// on a touch screen.
+pub fn stepper_chip_sized<T: Copy + PartialOrd>(
+    ui: &mut Ui,
+    value: &mut T,
+    steps: &[T],
+    size: egui::Vec2,
+    label: &str,
+    text: impl Fn(T) -> String,
+) -> StepperChip {
     let t = Tokens::of(ui);
     let mut out = StepperChip::default();
-    let (rect, _) = ui.allocate_exact_size(vec2(width, CHIP_H), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let id = ui.scope_id().with(("stepper-chip", label));
-    let end_w = CHIP_H - 4.0;
-    let less = Rect::from_min_size(rect.min, vec2(end_w, CHIP_H));
-    let more = Rect::from_min_size(egui::pos2(rect.right() - end_w, rect.top()), vec2(end_w, CHIP_H));
+    // The desktop's ends sit just inside the chip's corners; a thumb's are square.
+    let end_w = if size.y > CHIP_H { size.y } else { CHIP_H - 4.0 };
+    let less = Rect::from_min_size(rect.min, vec2(end_w, size.y));
+    let more = Rect::from_min_size(egui::pos2(rect.right() - end_w, rect.top()), vec2(end_w, size.y));
     let middle = Rect::from_min_max(egui::pos2(less.right(), rect.top()), egui::pos2(more.left(), rect.bottom()));
     let chip = ui.interact(middle, id, Sense::click());
     if ui.is_rect_visible(rect) {
@@ -359,6 +402,13 @@ pub fn stepper_chip<T: Copy + PartialOrd>(ui: &mut Ui, value: &mut T, steps: &[T
 /// value between steps (an old setting) moves to its neighbour. `label`
 /// names it for a screen reader. True when it changed.
 pub fn stepper<T: Copy + PartialOrd>(ui: &mut Ui, value: &mut T, steps: &[T], label: &str, text: impl Fn(T) -> String) -> bool {
+    stepper_sized(ui, value, steps, label, STEP_BUTTON, text)
+}
+
+/// [`stepper`] with − and + `side` square: a thumb's, on a touch screen.
+/// The field behind them stays no taller than [`STEP_FIELD_MAX`], so the
+/// targets reach past it rather than the control growing into a slab.
+pub fn stepper_sized<T: Copy + PartialOrd>(ui: &mut Ui, value: &mut T, steps: &[T], label: &str, side: f32, text: impl Fn(T) -> String) -> bool {
     let t = Tokens::of(ui);
     if steps.is_empty() {
         return false;
@@ -367,22 +417,24 @@ pub fn stepper<T: Copy + PartialOrd>(ui: &mut Ui, value: &mut T, steps: &[T], la
     let up = steps.iter().find(|s| **s > *value).copied();
     let mut changed = false;
     // Laid out left to right whatever the row's direction, so − comes first.
-    let size = vec2(2.0 * STEP_BUTTON + STEP_VALUE_W, STEP_BUTTON);
+    let size = vec2(2.0 * side + STEP_VALUE_W, side);
     ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
-        ui.painter().rect_filled(Rect::from_min_size(ui.cursor().min, size), 7.0, t.field);
-        if step_button(ui, Icon::Minus, &format!("Less {label}"), down.is_some()).clicked()
+        let field = Rect::from_min_size(ui.cursor().min, size);
+        let field = Rect::from_center_size(field.center(), vec2(size.x, size.y.min(STEP_FIELD_MAX)));
+        ui.painter().rect_filled(field, 7.0, t.field);
+        if step_button_sized(ui, Icon::Minus, &format!("Less {label}"), down.is_some(), side).clicked()
             && let Some(v) = down
         {
             *value = v;
             changed = true;
         }
-        let (r, resp) = ui.allocate_exact_size(vec2(STEP_VALUE_W, STEP_BUTTON), Sense::hover());
+        let (r, resp) = ui.allocate_exact_size(vec2(STEP_VALUE_W, side), Sense::hover());
         let shown = text(*value);
         ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, &shown, FontId::proportional(12.5), t.text);
         let enabled = ui.is_enabled();
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::SpinButton, enabled, format!("{label}, {shown}")));
-        if step_button(ui, Icon::Plus, &format!("More {label}"), up.is_some()).clicked()
+        if step_button_sized(ui, Icon::Plus, &format!("More {label}"), up.is_some(), side).clicked()
             && let Some(v) = up
         {
             *value = v;
@@ -394,20 +446,30 @@ pub fn stepper<T: Copy + PartialOrd>(ui: &mut Ui, value: &mut T, steps: &[T], la
 
 const STEP_BUTTON: f32 = 26.0;
 const STEP_VALUE_W: f32 = 56.0;
+/// The tallest a [`stepper_sized`]'s field is drawn, whatever its targets.
+pub const STEP_FIELD_MAX: f32 = 36.0;
 
 /// A − or + as a [`stepper`] draws it: quiet, filled on hover, faded when
 /// `enabled` is false (the end of the range). For a control that steps
 /// something else, as the speed slider's ends do.
 pub fn step_button(ui: &mut Ui, icon: Icon, label: &str, enabled: bool) -> Response {
+    step_button_sized(ui, icon, label, enabled, STEP_BUTTON)
+}
+
+/// [`step_button`] `side` square: a thumb's, on a touch screen. Its fill on
+/// hover and its glyph keep to the field a [`stepper_sized`] draws.
+pub fn step_button_sized(ui: &mut Ui, icon: Icon, label: &str, enabled: bool, side: f32) -> Response {
     let t = Tokens::of(ui);
-    let (rect, resp) = ui.allocate_exact_size(vec2(STEP_BUTTON, STEP_BUTTON), if enabled { Sense::click() } else { Sense::hover() });
+    let (rect, resp) = ui.allocate_exact_size(vec2(side, side), if enabled { Sense::click() } else { Sense::hover() });
     if ui.is_rect_visible(rect) {
-        if enabled && resp.hovered() {
-            ui.painter().rect_filled(rect.shrink(2.0), 5.0, t.selected);
+        let lit = Rect::from_center_size(rect.center(), vec2(side.min(STEP_FIELD_MAX) - 4.0, side.min(STEP_FIELD_MAX) - 4.0));
+        if enabled && (resp.hovered() || resp.is_pointer_button_down_on()) {
+            ui.painter().rect_filled(lit, 5.0, t.selected);
         }
-        focus_ring(ui, &resp, rect.shrink(2.0), 5.0);
+        focus_ring(ui, &resp, lit, 5.0);
         let ink = if enabled { t.text } else { t.muted.gamma_multiply(0.5) };
-        crate::icons::paint(ui.painter(), Rect::from_center_size(rect.center(), vec2(9.0, 9.0)), icon, ink);
+        let glyph = if side > STEP_BUTTON { 11.0 } else { 9.0 };
+        crate::icons::paint(ui.painter(), Rect::from_center_size(rect.center(), vec2(glyph, glyph)), icon, ink);
     }
     let (label, on) = (label.to_owned(), enabled && ui.is_enabled());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, on, &label));
@@ -422,22 +484,41 @@ pub fn accent_swatches(ui: &mut Ui, accent: &mut crate::theme::Accent) -> bool {
     let n = crate::theme::Accent::PRESETS.len() as f32 + 1.0;
     let (cell, gap) = if ui.available_width() >= n * 30.0 - 4.0 { (26.0, 4.0) } else { (24.0, 2.0) };
     let size = vec2(n * cell + (n - 1.0) * gap, cell);
-    ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| swatches(ui, accent, cell, gap)).inner
+    ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| swatches(ui, accent, cell, gap, 8.5, |_| None)).inner
 }
 
-fn swatches(ui: &mut Ui, accent: &mut crate::theme::Accent, cell: f32, gap: f32) -> bool {
+/// [`accent_swatches`] for a touch screen: each swatch larger, in a target
+/// `cell` square, in as few even rows as fit the room (a phone's column
+/// holds five a row).
+pub fn accent_swatches_touch(ui: &mut Ui, accent: &mut crate::theme::Accent, cell: f32) -> bool {
+    let n = crate::theme::Accent::PRESETS.len() + 1;
+    let fit = ((ui.available_width() / cell).floor() as usize).clamp(1, n);
+    let rows = n.div_ceil(fit);
+    let cols = n.div_ceil(rows);
+    let (grid, _) = ui.allocate_exact_size(vec2(cols as f32 * cell, rows as f32 * cell), Sense::hover());
+    let at = |i: usize| Some(Rect::from_min_size(grid.min + vec2((i % cols) as f32, (i / cols) as f32) * cell, vec2(cell, cell)));
+    swatches(ui, accent, cell, 0.0, 11.0, at)
+}
+
+/// The presets and the custom color, each in its own place when `at` gives
+/// one for its index, or else next in `ui`'s row.
+fn swatches(ui: &mut Ui, accent: &mut crate::theme::Accent, cell: f32, gap: f32, r: f32, at: impl Fn(usize) -> Option<Rect>) -> bool {
     use crate::theme::Accent;
     let dark = ui.visuals().dark_mode;
     let mut changed = false;
     ui.spacing_mut().item_spacing.x = gap;
-    for preset in Accent::PRESETS {
-        if swatch(ui, cell, Some(preset.colors(dark).0), *accent == preset, preset.label()).clicked() && *accent != preset {
+    let place = |ui: &mut Ui, i: usize, color, chosen, label: &str| match at(i) {
+        Some(rect) => swatch(&mut ui.new_child(egui::UiBuilder::new().max_rect(rect)), cell, r, color, chosen, label),
+        None => swatch(ui, cell, r, color, chosen, label),
+    };
+    for (i, preset) in Accent::PRESETS.into_iter().enumerate() {
+        if place(ui, i, Some(preset.colors(dark).0), *accent == preset, preset.label()).clicked() && *accent != preset {
             *accent = preset;
             changed = true;
         }
     }
     let own = matches!(accent, Accent::Custom(_));
-    let resp = swatch(ui, cell, own.then(|| accent.colors(dark).0), own, "Custom color…");
+    let resp = place(ui, Accent::PRESETS.len(), own.then(|| accent.colors(dark).0), own, "Custom color…");
     let picker = egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).layout(egui::Layout::top_down(egui::Align::Min));
     picker.show(|ui| {
         ui.spacing_mut().slider_width = 240.0;
@@ -463,7 +544,9 @@ fn swatches(ui: &mut Ui, accent: &mut crate::theme::Accent, cell: f32, gap: f32)
     changed
 }
 
-fn swatch(ui: &mut Ui, cell: f32, color: Option<egui::Color32>, chosen: bool, label: &str) -> Response {
+/// One swatch, `r` round, in a target `cell` square; the ring that marks
+/// the chosen one (or a hovered one) sits 3 outside it.
+fn swatch(ui: &mut Ui, cell: f32, r: f32, color: Option<egui::Color32>, chosen: bool, label: &str) -> Response {
     let t = Tokens::of(ui);
     let (rect, resp) = ui.allocate_exact_size(vec2(cell, cell), Sense::click());
     if ui.is_rect_visible(rect) {
@@ -471,7 +554,7 @@ fn swatch(ui: &mut Ui, cell: f32, color: Option<egui::Color32>, chosen: bool, la
         let p = ui.painter();
         match color {
             Some(color) => {
-                p.circle_filled(c, 8.5, color);
+                p.circle_filled(c, r, color);
             }
             None => {
                 let mut mesh = egui::Mesh::default();
@@ -479,7 +562,7 @@ fn swatch(ui: &mut Ui, cell: f32, color: Option<egui::Color32>, chosen: bool, la
                 for k in 0..=24 {
                     let a = std::f32::consts::TAU * k as f32 / 24.0;
                     let hue = egui::ecolor::Hsva::new(k as f32 / 24.0, 0.65, 0.85, 1.0);
-                    mesh.colored_vertex(c + 8.5 * vec2(a.cos(), a.sin()), hue.into());
+                    mesh.colored_vertex(c + r * vec2(a.cos(), a.sin()), hue.into());
                     if k > 0 {
                         mesh.add_triangle(0, k, k + 1);
                     }
@@ -488,9 +571,9 @@ fn swatch(ui: &mut Ui, cell: f32, color: Option<egui::Color32>, chosen: bool, la
             }
         }
         if chosen {
-            p.circle_stroke(c, 11.5, egui::Stroke::new(1.5, t.text));
+            p.circle_stroke(c, r + 3.0, egui::Stroke::new(1.5, t.text));
         } else if resp.hovered() {
-            p.circle_stroke(c, 11.5, egui::Stroke::new(1.0, t.muted));
+            p.circle_stroke(c, r + 3.0, egui::Stroke::new(1.0, t.muted));
         }
     }
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, chosen, label));
@@ -516,6 +599,22 @@ mod tests {
         h.get_all_by_label("Auto").nth(1).expect("the second control's Auto").click();
         h.run();
         assert_eq!(h.state().1, (1, 1));
+    }
+
+    #[test]
+    fn a_touch_stepper_has_a_thumbs_ends_and_still_steps() {
+        use egui_kittest::kittest::Queryable;
+        let mut h = themed(15u32, |ui, v| {
+            stepper_sized(ui, v, &[5, 10, 15, 30], "skip", 44.0, |v| format!("{v} s"));
+        });
+        h.run();
+        for end in ["Less skip", "More skip"] {
+            let r = h.get_by_label(end).rect();
+            assert!(r.width() >= 44.0 && r.height() >= 44.0, "{end}: {r:?}");
+        }
+        h.get_by_label("Less skip").click();
+        h.run();
+        assert_eq!(h.state().1, 10);
     }
 
     #[test]

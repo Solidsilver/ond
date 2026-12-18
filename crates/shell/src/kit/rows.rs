@@ -1,6 +1,7 @@
 //! Rows: the settings rows every page is built from (a [`group`] of
-//! [`setting`]s, or [`row_with`] and its [`Head`], hairlines between them,
-//! [`managed`] to lock one); the facts a panel lists, a [`kv_section`] of
+//! [`setting`]s, or [`row_with`] and its [`Head`] ([`row_sized`] for a
+//! control taller than a button), hairlines between them, [`managed`] to
+//! lock one, and [`switch_setting`], a row a touch screen flips whole); the facts a panel lists, a [`kv_section`] of
 //! [`kv_row`]s (or [`kv_text`]); a list row's [`row_fill`]; and the
 //! [`sidebar_row`] a place in a sidebar is (or [`sidebar_row_logo`], led by
 //! a server's logo).
@@ -42,7 +43,9 @@ pub fn divider(ui: &mut Ui) {
 }
 
 /// Every control fits this height (a button is the tallest).
-const CONTROL_H: f32 = 30.0;
+const CONTROL_H: f32 = BUTTON_H;
+/// A filled button's height, which a [`setting`]'s row is built around.
+pub const BUTTON_H: f32 = 30.0;
 /// Space above and below a row's content.
 pub const ROW_PAD: f32 = 6.0;
 /// The least room between a row's text and its control.
@@ -87,13 +90,52 @@ pub fn managed<R>(ui: &mut Ui, locked: bool, row: impl FnOnce(&mut Ui) -> R) -> 
 
 /// [`setting`] with the whole [`Head`].
 pub fn row_with<R>(ui: &mut Ui, head: Head<'_>, control: impl FnOnce(&mut Ui) -> R) -> R {
+    row_rect(ui, head, CONTROL_H, control).0
+}
+
+/// [`row_with`] whose control is `control_h` tall rather than a button's
+/// height: a thumb's [`TOUCH_TARGET`], or a grid of them. The name stays
+/// level with the middle of the control (or of a grid's first row).
+pub fn row_sized<R>(ui: &mut Ui, head: Head<'_>, control_h: f32, control: impl FnOnce(&mut Ui) -> R) -> R {
+    row_rect(ui, head, control_h, control).0
+}
+
+/// The least a target on a touch screen is, on either side.
+pub const TOUCH_TARGET: f32 = 44.0;
+
+/// A [`setting`] that is a switch, for a touch screen: the whole row is the
+/// switch, a tap anywhere on it flips it, and it lights while pressed. The
+/// switch is drawn at its right as [`switch`](super::switch) draws it, in a
+/// [`TOUCH_TARGET`]-tall slot. `name` is what a screen reader calls it.
+pub fn switch_setting(ui: &mut Ui, label: &str, hint: &str, on: &mut bool, name: &str) -> Response {
+    let t = Tokens::of(ui);
+    // Laid down first, so the press shows under the row's text.
+    let fill = ui.painter().add(egui::Shape::Noop);
+    let head = Head { label, hint, ..Default::default() };
+    let (slot, row) = row_rect(ui, head, TOUCH_TARGET, |ui| ui.allocate_exact_size(vec2(super::SWITCH_W, TOUCH_TARGET), Sense::hover()).0);
+    let mut resp = ui.interact(row, ui.scope_id().with(("switch-setting", label)), Sense::click());
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
+    }
+    if resp.is_pointer_button_down_on() {
+        ui.painter().set(fill, egui::Shape::rect_filled(row.shrink2(vec2(-6.0, 1.0)), 8.0, t.selected));
+    }
+    super::paint_switch(ui, &resp, slot.center(), *on, t.accent);
+    let (shown, name, enabled) = (*on, name.to_owned(), ui.is_enabled());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, enabled, shown, &name));
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// [`row_sized`], with the rect the row took.
+fn row_rect<R>(ui: &mut Ui, head: Head<'_>, control_h: f32, control: impl FnOnce(&mut Ui) -> R) -> (R, Rect) {
     let t = Tokens::of(ui);
     divider(ui);
     let (left, top, width) = (ui.cursor().left(), ui.cursor().top(), ui.available_width());
     // The name's first line level with the control, and as much room below
     // the text as above it.
     let line = ui.ctx().fonts_mut(|f| f.row_height(&FontId::proportional(13.0)));
-    let inset = (CONTROL_H - line) / 2.0;
+    let inset = (control_h.min(TOUCH_TARGET) - line) / 2.0;
     // The control goes beside the name when both fit (it did last frame), and
     // under it in a narrow window.
     let key = ui.scope_id().with(("setting", head.label));
@@ -101,14 +143,14 @@ pub fn row_with<R>(ui: &mut Ui, head: Head<'_>, control: impl FnOnce(&mut Ui) ->
     let fits = |w: f32| w + ROW_GAP + name_w <= width;
     let beside = fits(ui.data(|d| d.get_temp::<f32>(key)).unwrap_or(0.0));
     let (out, used, bottom) = if beside {
-        let strip = Rect::from_min_size(pos2(left, top + ROW_PAD), vec2(width, CONTROL_H));
+        let strip = Rect::from_min_size(pos2(left, top + ROW_PAD), vec2(width, control_h));
         let (out, used) = row_control(ui, strip, control);
         let room = (width - if used > 0.0 { used + ROW_GAP } else { 0.0 }).max(80.0);
         let text = row_text(ui, head, pos2(left, strip.top() + inset), room);
         (out, used, (text + inset).max(strip.bottom()) + ROW_PAD)
     } else {
         let text = row_text(ui, head, pos2(left, top + ROW_PAD + inset), width);
-        let strip = Rect::from_min_size(pos2(left, text + 8.0), vec2(width, CONTROL_H));
+        let strip = Rect::from_min_size(pos2(left, text + 8.0), vec2(width, control_h));
         let (out, used) = row_control(ui, strip, control);
         (out, used, strip.bottom() + ROW_PAD)
     };
@@ -116,8 +158,9 @@ pub fn row_with<R>(ui: &mut Ui, head: Head<'_>, control: impl FnOnce(&mut Ui) ->
     if fits(used) != beside {
         ui.ctx().request_discard("a setting's control moved beside or under its name");
     }
-    ui.advance_cursor_after_rect(Rect::from_min_max(pos2(left, top), pos2(left + width, bottom)));
-    out
+    let rect = Rect::from_min_max(pos2(left, top), pos2(left + width, bottom));
+    ui.advance_cursor_after_rect(rect);
+    (out, rect)
 }
 
 /// A row's control, right-aligned in `strip`, and how wide it came out.
@@ -249,5 +292,31 @@ pub fn row_fill(t: &Tokens, selected: bool, hovered: bool) -> Color32 {
         t.hover
     } else {
         Color32::TRANSPARENT
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kit::themed;
+    use egui_kittest::kittest::{NodeT, Queryable};
+
+    #[test]
+    fn a_touch_switch_setting_is_its_whole_row_and_a_tap_on_its_name_flips_it() {
+        let mut h = themed(false, |ui, on: &mut bool| {
+            ui.set_width(320.0);
+            switch_setting(ui, "Skip silence", "Shortens long pauses.", on, "Skip silence");
+        });
+        h.run_steps(2);
+        let row = h.get_by_role_and_label(egui::accesskit::Role::Switch, "Skip silence").rect();
+        assert!(row.height() >= TOUCH_TARGET && row.width() >= 319.0, "{row:?}");
+        let at = pos2(row.left() + 10.0, row.center().y);
+        h.event(egui::Event::PointerMoved(at));
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
+        }
+        h.run_steps(2);
+        assert!(h.state().1);
+        assert_eq!(h.get_by_role_and_label(egui::accesskit::Role::Switch, "Skip silence").accesskit_node().toggled(), Some(egui::accesskit::Toggled::True));
     }
 }

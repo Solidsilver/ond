@@ -4,7 +4,8 @@
 //! [`check_row`] (one of a set of choices, checked when it's the one, or
 //! [`nested_check_row`], one nested under the row above it with a count at
 //! its end), [`info_row`] (a fact) and [`switch_row`] (a setting that's on or
-//! off); and the [`menu_label`] and [`menu_heading`] that open a menu.
+//! off; [`switch_row_sized`] at a thumb's height); and the [`menu_label`]
+//! (or [`menu_label_sized`]) and [`menu_heading`] that open a menu.
 
 use super::controls::switch;
 use super::focus_ring;
@@ -171,8 +172,20 @@ pub fn info_row(ui: &mut Ui, label: &str, value: &str, color: egui::Color32) {
 /// A row in a popover with `label` at the left and a [`switch`] at the right,
 /// both inset as the popover's rows are, the whole row a target. True when it changed.
 pub fn switch_row(ui: &mut Ui, label: &str, on: &mut bool) -> bool {
+    switch_row_sized(ui, label, on, SWITCH_ROW_H)
+}
+
+/// A [`switch_row`]'s height.
+pub const SWITCH_ROW_H: f32 = 30.0;
+
+/// [`switch_row`] `height` tall, lit while pressed: a thumb's, on a touch
+/// screen.
+pub fn switch_row_sized(ui: &mut Ui, label: &str, on: &mut bool, height: f32) -> bool {
     let t = Tokens::of(ui);
-    let (rect, row) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
+    let (rect, row) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+    if row.is_pointer_button_down_on() {
+        ui.painter().rect_filled(rect, 5.0, t.hover);
+    }
     let rect = rect.shrink2(vec2(POPOVER_PAD, 0.0));
     ui.painter().text(rect.left_center(), egui::Align2::LEFT_CENTER, label, FontId::proportional(13.0), t.text);
     let mut sw = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::Center)));
@@ -221,11 +234,17 @@ const HEADING_CHEVRON_ROOM: f32 = 18.0;
 /// A quiet button that opens a menu: its text and a small chevron, hugging
 /// its content.
 pub fn menu_label(ui: &mut Ui, text: &str, color: Color32) -> Response {
+    menu_label_sized(ui, text, color, 24.0)
+}
+
+/// [`menu_label`] `height` tall, lit while pressed: a thumb's, on a touch
+/// screen. The text and chevron stay their size.
+pub fn menu_label_sized(ui: &mut Ui, text: &str, color: Color32, height: f32) -> Response {
     let t = Tokens::of(ui);
     let galley = ui.painter().layout_no_wrap(text.to_owned(), FontId::proportional(12.0), color);
-    let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 26.0, 24.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 26.0, height), Sense::click());
     if ui.is_rect_visible(rect) {
-        if resp.hovered() {
+        if resp.hovered() || resp.is_pointer_button_down_on() {
             ui.painter().rect_filled(rect, 6.0, t.hover);
         }
         ui.painter().galley(egui::pos2(rect.left() + 8.0, rect.center().y - galley.size().y / 2.0), galley, color);
