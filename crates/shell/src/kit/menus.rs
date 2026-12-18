@@ -128,10 +128,19 @@ pub fn popover_at<R>(anchor: &Response, width: f32, align: egui::RectAlign, body
         .show(|ui| {
             ui.set_width(width);
             ui.spacing_mut().item_spacing.y = 0.0;
-            ui.add_space(6.0);
-            let out = body(ui);
-            ui.add_space(4.0);
-            out
+            let content = |ui: &mut Ui| {
+                ui.add_space(6.0);
+                let out = body(ui);
+                ui.add_space(4.0);
+                out
+            };
+            if super::touch(ui.ctx()) {
+                // Thumb-sized rows can run past the foot of a phone on its side.
+                let height = ui.ctx().content_rect().height() - egui::Frame::menu(ui.style()).total_margin().sum().y;
+                egui::ScrollArea::vertical().max_height(height.max(1.0)).show(ui, content).inner
+            } else {
+                content(ui)
+            }
         })
         .map(|r| r.inner)
 }

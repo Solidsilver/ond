@@ -1102,6 +1102,24 @@ mod tests {
     }
 
     #[test]
+    fn a_sideways_phone_can_reach_the_bottom_of_the_playback_menu() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = window(dir.path(), SIDEWAYS_SHORT, |app| {
+            playing(app, true);
+            app.phone.player_open = true;
+        });
+        h.get_by_label("Playback speed, 1.5×").click();
+        h.run_steps(3);
+        h.get_by_label("Settings…").scroll_to_me();
+        h.run_steps(6);
+        let settings = h.get_by_label("Settings…").rect();
+        assert!(settings.top() >= 0.0 && settings.bottom() <= SIDEWAYS_SHORT[1], "{settings:?}");
+        h.get_by_label("Settings…").click();
+        h.run_steps(3);
+        assert_eq!(state(&h).sheet, Some(super::super::sheets::Sheet::Settings));
+    }
+
+    #[test]
     fn a_short_pull_springs_back_and_one_from_the_scrubber_seeks_instead() {
         let dir = tempfile::tempdir().unwrap();
         let mut h = window_stepped(dir.path(), PHONE, FRAME, |app| {
