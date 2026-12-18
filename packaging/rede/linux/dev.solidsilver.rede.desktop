@@ -11,3 +11,4 @@ Categories=AudioVideo;Audio;Player;
 Keywords=audiobook;audiobookshelf;books;player;
 StartupWMClass=dev.solidsilver.rede
 SingleMainWindow=true
+X-Purism-FormFactor=Workstation;Mobile;
