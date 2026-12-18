@@ -670,6 +670,25 @@ mod tests {
     }
 
     #[test]
+    fn the_stats_keep_inside_the_phone_with_the_tiles_two_by_two() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = window(dir.path(), PHONE, |app| {
+            listening_history(app);
+            app.go(Route::Stats);
+        });
+        let right = PHONE[0] - f32::from(MARGIN_X);
+        let listened = h.get_by_label_contains("Listened: ").rect();
+        let streak = h.get_by_label_contains("Streak: ").rect();
+        let finished = h.get_by_label_contains("Finished: ").rect();
+        assert!((listened.top() - streak.top()).abs() < 1.0 && streak.left() > listened.right(), "{listened:?} {streak:?}");
+        assert!(finished.top() > listened.bottom() && (finished.left() - listened.left()).abs() < 1.0, "{finished:?}");
+        assert!(streak.right() <= right + 0.5, "{streak:?}");
+        let pill = h.get_by_role_and_label(Role::Label, "Night owl").rect();
+        let why = h.get_by_label_contains("of your listening is after").rect();
+        assert!(why.top() >= pill.bottom() && why.right() <= right, "under the pill, inside the page: {pill:?} {why:?}");
+    }
+
+    #[test]
     fn each_tab_has_just_one_heading_and_the_library_count_follows_the_filter() {
         let dir = tempfile::tempdir().unwrap();
         let mut h = window(dir.path(), PHONE, |app| app.go(Route::Library));
