@@ -60,7 +60,12 @@ impl ViewCtx<'_> {
             kit::popover_rule(ui, 8.0);
             ui.horizontal(|ui| {
                 ui.add_space(kit::POPOVER_PAD - 8.0);
-                if kit::quiet_button(ui, Some(Icon::Gear), "Settings…").clicked() {
+                let settings = if self.phone.compact {
+                    kit::quiet_button_sized(ui, Some(Icon::Gear), "Settings…", vec2(0.0, super::phone::TOUCH))
+                } else {
+                    kit::quiet_button(ui, Some(Icon::Gear), "Settings…")
+                };
+                if settings.clicked() {
                     self.actions.push(Action::OpenSettings(super::settings_page::Tab::Playback));
                     ui.close();
                 }
@@ -74,10 +79,13 @@ impl ViewCtx<'_> {
         let t = Tokens::of(ui);
         let playback = self.playback;
         let width = ui.available_width();
-        ui.allocate_ui_with_layout(vec2(width, VOLUME_ROW), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
+        // A phone's row is a thumb's height, the speaker a thumb's square.
+        let (row_h, speaker) = if self.phone.compact { (super::phone::TOUCH, super::phone::TOUCH) } else { (VOLUME_ROW, SPEAKER) };
+        ui.allocate_ui_with_layout(vec2(width, row_h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            // The speaker's target already holds the room around its glyph.
+            ui.spacing_mut().item_spacing.x = if self.phone.compact { 0.0 } else { 8.0 };
             let (icon, label) = if playback.muted { (Icon::Muted, "Unmute") } else { (Icon::Volume, "Mute") };
-            if icons::sized_button(ui, icon, label, vec2(SPEAKER, SPEAKER), SPEAKER_GLYPH, Some(if playback.muted { t.muted } else { t.text })).clicked() {
+            if icons::sized_button(ui, icon, label, vec2(speaker, speaker), SPEAKER_GLYPH, Some(if playback.muted { t.muted } else { t.text })).clicked() {
                 self.actions.push(Action::Prefs(super::PrefsAction::Muted(!playback.muted)));
             }
             // Room for the readout and the spacing either side of the slider,
@@ -85,7 +93,12 @@ impl ViewCtx<'_> {
             let readout = 60.0;
             let level_w = (ui.available_width() - readout).max(80.0);
             let mut level = playback.volume;
-            if kit::thin_slider(ui, &mut level, level_w, "Volume").changed() {
+            let slid = if self.phone.compact {
+                kit::thin_slider_sized(ui, &mut level, level_w, "Volume", super::phone::TOUCH)
+            } else {
+                kit::thin_slider(ui, &mut level, level_w, "Volume")
+            };
+            if slid.changed() {
                 self.actions.push(Action::Prefs(super::PrefsAction::Volume(level)));
             }
             kit::readout(ui, &format!("{:.0}%", level * 100.0));
@@ -142,7 +155,8 @@ impl ViewCtx<'_> {
         let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
         // None lit when the speed is between presets.
         let lit = SPEEDS.iter().position(|s| (*s - speed).abs() < 0.001).unwrap_or(usize::MAX);
-        if let Some(i) = kit::segmented_wide(ui, &labels, lit, width) {
+        let preset = if self.phone.compact { kit::segmented_wide_touch(ui, &labels, lit, width) } else { kit::segmented_wide(ui, &labels, lit, width) };
+        if let Some(i) = preset {
             self.actions.push(Action::Playback(Control::Speed(SPEEDS[i])));
         }
         ui.add_space(10.0);
@@ -155,7 +169,9 @@ impl ViewCtx<'_> {
             }
             let slider_w = ui.available_width() - step - 4.0;
             let mut v = (speed - lo) / (hi - lo);
-            if kit::thin_slider(ui, &mut v, slider_w, "Speed").changed() {
+            let slid =
+                if self.phone.compact { kit::thin_slider_sized(ui, &mut v, slider_w, "Speed", step) } else { kit::thin_slider(ui, &mut v, slider_w, "Speed") };
+            if slid.changed() {
                 self.actions.push(Action::Playback(Control::Speed(snap(lo + v * (hi - lo)))));
             }
             if kit::step_button_sized(ui, Icon::Plus, "Faster", speed < hi, step).clicked() {

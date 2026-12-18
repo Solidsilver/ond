@@ -150,16 +150,26 @@ impl ViewCtx<'_> {
         job.wrap.max_width = ui.available_width();
         ui.add(egui::Label::new(job).wrap().selectable(false));
         ui.add_space(10.0);
+        // A thumb's height on a phone, as wide as their words.
+        let touch = self.phone.compact.then_some(vec2(0.0, super::phone::TOUCH));
+        let more = |ui: &mut Ui, text: &str| match touch {
+            Some(size) => kit::secondary_sized(ui, text, size),
+            None => kit::secondary(ui, text),
+        };
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             if !at_chapter_end {
-                if shell::kit::secondary(ui, EXTEND_SHORT).clicked() {
+                if more(ui, EXTEND_SHORT).clicked() {
                     self.actions.push(Action::Playback(Control::ExtendSleep));
                 }
-            } else if self.player.next_chapter_end().is_some() && shell::kit::secondary(ui, ONE_MORE_CHAPTER).clicked() {
+            } else if self.player.next_chapter_end().is_some() && more(ui, ONE_MORE_CHAPTER).clicked() {
                 self.actions.push(Action::Playback(Control::OneMoreChapter));
             }
-            if kit::quiet_button(ui, None, "Cancel timer").clicked() {
+            let cancel = match touch {
+                Some(size) => kit::quiet_button_sized(ui, None, "Cancel timer", size),
+                None => kit::quiet_button(ui, None, "Cancel timer"),
+            };
+            if cancel.clicked() {
                 self.actions.push(Action::Playback(Control::Sleep(None)));
                 ui.close();
             }

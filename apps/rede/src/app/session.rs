@@ -641,7 +641,7 @@ impl RedeApp {
         if form.busy {
             ui.add_space(16.0);
             ui.vertical_centered(|ui| {
-                if crate::widgets::link(ui, "Cancel", egui::FontId::proportional(12.0), t.accent).clicked() {
+                if link(ui, "Cancel", t.accent).clicked() {
                     action = Some(Action::CancelSignIn);
                 }
             });
@@ -695,12 +695,17 @@ fn waiting_ui(ui: &mut egui::Ui, t: &Tokens, pending: &crate::openid::Pending, e
         let body = format!("Signing in to {host}. When you're done, your browser brings you back here.");
         ui.add(egui::Label::new(egui::RichText::new(body).size(12.0).color(t.muted)).wrap());
         ui.add_space(20.0);
-        if shell::kit::secondary(ui, "Cancel").clicked() {
+        let cancel = if shell::kit::touch(ui.ctx()) {
+            shell::kit::secondary_sized(ui, "Cancel", egui::vec2(0.0, shell::kit::TOUCH_TARGET))
+        } else {
+            shell::kit::secondary(ui, "Cancel")
+        };
+        if cancel.clicked() {
             action = Some(Action::CancelSignIn);
         }
         if !exchanging {
-            ui.add_space(12.0);
-            if crate::widgets::link(ui, "Open the browser again", egui::FontId::proportional(12.0), t.accent).clicked() {
+            ui.add_space(if shell::kit::touch(ui.ctx()) { 4.0 } else { 12.0 });
+            if link(ui, "Open the browser again", t.accent).clicked() {
                 action = Some(Action::ReopenBrowser);
             }
         }
@@ -710,6 +715,16 @@ fn waiting_ui(ui: &mut egui::Ui, t: &Tokens, pending: &crate::openid::Pending, e
         kit::notice(ui, "Rede's link isn't allowed on this server", crate::openid::FALLBACK);
     }
     action
+}
+
+/// One of the sign-in's links, in a thumb's target on a phone.
+fn link(ui: &mut egui::Ui, text: &str, color: egui::Color32) -> egui::Response {
+    let font = egui::FontId::proportional(12.0);
+    if shell::kit::touch(ui.ctx()) {
+        shell::kit::link_sized(ui, text, font, color, shell::kit::TOUCH_TARGET)
+    } else {
+        crate::widgets::link(ui, text, font, color)
+    }
 }
 
 /// What the sign-in is waiting on.

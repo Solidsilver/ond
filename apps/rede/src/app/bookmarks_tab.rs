@@ -53,15 +53,20 @@ impl ViewCtx<'_> {
             return;
         };
         let bookmarks = self.bookmarks.clone();
+        let compact = self.phone.compact;
         ui.horizontal(|ui| {
-            ui.set_height(26.0);
+            ui.set_height(if compact { super::phone::TOUCH } else { 26.0 });
             ui.add_space(6.0);
             if !bookmarks.is_empty() {
                 let count = if bookmarks.len() == 1 { "1 bookmark".to_owned() } else { format!("{} bookmarks", bookmarks.len()) };
                 ui.label(RichText::new(count).size(11.5).color(t.muted));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let add = kit::quiet_button(ui, Some(Icon::Plus), "Add bookmark").on_hover_text(shell::keys::shown("Bookmark this spot (⌘B)"));
+                let add = if compact {
+                    kit::quiet_button_sized(ui, Some(Icon::Plus), "Add bookmark", egui::vec2(0.0, super::phone::TOUCH))
+                } else {
+                    kit::quiet_button(ui, Some(Icon::Plus), "Add bookmark").on_hover_text(shell::keys::shown("Bookmark this spot (⌘B)"))
+                };
                 if add.clicked()
                     && let Some(action) = super::bookmarks::at_current_position(self.player)
                 {

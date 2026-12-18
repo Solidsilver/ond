@@ -1152,7 +1152,8 @@ fn scenes(h: &mut Harness<'_, Option<RedeApp>>, s: &Shooter) {
 /// last-minute notice and the chapters sheet over it), and the same at the
 /// shortest window Rede opens and on a phone turned on its side; then the
 /// window buttons on a maximized and a floating window; the sleep timer's
-/// menu and a failed download's, opened with a tap. In its own window ([`phone_window`]), drawn
+/// menu (idle and running), the speed's and a failed download's, opened
+/// with a tap. In its own window ([`phone_window`]), drawn
 /// as a phone draws it rather than as a Mac does.
 fn phone_scenes(s: &Shooter) {
     let mut h = phone_window(if s.theme == "dark" { egui::Theme::Dark } else { egui::Theme::Light });
@@ -1272,6 +1273,8 @@ fn phone_scenes(s: &Shooter) {
     let opened = |h: &mut Harness<'_, Option<RedeApp>>, name: &str, build: &dyn Fn() -> RedeApp, tap: &dyn Fn(&Harness<'_, Option<RedeApp>>) -> egui::Pos2| {
         *h.state_mut() = None;
         h.ctx.data_mut(|d| d.remove_by_type::<egui::scroll_area::State>());
+        // The last scene's menu stays shut.
+        egui::Popup::close_all(&h.ctx);
         *h.state_mut() = Some(build());
         h.run_steps(3);
         let at = tap(h);
@@ -1324,6 +1327,10 @@ fn phone_scenes(s: &Shooter) {
     scene(h, "phone-palette-query", &|| palette(&ctx, dir.path(), "le guin"));
     h.set_size(egui::vec2(360.0, 380.0));
     scene(h, "phone-palette-keyboard", &|| palette(&ctx, dir.path(), "le guin"));
+    // Last, so the scenes before keep their pictures (a caret blinks on time).
+    h.set_size(egui::vec2(360.0, 720.0));
+    opened(h, "phone-player-sleep-running-menu", &|| player(Some(Sleep::Running), false), &|h| h.get_by_label_contains("Sleep timer, ").rect().center());
+    opened(h, "phone-player-speed-menu", &|| player(None, false), &|h| h.get_by_label_contains("Playback speed, ").rect().center());
     *h.state_mut() = None;
 }
 

@@ -417,7 +417,7 @@ mod tests {
     use super::*;
     use egui::accesskit::Role;
     use egui_kittest::Harness;
-    use egui_kittest::kittest::Queryable;
+    use egui_kittest::kittest::{NodeT, Queryable};
     use std::path::Path;
 
     /// A phone-sized window, as small as Rede opens.
@@ -852,6 +852,90 @@ mod tests {
         h.run_steps(3);
         h.get_by_label("Can't reach the server.");
         h.get_by_label("Retry download");
+    }
+
+    /// Each menu row's rect, by its label.
+    fn menu_rows(h: &Harness<'static, Option<RedeApp>>) -> Vec<(String, Rect)> {
+        h.query_all_by_role(Role::MenuItem).map(|n| (n.accesskit_node().label().unwrap_or_default(), n.rect())).collect()
+    }
+
+    fn rows_are(what: &str, rows: &[(String, Rect)], height: f32) {
+        assert!(!rows.is_empty(), "{what}: no menu rows");
+        for (label, rect) in rows {
+            assert!((rect.height() - height).abs() < 0.5, "{what}: {label} is {rect:?}, not {height} tall");
+        }
+    }
+
+    /// A right click, as a long touch is: the same context menu.
+    fn context_click(h: &mut Harness<'static, Option<RedeApp>>, at: Pos2) {
+        h.event(egui::Event::PointerMoved(at));
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() });
+        }
+        h.run_steps(3);
+    }
+
+    #[test]
+    fn a_phones_menus_have_a_thumbs_rows_and_the_desktops_keep_theirs() {
+        for (size, height) in [(PHONE, TOUCH), (FULL, shell::kit::MENU_ROW_H)] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut h = window(dir.path(), size, |app| {
+                app.go(Route::Library);
+                app.go(book_route(1));
+            });
+            h.get_by_label_contains("More for ").click();
+            h.run_steps(3);
+            rows_are("the book's …", &menu_rows(&h), height);
+            drop(h);
+            let dir = tempfile::tempdir().unwrap();
+            let mut h = window(dir.path(), size, |app| app.go(Route::Library));
+            h.get_by_label_contains("Sort: ").click();
+            h.run_steps(3);
+            rows_are("Sort", &menu_rows(&h), height);
+            egui::Popup::close_all(&h.ctx);
+            h.run_steps(2);
+            let tile = h.get_by_label_contains("Dune by").rect().center();
+            context_click(&mut h, tile);
+            rows_are("a book's context menu", &menu_rows(&h), height);
+        }
+    }
+
+    #[test]
+    fn a_sources_menu_in_a_phones_settings_has_a_thumbs_rows_and_swatches() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = window(dir.path(), PHONE, |app| app.apply(Action::OpenSettings(super::super::settings_page::Tab::Sources)));
+        h.query_all_by_label_contains("sam, ").find(|n| n.accesskit_node().role() == Role::Button).expect("the source row").click();
+        h.run_steps(3);
+        rows_are("a source's menu", &menu_rows(&h), TOUCH);
+        let swatches: Vec<Rect> = h.query_all_by_role(Role::RadioButton).map(|n| n.rect()).collect();
+        assert_eq!(swatches.len(), 8);
+        for swatch in swatches {
+            thumb_sized("a colour", swatch);
+            assert!(swatch.right() <= PHONE[0], "{swatch:?}");
+        }
+    }
+
+    #[test]
+    fn a_phones_sign_in_has_a_thumbs_cancel_link_and_the_desktops_keeps_its_line() {
+        for (size, touch) in [(PHONE, true), (FULL, false)] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut h = Harness::builder().with_size(egui::vec2(size[0], size[1])).build_ui_state(
+                |ui, app: &mut Option<RedeApp>| {
+                    if let Some(app) = app {
+                        whole_window(ui, |ui| app.login_ui(ui));
+                    }
+                },
+                None,
+            );
+            let mut app = signed_out(&h.ctx.clone(), dir.path());
+            if let Some(form) = app.login.as_mut() {
+                form.busy = true;
+            }
+            *h.state_mut() = Some(app);
+            h.run_steps(3);
+            let cancel = h.get_by_role_and_label(Role::Link, "Cancel").rect();
+            assert_eq!(cancel.height() >= TOUCH - 0.5, touch, "{cancel:?}");
+        }
     }
 
     #[test]

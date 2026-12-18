@@ -1004,6 +1004,7 @@ impl RedeApp {
         }
         if self.phone.compact {
             shell::csd::hide_when_maximized(ui.ctx());
+            shell::kit::set_touch(ui.ctx());
         }
         let sidebar = sidebar::plan(width, self.shown.sidebar_collapsed);
         // The compact layout has no docked column, however wide it is.

@@ -49,6 +49,10 @@ impl RedeApp {
             return;
         }
         let t = Tokens::of(ui);
+        // A phone's sign-in has a thumb's targets, as the rest of its window does.
+        if super::phone::compact(ui.ctx().content_rect().size()) {
+            shell::kit::set_touch(ui.ctx());
+        }
         egui::CentralPanel::default().frame(egui::Frame::new().fill(t.bg)).show(ui, |ui| {
             let strip = egui::Rect::from_min_size(ui.max_rect().min, egui::vec2(ui.max_rect().width(), super::BAR_H));
             let bar = ui.interact(strip, ui.scope_id().with("login-titlebar"), egui::Sense::click_and_drag());

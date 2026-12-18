@@ -741,6 +741,28 @@ mod tests {
     }
 
     #[test]
+    fn a_running_timers_menu_and_the_bookmarks_tab_have_a_thumbs_buttons() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = phone_player(dir.path(), [360.0, 720.0]);
+        if let Some(app) = h.state_mut() {
+            let end = app.player.book.as_ref().map_or(0.0, |b| b.timeline.chapter_range(app.player.position).1);
+            app.player.sleep = Some(crate::sleep::Timer::new(crate::sleep::Choice::Minutes(30), end, std::time::Instant::now()));
+        }
+        h.run_steps(2);
+        h.get_by_label_contains("Sleep timer, ").click();
+        h.run_steps(3);
+        for button in ["Add 10 min", "Cancel timer"] {
+            assert!(h.get_by_label(button).rect().height() >= super::super::phone::TOUCH - 0.5, "{button}");
+        }
+        egui::Popup::close_all(&h.ctx);
+        h.run_steps(2);
+        open_chapters(&mut h);
+        h.get_by_label("Bookmarks").click();
+        h.run_steps(3);
+        assert!(h.get_by_label("Add bookmark").rect().height() >= super::super::phone::TOUCH - 0.5);
+    }
+
+    #[test]
     fn the_compact_players_sleep_and_speed_menus_have_a_thumbs_targets_and_no_keys() {
         let dir = tempfile::tempdir().unwrap();
         let mut h = phone_player(dir.path(), [360.0, 720.0]);
@@ -755,6 +777,10 @@ mod tests {
         h.run_steps(3);
         thumb_sized("Slower", h.get_by_label("Slower").rect());
         thumb_sized("Faster", h.get_by_label("Faster").rect());
+        thumb_sized("Mute", h.get_by_label("Mute").rect());
+        for control in ["0.8×", "1×", "2×", "Speed", "Volume", "Settings…"] {
+            assert!(h.get_by_label(control).rect().height() >= super::super::phone::TOUCH - 0.5, "{control}");
+        }
         assert!(h.query_by_label("Step").is_none(), "no keys to step with on a phone");
         // The switch's row is a thumb's height: a tap 18 below the switch's
         // middle, beside its name, still flips it.
