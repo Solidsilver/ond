@@ -19,7 +19,8 @@ pub use mpris::{install, intervals, publish, set_artwork};
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct App {
     /// The last part of the MPRIS bus name, `org.mpris.MediaPlayer2.<name>`;
-    /// also names the folder covers are written to for the shell to read.
+    /// also names the folder covers are written to for the shell to read
+    /// (in a Flatpak, the app id names it instead).
     pub name: &'static str,
     /// The name the desktop shows for the player.
     pub identity: &'static str,

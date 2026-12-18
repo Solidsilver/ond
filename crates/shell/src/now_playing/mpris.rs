@@ -100,7 +100,7 @@ async fn serve(app: App, handler: Arc<dyn Fn(Remote) + Send + Sync>, mut rx: Unb
     tokio::task::spawn_local(player.run());
 
     let root = object_root(app.desktop_entry);
-    let art_dir = std::env::var_os("XDG_RUNTIME_DIR").map_or_else(std::env::temp_dir, PathBuf::from).join(app.name);
+    let art_dir = art_dir(app.name, std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from), flatpak_id());
     let mut art: Option<(String, PathBuf)> = None;
     let mut last: Option<(Option<Info>, State)> = None;
     while let Some(msg) = rx.recv().await {
@@ -198,8 +198,44 @@ fn clean(s: &str) -> String {
     s.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect()
 }
 
-/// Writes the cover where the shell can read it (the per-user runtime dir),
-/// replacing the previous one.
+/// Where covers go for the shell to read: the per-user runtime folder, or in
+/// a Flatpak the app's folder under it, the one part of the sandbox's runtime
+/// folder the host can see.
+fn art_dir(name: &str, runtime: Option<PathBuf>, flatpak: Option<String>) -> PathBuf {
+    match (runtime, flatpak) {
+        (Some(runtime), Some(id)) => runtime.join("app").join(id),
+        (runtime, _) => runtime.unwrap_or_else(std::env::temp_dir).join(name),
+    }
+}
+
+/// The Flatpak app id when running inside one: `FLATPAK_ID`, or the name in
+/// `/.flatpak-info` if the environment lost it.
+fn flatpak_id() -> Option<String> {
+    let id = std::env::var("FLATPAK_ID").ok().or_else(|| {
+        let info = std::fs::read_to_string("/.flatpak-info").ok()?;
+        info_name(&info)
+    })?;
+    (!id.is_empty() && !id.contains('/') && id != "." && id != "..").then_some(id)
+}
+
+/// The app id in a `.flatpak-info` file: `name` in its `[Application]` group.
+fn info_name(info: &str) -> Option<String> {
+    let mut group = "";
+    for line in info.lines().map(str::trim) {
+        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            group = name;
+        } else if group == "Application"
+            && let Some((key, value)) = line.split_once('=')
+            && key.trim() == "name"
+        {
+            return Some(value.trim().to_owned());
+        }
+    }
+    None
+}
+
+/// Writes the cover where the shell can read it (see [`art_dir`]), replacing
+/// the previous one.
 fn save_art(dir: &Path, track_id: &str, bytes: &[u8], previous: Option<(String, PathBuf)>) -> Option<PathBuf> {
     if let Some((_, old)) = previous {
         let _ = std::fs::remove_file(old);
@@ -225,5 +261,16 @@ mod tests {
         assert_eq!(track_id(&root, "a1-b2.c3").to_string(), "/dev/solidsilver/ond/track/a1_b2_c3");
         assert_eq!(track_id(&root, ""), TrackId::NO_TRACK);
         assert_eq!(object_root("org.example.my-app"), "/org/example/my_app/track");
+    }
+
+    #[test]
+    fn covers_go_where_the_host_can_read_them_in_and_out_of_a_flatpak() {
+        let run = Some(PathBuf::from("/run/user/1000"));
+        assert_eq!(art_dir("ond", run.clone(), None), PathBuf::from("/run/user/1000/ond"));
+        assert_eq!(art_dir("ond", None, None), std::env::temp_dir().join("ond"));
+        assert_eq!(art_dir("rede", run, Some("dev.solidsilver.rede".into())), PathBuf::from("/run/user/1000/app/dev.solidsilver.rede"));
+        let info = "[Application]\nname = dev.solidsilver.rede\nruntime=runtime/org.gnome.Platform\n\n[Instance]\nname=other\n";
+        assert_eq!(info_name(info).as_deref(), Some("dev.solidsilver.rede"));
+        assert_eq!(info_name("[Instance]\nname=x\n"), None);
     }
 }
