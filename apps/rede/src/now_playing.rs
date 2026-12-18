@@ -6,6 +6,11 @@
 //! chapter line the artist, the authors the album, and the rate the speed.
 //! A book has no next track, so the system's Next and Previous skip by the
 //! user's intervals, which is what headset buttons should do mid-book.
+//!
+//! Skips and seeks need a book in play. Once one finishes or stops, the
+//! player still holds it, and a stray headset Previous would reopen it short
+//! of its end and report it unfinished; so nothing moves it then, and MPRIS
+//! stops offering those buttons (`APP.controls_when_stopped`).
 
 use crate::player::{Control, Player};
 use audio::PlayState;
@@ -57,7 +62,7 @@ pub const APP: shell::now_playing::App = shell::now_playing::App {
     desktop_entry: "dev.solidsilver.rede",
     can_raise: true,
     rates: (0.5, 3.0),
-    controls_when_stopped: true,
+    controls_when_stopped: false,
 };
 
 pub fn control(remote: Remote, player: &Player, back: u32, forward: u32) -> Option<Control> {
@@ -66,6 +71,7 @@ pub fn control(remote: Remote, player: &Player, back: u32, forward: u32) -> Opti
         Remote::Pause | Remote::Stop if player.active && !player.paused => Some(Control::Toggle),
         Remote::Play | Remote::Pause | Remote::Stop | Remote::SetRate(_) => None,
         Remote::Toggle => Some(Control::Toggle),
+        Remote::Next | Remote::Previous | Remote::SkipBy(_) | Remote::Seek(_) if !player.active => None,
         Remote::Next => Some(Control::Skip(f64::from(forward))),
         Remote::Previous => Some(Control::Skip(-f64::from(back))),
         Remote::SkipBy(by) => Some(Control::Skip(by)),

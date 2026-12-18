@@ -225,6 +225,29 @@ fn the_last_file_finishes_the_book_and_closes_the_session() {
 }
 
 #[test]
+fn a_media_key_after_the_book_finishes_neither_seeks_nor_unfinishes_it() {
+    use shell::now_playing::Remote;
+    let engine = Fake::default();
+    let mut player = Player::default();
+    let now = Instant::now();
+    player.load(opened(true), 1.0, &engine, now).unwrap();
+    let file = &player.book.as_ref().unwrap().files[0];
+    let ended = Event::Ended { track_id: file.id.clone(), token: file.token };
+    let mut notes = Vec::new();
+    player.event(&ended, &engine, now, &mut notes);
+    assert!(matches!(&notes[..], [Note::Report { update, close: true }] if update.finished));
+    let sent = engine.sent.borrow().len();
+    for remote in [Remote::Previous, Remote::Next, Remote::SkipBy(-30.0), Remote::Seek(10.0)] {
+        if let Some(control) = crate::now_playing::control(remote, &player, 15, 30) {
+            player.control(control, 5.0, &engine, now, &mut notes);
+        }
+    }
+    assert_eq!(notes.len(), 1, "nothing reports the book unfinished");
+    assert_eq!(engine.sent.borrow().len(), sent, "nothing reaches the engine");
+    assert_eq!((player.position, player.active), (100.0, false));
+}
+
+#[test]
 fn stale_track_events_do_not_clear_a_new_seek_or_finish_a_new_book() {
     let engine = Fake::default();
     let mut player = Player::default();
