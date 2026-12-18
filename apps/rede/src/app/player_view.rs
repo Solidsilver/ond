@@ -800,6 +800,8 @@ mod tests {
         let mut h = phone_player(dir.path(), [360.0, 720.0]);
         h.get_by_label("Playback speed, 1.5×").click();
         h.run_steps(3);
+        let settings = h.get_by_label("Settings…").rect();
+        assert!(settings.bottom() <= 720.0, "the entire menu fits upright: {settings:?}");
         thumb_sized("Slower", h.get_by_label("Slower").rect());
         thumb_sized("Faster", h.get_by_label("Faster").rect());
         thumb_sized("Mute", h.get_by_label("Mute").rect());

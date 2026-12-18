@@ -137,7 +137,10 @@ pub fn popover_at<R>(anchor: &Response, width: f32, align: egui::RectAlign, body
             if super::touch(ui.ctx()) {
                 // Thumb-sized rows can run past the foot of a phone on its side.
                 let height = ui.ctx().content_rect().height() - egui::Frame::menu(ui.style()).total_margin().sum().y;
-                egui::ScrollArea::vertical().max_height(height.max(1.0)).show(ui, content).inner
+                // The popup initially guesses a smaller height. Let it
+                // grow to its contents before imposing the screen limit.
+                ui.set_max_height(height.max(1.0));
+                egui::ScrollArea::vertical().show(ui, content).inner
             } else {
                 content(ui)
             }
