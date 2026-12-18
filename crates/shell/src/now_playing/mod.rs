@@ -29,8 +29,13 @@ pub struct App {
     pub desktop_entry: &'static str,
     /// Whether [`Remote::Raise`] does anything.
     pub can_raise: bool,
-    /// The slowest and fastest playback rates [`Info::rate`] can take.
+    /// The slowest and fastest playback rates [`Info::rate`] can take. With
+    /// the two apart, a client may ask for one with [`Remote::SetRate`].
     pub rates: (f64, f64),
+    /// Whether Next, Previous and seeking still do something while nothing
+    /// is published (a music queue can move on from a stop; a finished book
+    /// can't). MPRIS stops offering them otherwise; macOS ignores this.
+    pub controls_when_stopped: bool,
 }
 
 /// A command from Control Center, headphones or media keys.
@@ -43,6 +48,10 @@ pub enum Remote {
     Previous,
     Seek(f64),
     SkipBy(f64),
+    /// MPRIS's Stop; each app decides what stopping means.
+    Stop,
+    /// A playback rate within [`App::rates`] (MPRIS only).
+    SetRate(f64),
     /// Bring the window forward (clicking the player in the desktop's panel).
     Raise,
 }
