@@ -71,7 +71,9 @@ impl ViewCtx<'_> {
         });
         ui.add_space(4.0);
         if bookmarks.is_empty() {
-            kit::empty_state(ui, Icon::Bookmark, "No bookmarks yet", "Press ⌘B to mark this spot.");
+            // A phone has no keys; its button is right above.
+            let how = if self.phone.compact { "Tap Add bookmark to mark this spot." } else { "Press ⌘B to mark this spot." };
+            kit::empty_state(ui, Icon::Bookmark, "No bookmarks yet", how);
             return;
         }
         let at = player.position;

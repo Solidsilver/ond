@@ -127,6 +127,9 @@ pub enum SettingsAction {
 /// The compact Settings' rows: a tab in the list, a place in the Tab bar.
 const MENU_ROW_H: f32 = 60.0;
 const PLACE_ROW_H: f32 = 52.0;
+/// The Theme choice's width in the compact layout: room for its three
+/// names at a thumb's size.
+const THEME_TOUCH_W: f32 = 216.0;
 /// The page's side margins, the phone layout's.
 const MARGIN_X: f32 = 16.0;
 /// A swipe back starts this near the left edge and travels this far right.
@@ -161,18 +164,18 @@ impl ViewCtx<'_> {
         let seconds = |s: u32| format!("{s} s");
         let or_off = |s: u32| if s == 0 { "Off".to_owned() } else { format!("{s} s") };
         kit::group(ui, "Skipping", |ui| {
-            kit::setting(ui, "Skip back", "", |ui| kit::stepper(ui, &mut prefs.skip_back, &SKIPS, "skip back", seconds));
-            kit::setting(ui, "Skip forward", "", |ui| kit::stepper(ui, &mut prefs.skip_forward, &SKIPS, "skip forward", seconds));
+            self.stepper_row(ui, "Skip back", "", &mut prefs.skip_back, &SKIPS, "skip back", seconds);
+            self.stepper_row(ui, "Skip forward", "", &mut prefs.skip_forward, &SKIPS, "skip forward", seconds);
         });
         kit::group(ui, "Resuming", |ui| {
             let hint = "After a pause of 5 minutes or more, so you hear where you left off.";
-            kit::setting(ui, "Rewind after a pause", hint, |ui| kit::stepper(ui, &mut prefs.rewind, &REWINDS, "rewind after a pause", or_off));
+            self.stepper_row(ui, "Rewind after a pause", hint, &mut prefs.rewind, &REWINDS, "rewind after a pause", or_off);
             let hint = "When the sleep timer stops playback.";
-            kit::setting(ui, "Rewind after sleep", hint, |ui| kit::stepper(ui, &mut prefs.sleep_rewind, &REWINDS, "rewind after sleep", or_off));
+            self.stepper_row(ui, "Rewind after sleep", hint, &mut prefs.sleep_rewind, &REWINDS, "rewind after sleep", or_off);
         });
         kit::group(ui, "Sleep timer", |ui| {
             let hint = "What Custom starts with; starting a timer remembers its length.";
-            kit::setting(ui, "Timer length", hint, |ui| kit::stepper(ui, &mut prefs.sleep_minutes, &TIMER, "timer length", |m| format!("{m} min")));
+            self.stepper_row(ui, "Timer length", hint, &mut prefs.sleep_minutes, &TIMER, "timer length", |m| format!("{m} min"));
         });
         if prefs != self.playback {
             self.actions.push(Action::Prefs(PrefsAction::Playback(prefs)));
@@ -180,12 +183,12 @@ impl ViewCtx<'_> {
         kit::group(ui, "Voice", |ui| {
             let mut on = self.playback.voice_boost;
             let hint = "Brings voices forward and evens out loud and quiet passages.";
-            if kit::setting(ui, "Voice boost", hint, |ui| kit::switch(ui, &mut on, "Voice boost")).changed() {
+            if self.switch_row(ui, "Voice boost", hint, &mut on) {
                 self.actions.push(Action::Prefs(PrefsAction::VoiceBoost(on)));
             }
             let mut on = self.playback.skip_silence;
             let hint = "Shortens long pauses. Your place in the book stays exact.";
-            if kit::setting(ui, "Skip silence", hint, |ui| kit::switch(ui, &mut on, "Skip silence")).changed() {
+            if self.switch_row(ui, "Skip silence", hint, &mut on) {
                 self.actions.push(Action::Prefs(PrefsAction::SkipSilence(on)));
             }
         });
@@ -202,7 +205,7 @@ impl ViewCtx<'_> {
             let mut limit = self.download_settings.limit.unwrap_or(u64::MAX);
             let text = |bytes: u64| if bytes == u64::MAX { "No limit".to_owned() } else { crate::fmt::bytes(bytes) };
             let hint = format!("{used}. Books wait to download once the limit is reached.");
-            if kit::setting(ui, "Storage limit", &hint, |ui| kit::stepper(ui, &mut limit, &steps, "storage limit", text)) {
+            if self.stepper_row(ui, "Storage limit", &hint, &mut limit, &steps, "storage limit", text) {
                 self.actions.push(Action::Prefs(PrefsAction::DownloadLimit((limit != u64::MAX).then_some(limit))));
             }
             let folder = self.downloads.dir.as_ref().map_or_else(|| "Opens when you sign in".to_owned(), |d| d.display().to_string());
@@ -211,23 +214,21 @@ impl ViewCtx<'_> {
         kit::group(ui, "Downloading", |ui| {
             let mut paused = snapshot.paused;
             let hint = "Books on their way wait until you resume.";
-            if kit::setting(ui, "Pause downloads", hint, |ui| kit::switch(ui, &mut paused, "Pause downloads")).changed() {
+            if self.switch_row(ui, "Pause downloads", hint, &mut paused) {
                 self.actions.push(Action::PauseDownloads(paused));
             }
             let mut on = self.download_settings.remove_when_finished;
             let hint = "When you finish a book, its download goes. Your place and bookmarks stay.";
-            if kit::setting(ui, "Remove downloads when finished", hint, |ui| kit::switch(ui, &mut on, "Remove downloads when finished")).changed() {
+            if self.switch_row(ui, "Remove downloads when finished", hint, &mut on) {
                 self.actions.push(Action::Prefs(PrefsAction::RemoveDownloadsWhenFinished(on)));
             }
         });
         kit::group(ui, "Remove", |ui| {
             let hint = "Frees the space. Books stay in your library, and can be downloaded again.";
             let any = !snapshot.pins.is_empty() || !self.downloads.preparing.is_empty();
-            kit::setting(ui, "Remove all downloads", hint, |ui| {
-                if ui.add_enabled_ui(any, |ui| kit::secondary_danger(ui, "Remove all…")).inner.clicked() {
-                    self.actions.push(Action::AskRemoveDownloads);
-                }
-            });
+            if self.button_row(ui, "Remove all downloads", hint, "Remove all…", any, true) {
+                self.actions.push(Action::AskRemoveDownloads);
+            }
         });
     }
 
@@ -235,18 +236,34 @@ impl ViewCtx<'_> {
     fn appearance_settings(&mut self, ui: &mut Ui) {
         kit::group(ui, "Size", |ui| {
             let mut zoom = self.zoom;
-            let hint = "⌘+ and ⌘− also zoom; ⌘0 goes back to 100%.";
-            if kit::setting(ui, "Zoom", hint, |ui| kit::stepper(ui, &mut zoom, &shell::zoom::STEPS, "zoom", shell::zoom::label)) {
+            // A phone has no keys to zoom with.
+            let hint = if self.phone.compact { "" } else { "⌘+ and ⌘− also zoom; ⌘0 goes back to 100%." };
+            if self.stepper_row(ui, "Zoom", hint, &mut zoom, &shell::zoom::STEPS, "zoom", shell::zoom::label) {
                 self.actions.push(Action::Prefs(PrefsAction::Zoom(zoom)));
             }
         });
         kit::group(ui, "Colors", |ui| {
             let mut theme = self.theme;
-            if kit::setting(ui, "Theme", "", |ui| kit::choice(ui, &shell::theme::ThemePref::ALL, &mut theme, None, |p| p.label().into())) {
+            let all = &shell::theme::ThemePref::ALL;
+            let label = |p: shell::theme::ThemePref| p.label().into();
+            let changed = if self.phone.compact {
+                let head = kit::Head { label: "Theme", ..Default::default() };
+                kit::row_sized(ui, head, kit::SEGMENTED_TOUCH_H, |ui| kit::choice_touch(ui, all, &mut theme, THEME_TOUCH_W, label))
+            } else {
+                kit::setting(ui, "Theme", "", |ui| kit::choice(ui, all, &mut theme, None, label))
+            };
+            if changed {
                 self.actions.push(Action::Prefs(PrefsAction::Theme(theme)));
             }
             let mut accent = self.accent;
-            if kit::setting(ui, "Accent color", "", |ui| kit::accent_swatches(ui, &mut accent)) {
+            let changed = if self.phone.compact {
+                // Two rows of a thumb's swatches.
+                let head = kit::Head { label: "Accent color", ..Default::default() };
+                kit::row_sized(ui, head, 2.0 * TOUCH, |ui| kit::accent_swatches_touch(ui, &mut accent, TOUCH))
+            } else {
+                kit::setting(ui, "Accent color", "", |ui| kit::accent_swatches(ui, &mut accent))
+            };
+            if changed {
                 self.actions.push(Action::Prefs(PrefsAction::Accent(accent)));
             }
         });
@@ -292,11 +309,9 @@ impl ViewCtx<'_> {
         } else {
             "Sign in to another Audiobookshelf account. Rede shows one at a time; the switcher at the foot of the sidebar moves between them."
         };
-        kit::setting(ui, "Add a source", hint, |ui| {
-            if ui.add_enabled_ui(self.session.signed_in(), |ui| kit::secondary(ui, "Add source…")).inner.clicked() {
-                self.actions.push(Action::AddSource);
-            }
-        });
+        if self.button_row(ui, "Add a source", hint, "Add source…", self.session.signed_in(), false) {
+            self.actions.push(Action::AddSource);
+        }
         ui.add_space(20.0);
         self.account_settings(ui);
     }
@@ -319,12 +334,59 @@ impl ViewCtx<'_> {
             };
             let hint = "Rede looks for new books and changes when it starts and when you come back to it.";
             let can_sync = self.session.source.is_some() && !self.sync.running;
-            kit::setting(ui, &label, hint, |ui| {
-                if ui.add_enabled_ui(can_sync, |ui| kit::secondary(ui, "Sync now")).inner.clicked() {
-                    self.actions.push(Action::SyncNow);
-                }
-            });
+            if self.button_row(ui, &label, hint, "Sync now", can_sync, false) {
+                self.actions.push(Action::SyncNow);
+            }
         });
+    }
+}
+
+impl ViewCtx<'_> {
+    /// A setting stepped through `steps`: the kit's row, its − and + a
+    /// thumb's size in the compact layout. True when it changed.
+    #[allow(clippy::too_many_arguments)]
+    fn stepper_row<T: Copy + PartialOrd>(
+        &self,
+        ui: &mut Ui,
+        label: &str,
+        hint: &str,
+        value: &mut T,
+        steps: &[T],
+        name: &str,
+        text: impl Fn(T) -> String,
+    ) -> bool {
+        if self.phone.compact {
+            let head = kit::Head { label, hint, ..Default::default() };
+            kit::row_sized(ui, head, TOUCH, |ui| kit::stepper_sized(ui, value, steps, name, TOUCH, text))
+        } else {
+            kit::setting(ui, label, hint, |ui| kit::stepper(ui, value, steps, name, text))
+        }
+    }
+
+    /// A setting that's done with a quiet button saying `text` (red when
+    /// `danger`), a thumb's height in the compact layout. True when clicked.
+    fn button_row(&self, ui: &mut Ui, label: &str, hint: &str, text: &str, enabled: bool, danger: bool) -> bool {
+        let compact = self.phone.compact;
+        let button = |ui: &mut Ui| match (compact, danger) {
+            (true, true) => kit::secondary_danger_sized(ui, text, vec2(0.0, TOUCH)),
+            (true, false) => kit::secondary_sized(ui, text, vec2(0.0, TOUCH)),
+            (false, true) => kit::secondary_danger(ui, text),
+            (false, false) => kit::secondary(ui, text),
+        };
+        let head = kit::Head { label, hint, ..Default::default() };
+        let control_h = if compact { TOUCH } else { kit::BUTTON_H };
+        kit::row_sized(ui, head, control_h, |ui| ui.add_enabled_ui(enabled, button).inner.clicked())
+    }
+
+    /// A setting that's on or off: the kit's row with its switch, or in the
+    /// compact layout a row that is the switch, so a thumb can't miss it.
+    /// True when it changed.
+    fn switch_row(&self, ui: &mut Ui, label: &str, hint: &str, on: &mut bool) -> bool {
+        if self.phone.compact {
+            kit::switch_setting(ui, label, hint, on, label).changed()
+        } else {
+            kit::setting(ui, label, hint, |ui| kit::switch(ui, on, label)).changed()
+        }
     }
 }
 
@@ -540,7 +602,7 @@ impl ViewCtx<'_> {
                 controls.spacing_mut().item_spacing.x = 0.0;
                 let mut on = tab.shown;
                 let label = format!("Show {} in the tab bar", place.label());
-                if controls.add_enabled_ui(!(lone && tab.shown), |ui| kit::switch(ui, &mut on, &label)).inner.changed() {
+                if controls.add_enabled_ui(!(lone && tab.shown), |ui| kit::switch_sized(ui, &mut on, &label, vec2(TOUCH, TOUCH))).inner.changed() {
                     changed = changed.with_shown(place, on);
                 }
                 controls.add_space(8.0);
@@ -686,6 +748,68 @@ mod tests {
         h.get_by_label("Close Settings").click();
         h.run_steps(3);
         assert_eq!(state(&h).sheet, None);
+    }
+
+    /// A finger's tap at `at`: down, then up, with nothing between.
+    fn tap(h: &mut Harness<'static, Option<RedeApp>>, at: egui::Pos2) {
+        h.event(egui::Event::PointerMoved(at));
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
+        }
+        h.run_steps(3);
+    }
+
+    fn thumb_sized(what: &str, rect: Rect) {
+        assert!(rect.width() >= TOUCH - 0.5 && rect.height() >= TOUCH - 0.5, "{what} is under a thumb's size: {rect:?}");
+    }
+
+    #[test]
+    fn a_phones_steppers_and_switches_are_a_thumbs_size_and_a_tap_on_its_row_flips_a_switch() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = window(dir.path(), PHONE, |_| {});
+        apply(&mut h, Action::OpenSettings(Tab::Playback));
+        for name in ["skip back", "skip forward", "rewind after a pause", "rewind after sleep", "timer length"] {
+            for end in ["Less", "More"] {
+                let label = format!("{end} {name}");
+                thumb_sized(&label, h.get_by_label(&label).rect());
+            }
+        }
+        let row = h.get_by_role_and_label(Role::Switch, "Voice boost").rect();
+        assert!(row.height() >= TOUCH && row.width() >= PHONE[0] - 2.0 * MARGIN_X - 1.0, "the whole row is the switch: {row:?}");
+        assert!(!state(&h).prefs.get(|s| s.playback.voice_boost));
+        // On its name, well clear of the switch's own place.
+        tap(&mut h, pos2(row.left() + 20.0, row.center().y));
+        assert!(state(&h).prefs.get(|s| s.playback.voice_boost), "a tap on the row's name flips it");
+        let row = h.get_by_role_and_label(Role::Switch, "Voice boost").rect();
+        tap(&mut h, pos2(row.right() - 15.0, row.center().y));
+        assert!(!state(&h).prefs.get(|s| s.playback.voice_boost), "and so does one on the switch");
+        h.get_by_label("More skip back").click();
+        h.run_steps(3);
+        let next = SKIPS.iter().copied().find(|s| *s > 15);
+        assert_eq!(Some(state(&h).prefs.get(|s| s.playback.skip_back)), next);
+    }
+
+    #[test]
+    fn a_phones_appearance_has_a_thumbs_targets_and_no_keys_to_press() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = window(dir.path(), PHONE, |_| {});
+        apply(&mut h, Action::OpenSettings(Tab::Appearance));
+        thumb_sized("Less zoom", h.get_by_label("Less zoom").rect());
+        assert!(h.query_by_label_contains("also zoom").is_none(), "no keyboard shortcuts on a phone");
+        let names = shell::theme::Accent::PRESETS.iter().map(|a| a.label()).chain(["Custom color…"]);
+        let mut swatches = names.map(|name| h.get_by_role_and_label(Role::RadioButton, name).rect()).collect::<Vec<_>>();
+        for swatch in &swatches {
+            thumb_sized("an accent swatch", *swatch);
+            assert!(swatch.right() <= PHONE[0] - MARGIN_X + 0.5, "{swatch:?}");
+        }
+        swatches.dedup_by(|a, b| (a.top() - b.top()).abs() < 0.5);
+        assert_eq!(swatches.len(), 2, "two rows of them");
+        thumb_sized("a tab bar switch", h.get_by_label("Show Home in the tab bar").rect());
+        // The desktop's window keeps its hint.
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = window(dir.path(), FULL, |_| {});
+        apply(&mut h, Action::OpenSettings(Tab::Appearance));
+        h.get_by_label_contains("also zoom");
     }
 
     #[test]
