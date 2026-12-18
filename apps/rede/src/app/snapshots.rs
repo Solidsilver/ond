@@ -1153,7 +1153,8 @@ fn scenes(h: &mut Harness<'_, Option<RedeApp>>, s: &Shooter) {
 /// shortest window Rede opens and on a phone turned on its side; then the
 /// window buttons on a maximized and a floating window; the sleep timer's
 /// menu (idle and running), the speed's and a failed download's, opened
-/// with a tap. In its own window ([`phone_window`]), drawn
+/// with a tap; and last, a swipe back and a pull down on the Player under
+/// way. In its own window ([`phone_window`]), drawn
 /// as a phone draws it rather than as a Mac does.
 fn phone_scenes(s: &Shooter) {
     let mut h = phone_window(if s.theme == "dark" { egui::Theme::Dark } else { egui::Theme::Light });
@@ -1354,6 +1355,21 @@ fn phone_scenes(s: &Shooter) {
         h.event(egui::Event::PointerGone);
         h.run_steps(2);
     }
+    // The Player pulled half way down from its cover, the page showing
+    // above it.
+    *h.state_mut() = None;
+    h.ctx.data_mut(|d| d.remove_by_type::<egui::scroll_area::State>());
+    *h.state_mut() = Some(player(None, false));
+    h.run_steps(3);
+    let (from, to) = (egui::pos2(180.0, 200.0), egui::pos2(180.0, 420.0));
+    h.event(egui::Event::PointerMoved(from));
+    h.event(egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
+    h.run_steps(1);
+    h.event(egui::Event::PointerMoved(to));
+    s.shoot(h, "phone-player-pulled");
+    h.event(egui::Event::PointerButton { pos: to, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() });
+    h.event(egui::Event::PointerGone);
+    h.run_steps(2);
     *h.state_mut() = None;
 }
 

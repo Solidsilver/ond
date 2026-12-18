@@ -17,9 +17,12 @@
 //! The Player here is drawn inside the window, over the page, rather than as
 //! the Player mode: switching modes resizes the window, which a phone can't
 //! do and a narrow desktop window shouldn't. [`Action::Mode`] asking for the
-//! Player opens this one instead, and Back, Escape or the chevron put it
-//! away. A swipe right from the page's left edge goes back, as phones do.
-//! The Player stays open while the window is briefly the desktop's size (a
+//! Player opens this one instead, and Back, Escape, the chevron or a pull
+//! down on its cover put it away. It slides up from the strip as it opens
+//! and back down as it goes, drawn over the page only while it moves;
+//! settled, it's in the page's place, as it always was. A swipe right from
+//! the page's left edge goes back, as phones do (the kit's `back_swipe`,
+//! with a chevron that follows the finger). The Player stays open while the window is briefly the desktop's size (a
 //! rotation, a resize); it just isn't drawn until the window is compact again.
 //!
 //! A phone on its side ([`wide`]) has height to spare for nothing: the tabs
@@ -45,7 +48,7 @@ use super::view_ctx::ViewCtx;
 use super::{Action, RedeApp, Route};
 use crate::player::Control;
 use crate::settings::Place;
-use egui::{Align, FontId, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
+use egui::{Align, FontId, Layout, Pos2, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use shell::icons::{self, Icon};
 use shell::theme::{Tokens, semibold};
 
@@ -56,6 +59,13 @@ pub(super) const STRIP_H: f32 = 64.0;
 pub(super) const TOUCH: f32 = shell::kit::TOUCH_TARGET;
 /// The page's side margins: the desktop's 28 is too much of 360.
 const MARGIN_X: i8 = 16;
+/// How long the Player takes to slide up from the strip or back down.
+const SLIDE_S: f64 = 0.2;
+/// How far a pull down on the Player's cover goes before letting go puts
+/// it away, and how far a press may wander up or sideways before it's
+/// something else (a scroll, a swipe).
+const PULL_CLOSE: f32 = 96.0;
+const PULL_SLOP: f32 = 12.0;
 const STRIP_COVER: f32 = 44.0;
 const STRIP_PLAY: f32 = 40.0;
 /// A compact window at least this wide, and wider than tall, is a phone on
@@ -83,6 +93,27 @@ pub struct State {
     /// The Player is open: drawn over the page while the window is compact,
     /// kept while it isn't.
     pub player_open: bool,
+    /// The Player sliding up from the strip or down to it.
+    slide: Option<Slide>,
+    /// A pull down on the Player that may put it away: where the press
+    /// started, and how far down the Player has come with it, in points.
+    pull_from: Option<Pos2>,
+    pull: f32,
+    /// The height the Player slides through: the page's and the bars' under
+    /// the top bar, as last drawn.
+    height: f32,
+    /// The Player's column is scrolled away from its top (a short window),
+    /// where a pull down is the column's scroll rather than a close.
+    player_scrolled: bool,
+}
+
+/// The Player on its way between `from` and `to`, each how far up it is (1
+/// is open, 0 put away under the strip), since `start` on the input's clock.
+#[derive(Debug, Clone, Copy)]
+struct Slide {
+    from: f32,
+    to: f32,
+    start: f64,
 }
 
 impl State {
@@ -90,6 +121,42 @@ impl State {
     pub fn player(&self) -> bool {
         self.compact && self.player_open
     }
+
+    /// How far up the Player is at `now` (1 open, 0 away), as a slide eases
+    /// out or a pull holds it; and whether a slide is still moving.
+    fn shown(&self, now: f64) -> (f32, bool) {
+        match self.slide {
+            Some(slide) => {
+                let p = ((now - slide.start) / SLIDE_S).clamp(0.0, 1.0) as f32;
+                (egui::lerp(slide.from..=slide.to, egui::emath::easing::cubic_out(p)), p < 1.0)
+            }
+            None if self.player_open => (1.0 - (self.pull / self.height.max(1.0)).clamp(0.0, 1.0), false),
+            None => (0.0, false),
+        }
+    }
+
+    /// Slides the Player from `from` to `to` (1 open, 0 away), starting `now`.
+    fn slide(&mut self, from: f32, to: f32, now: f64) {
+        self.pull = 0.0;
+        self.pull_from = None;
+        self.slide = (from != to).then_some(Slide { from, to, start: now });
+    }
+}
+
+/// Where a pull down on the Player may start: its cover, set as the Player
+/// draws it and read on the next press.
+pub(super) fn set_grab(ctx: &egui::Context, rect: Rect) {
+    ctx.data_mut(|d| d.insert_temp(grab_id(), rect));
+}
+
+fn grab_id() -> egui::Id {
+    egui::Id::unique("rede-phone-player-grab")
+}
+
+/// The window fills the screen (a phone's shell maximizes every window):
+/// its bar can't move it, so a pull down there is the Player's.
+fn fills_screen(ctx: &egui::Context) -> bool {
+    ctx.input(|i| i.viewport().maximized.unwrap_or(false) || i.viewport().fullscreen.unwrap_or(false))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,10 +173,18 @@ fn has_parent(nav: &Nav, tabs: crate::settings::PhoneTabs) -> bool {
 
 impl RedeApp {
     pub(super) fn apply_phone(&mut self, action: PhoneAction) {
+        let now = self.ctx.input(|i| i.time);
+        let (was, (at, _)) = (self.phone.player(), self.phone.shown(now));
         self.phone.player_open = match action {
             PhoneAction::OpenPlayer => self.phone.compact,
             PhoneAction::ClosePlayer => false,
         };
+        // Up from the strip, or back down to it, from wherever it is.
+        match (was, self.phone.player()) {
+            (false, true) => self.phone.slide(at, 1.0, now),
+            (true, false) if self.player.book.is_some() => self.phone.slide(at, 0.0, now),
+            _ => {}
+        }
         self.ctx.request_repaint();
     }
 
@@ -120,7 +195,10 @@ impl RedeApp {
         shell::csd::set_bar(ui.ctx(), full, None);
         let whole = full.expand2(vec2(12.0, 0.0));
         let bar = ui.interact(whole, ui.scope_id().with("phone-bar"), Sense::click_and_drag());
-        if bar.drag_started() {
+        // Over the Player on a phone, a drag on the bar is a pull down
+        // rather than a move the window can't make.
+        let pulls = self.phone.player() && fills_screen(ui.ctx());
+        if bar.drag_started() && !pulls {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
         }
         if bar.double_clicked() {
@@ -142,8 +220,19 @@ impl RedeApp {
     /// The page with the tabs and the strip under it, or the Player over all
     /// of it. Returns the rect the page (or the Player) has, for the toasts
     /// and the chapters sheet.
+    ///
+    /// The Player slides up from the strip as it opens and back down as it
+    /// closes, and follows a pull down from its cover. While it moves it is
+    /// drawn over the page, which shows as it uncovers; settled open, it's
+    /// drawn in the page's place, as it always was.
     pub(super) fn phone_body(&mut self, ui: &mut Ui) -> Rect {
         let t = Tokens::of(ui);
+        let body = ui.available_rect_before_wrap();
+        self.phone.height = body.height();
+        // Put away at once (a tab, a page the Player went to): no slide up.
+        if self.phone.slide.is_some_and(|s| s.to >= 1.0) && !self.phone.player() {
+            self.phone.slide = None;
+        }
         if self.phone.player() {
             if self.sheet.is_none()
                 && self.ui.palette.is_none()
@@ -152,27 +241,26 @@ impl RedeApp {
             {
                 self.actions.push(Action::Phone(PhoneAction::ClosePlayer));
             }
-            // On its side the window is short: the column fits only if the
-            // margins give it what they can.
-            // The pills' targets reach into the bottom margin (see
-            // `player_view::PILL_PAD`), so it gives that up.
-            let pad = super::player_view::PILL_PAD as i8;
-            let (top, bottom, min_h) =
-                if self.phone.wide { (4, 8 - pad, super::player_view::WIDE_MIN_H) } else { (8, 16 - pad, super::player_view::LARGE_MIN_H) };
-            let margin = egui::Margin { left: MARGIN_X, right: MARGIN_X, top, bottom };
+            self.pull_down(ui.ctx());
+        } else {
+            self.phone.pull_from = None;
+            self.phone.pull = 0.0;
+        }
+        // Each frame the Player draws says again where a pull may start.
+        ui.ctx().data_mut(|d| d.remove::<Rect>(grab_id()));
+        let (shown, moving) = self.phone.shown(ui.input(|i| i.time));
+        if moving {
+            ui.ctx().request_repaint();
+        } else {
+            self.phone.slide = None;
+        }
+        let column = self.player_column_layout();
+        if self.phone.player() && shown >= 1.0 {
             return egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(t.bg).inner_margin(margin))
+                .frame(egui::Frame::new().fill(t.bg).inner_margin(column.0))
                 .show(ui, |ui| {
                     let within = ui.max_rect();
-                    // A short window scrolls the column rather than cut its
-                    // controls off: the window can't grow to fit it. The
-                    // column is given its height, since the Player shares out
-                    // what it has and a scroll area's is unbounded.
-                    let h = ui.available_height().max(min_h);
-                    egui::ScrollArea::vertical().id_salt("phone-player").auto_shrink([false; 2]).show(ui, |ui| {
-                        let rect = Rect::from_min_size(ui.max_rect().min, vec2(ui.available_width(), h));
-                        ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| self.view().large_player(ui));
-                    });
+                    self.phone.player_scrolled = self.player_column(ui, column.1) > 0.5;
                     within
                 })
                 .inner;
@@ -206,12 +294,100 @@ impl RedeApp {
                 self.view().sleep_notice(ui, within);
                 within
             });
-        // A swipe in from the page's left edge goes back, as phones do.
-        let parent = has_parent(&self.ui.nav, self.shown.phone_tabs);
-        if shell::kit::back_swipe(ui.ctx(), egui::Id::unique("rede-phone-swipe-back"), page.response.rect, parent) {
-            self.actions.push(Action::Back);
+        if shown > 0.0 && self.player.book.is_some() {
+            self.sliding_player(ui.ctx(), body, shown, column);
+        } else {
+            // A swipe in from the page's left edge goes back, as phones do.
+            let parent = has_parent(&self.ui.nav, self.shown.phone_tabs);
+            if shell::kit::back_swipe(ui.ctx(), egui::Id::unique("rede-phone-swipe-back"), page.response.rect, parent) {
+                self.actions.push(Action::Back);
+            }
         }
         page.inner
+    }
+
+    /// The Player's margins round its column, and the least height the
+    /// column is given before it scrolls.
+    fn player_column_layout(&self) -> (egui::Margin, f32) {
+        // On its side the window is short: the column fits only if the
+        // margins give it what they can.
+        // The pills' targets reach into the bottom margin (see
+        // `player_view::PILL_PAD`), so it gives that up.
+        let pad = super::player_view::PILL_PAD as i8;
+        let (top, bottom, min_h) = if self.phone.wide { (4, 8 - pad, super::player_view::WIDE_MIN_H) } else { (8, 16 - pad, super::player_view::LARGE_MIN_H) };
+        (egui::Margin { left: MARGIN_X, right: MARGIN_X, top, bottom }, min_h)
+    }
+
+    /// The Player's column in `ui`, at least `min_h` tall. Returns how far
+    /// it's scrolled.
+    fn player_column(&mut self, ui: &mut Ui, min_h: f32) -> f32 {
+        // A short window scrolls the column rather than cut its controls
+        // off: the window can't grow to fit it. The column is given its
+        // height, since the Player shares out what it has and a scroll
+        // area's is unbounded.
+        let h = ui.available_height().max(min_h);
+        let out = egui::ScrollArea::vertical().id_salt("phone-player").auto_shrink([false; 2]).show(ui, |ui| {
+            let rect = Rect::from_min_size(ui.max_rect().min, vec2(ui.available_width(), h));
+            ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| self.view().large_player(ui));
+        });
+        out.state.clamped_offset().y
+    }
+
+    /// The Player `shown` of the way up over the page in `body`, on a layer
+    /// of its own that takes no presses while it moves.
+    fn sliding_player(&mut self, ctx: &egui::Context, body: Rect, shown: f32, (margin, min_h): (egui::Margin, f32)) {
+        let t = Tokens::of_ctx(ctx);
+        let rect = body.translate(vec2(0.0, ((1.0 - shown) * body.height()).round()));
+        egui::Area::new(egui::Id::unique("rede-phone-player-slide")).order(egui::Order::Middle).fixed_pos(rect.min).constrain(false).interactable(false).show(
+            ctx,
+            |ui| {
+                // Over the page, with a soft edge above it as a sheet has.
+                ui.set_clip_rect(body);
+                let dark = ui.visuals().dark_mode;
+                let shadow = egui::Shadow { offset: [0, -2], blur: 16, spread: 0, color: egui::Color32::from_black_alpha(if dark { 110 } else { 36 }) };
+                ui.painter().add(shadow.as_shape(rect, 0));
+                ui.painter().rect_filled(rect, 0.0, t.bg);
+                ui.painter().hline(rect.x_range(), rect.top(), egui::Stroke::new(1.0, t.hairline));
+                let inner = rect - margin;
+                ui.scope_builder(UiBuilder::new().max_rect(inner).layout(Layout::top_down(Align::Min)), |ui| self.player_column(ui, min_h));
+            },
+        );
+    }
+
+    /// A press on the Player's cover (or, on a phone, its bar) dragged down
+    /// brings the Player down with it; let go past [`PULL_CLOSE`] and it
+    /// slides away, short of it and it slides back. Read from the raw
+    /// pointer, as a swipe back is; a column scrolled from its top keeps
+    /// the drag for its scroll.
+    fn pull_down(&mut self, ctx: &egui::Context) {
+        let (pressed, released, origin, at) =
+            ctx.input(|i| (i.pointer.any_pressed(), i.pointer.any_released(), i.pointer.press_origin(), i.pointer.latest_pos()));
+        if pressed {
+            let screen = ctx.content_rect();
+            let bar = Rect::from_min_max(screen.min, pos2(screen.right(), screen.top() + super::BAR_H));
+            let grab = ctx.data(|d| d.get_temp::<Rect>(grab_id()));
+            let on = |o: &Pos2| grab.is_some_and(|g| g.contains(*o)) || (fills_screen(ctx) && bar.contains(*o));
+            self.phone.pull_from = origin.filter(|o| on(o) && !self.phone.player_scrolled && self.phone.slide.is_none());
+        }
+        let Some(from) = self.phone.pull_from else { return };
+        let travel = at.map_or(egui::Vec2::ZERO, |at| at - from);
+        // Up, or more sideways than down: a scroll or a swipe, not a pull.
+        if travel.y < -PULL_SLOP || (travel.x.abs() > PULL_SLOP && travel.x.abs() > travel.y) {
+            self.phone.pull_from = None;
+            self.phone.pull = 0.0;
+            return;
+        }
+        self.phone.pull = travel.y.max(0.0);
+        if released {
+            if self.phone.pull >= PULL_CLOSE {
+                self.actions.push(Action::Phone(PhoneAction::ClosePlayer));
+            } else {
+                let (at, _) = self.phone.shown(ctx.input(|i| i.time));
+                let now = ctx.input(|i| i.time);
+                self.phone.slide(at, 1.0, now);
+            }
+            self.phone.pull_from = None;
+        }
     }
 }
 
@@ -406,7 +582,14 @@ mod tests {
 
     /// A window `size` big with the fixture library in it, `setup` done to it.
     fn window(dir: &Path, size: [f32; 2], setup: impl FnOnce(&mut RedeApp)) -> Harness<'static, Option<RedeApp>> {
-        let mut h = Harness::builder().with_size(egui::vec2(size[0], size[1])).with_os(egui::os::OperatingSystem::Mac).build_ui_state(
+        window_stepped(dir, size, 0.25, setup)
+    }
+
+    /// [`window`] whose frames are `step` seconds apart: a 60th, to watch
+    /// something move.
+    fn window_stepped(dir: &Path, size: [f32; 2], step: f32, setup: impl FnOnce(&mut RedeApp)) -> Harness<'static, Option<RedeApp>> {
+        let builder = Harness::builder().with_size(egui::vec2(size[0], size[1])).with_os(egui::os::OperatingSystem::Mac).with_step_dt(step);
+        let mut h = builder.build_ui_state(
             |ui, app: &mut Option<RedeApp>| {
                 if let Some(app) = app {
                     whole_window(ui, |ui| app.main_ui(ui));
@@ -809,6 +992,131 @@ mod tests {
         });
         swipe(&mut h, pos2(4.0, 300.0), pos2(140.0, 306.0));
         assert_eq!(state(&h).ui.nav.current(), &Route::Library);
+    }
+
+    const FRAME: f32 = 1.0 / 60.0;
+    const PREVIOUS: &str = "Previous chapter (⇧←)";
+
+    /// Where the Player's Previous chapter is, if it's drawn.
+    fn previous(h: &Harness<'static, Option<RedeApp>>) -> Option<Rect> {
+        h.query_by_label(&shell::keys::shown(PREVIOUS)).map(|n| n.rect())
+    }
+
+    /// Steps until nothing moves, and says so: no frame is asked for.
+    fn settle(h: &mut Harness<'static, Option<RedeApp>>) {
+        h.run_steps(30);
+        h.step();
+        assert!(!h.ctx.has_requested_repaint(), "still asking for frames once settled");
+    }
+
+    #[test]
+    fn the_player_slides_up_from_the_strip_and_down_to_it_and_then_rests() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = window_stepped(dir.path(), PHONE, FRAME, |app| playing(app, true));
+        h.get_by_label("Open the Player").click();
+        h.run_steps(6);
+        let rising = previous(&h).expect("drawn as it rises");
+        assert!(h.ctx.has_requested_repaint(), "moving");
+        settle(&mut h);
+        let open = previous(&h).unwrap();
+        assert!(rising.top() > open.top() + 20.0, "it came up from below: {rising:?} {open:?}");
+        assert!(h.query_by_label("Open the Player").is_none(), "settled, it has the page's place");
+        h.get_by_label("Close the Player").click();
+        h.run_steps(3);
+        let falling = previous(&h).expect("drawn as it falls");
+        assert!(falling.top() > open.top() && h.ctx.has_requested_repaint(), "{falling:?}");
+        assert!(!state(&h).phone.player_open, "closed at once; only the picture lags");
+        settle(&mut h);
+        assert!(previous(&h).is_none());
+        h.get_by_label("Open the Player");
+        // Up again, it comes to rest where it was.
+        h.get_by_label("Open the Player").click();
+        settle(&mut h);
+        assert_eq!(previous(&h), Some(open));
+    }
+
+    /// A finger pressed at `from` and dragged to `to`, still down.
+    fn press_and_drag(h: &mut Harness<'static, Option<RedeApp>>, from: egui::Pos2, to: egui::Pos2) {
+        h.event(egui::Event::PointerMoved(from));
+        h.event(egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
+        h.run_steps(1);
+        for k in 1..=4 {
+            h.event(egui::Event::PointerMoved(from + (to - from) * k as f32 / 4.0));
+            h.run_steps(1);
+        }
+    }
+
+    fn lift(h: &mut Harness<'static, Option<RedeApp>>, at: egui::Pos2) {
+        h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() });
+        h.event(egui::Event::PointerGone);
+    }
+
+    #[test]
+    fn a_pull_down_on_the_cover_brings_the_player_down_and_puts_it_away() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = window_stepped(dir.path(), PHONE, FRAME, |app| {
+            playing(app, true);
+            app.phone.player_open = true;
+        });
+        settle(&mut h);
+        let open = previous(&h).unwrap();
+        let (from, to) = (pos2(180.0, 200.0), pos2(184.0, 360.0));
+        press_and_drag(&mut h, from, to);
+        let pulled = previous(&h).expect("the Player follows the finger");
+        assert!((pulled.top() - open.top() - 160.0).abs() < 2.0, "{pulled:?} {open:?}");
+        lift(&mut h, to);
+        settle(&mut h);
+        assert!(!state(&h).phone.player_open && previous(&h).is_none());
+    }
+
+    #[test]
+    fn a_short_pull_springs_back_and_one_from_the_scrubber_seeks_instead() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = window_stepped(dir.path(), PHONE, FRAME, |app| {
+            playing(app, true);
+            app.phone.player_open = true;
+        });
+        settle(&mut h);
+        let open = previous(&h).unwrap();
+        let (from, to) = (pos2(180.0, 200.0), pos2(180.0, 200.0 + PULL_CLOSE - 30.0));
+        press_and_drag(&mut h, from, to);
+        lift(&mut h, to);
+        settle(&mut h);
+        assert!(state(&h).phone.player_open);
+        assert_eq!(previous(&h), Some(open), "back where it was");
+        // The scrubber keeps its drag: a pull down from it moves nothing.
+        let scrub = h.get_by_label("Chapter position").rect().center();
+        press_and_drag(&mut h, scrub, scrub + egui::vec2(0.0, 200.0));
+        assert_eq!(previous(&h), Some(open));
+        lift(&mut h, scrub + egui::vec2(0.0, 200.0));
+        settle(&mut h);
+        assert!(state(&h).phone.player_open);
+        // Nor does one up from the cover, or one along it.
+        for to in [pos2(180.0, 60.0), pos2(340.0, 230.0)] {
+            press_and_drag(&mut h, from, to);
+            assert_eq!(previous(&h), Some(open), "{to:?}");
+            lift(&mut h, to);
+            settle(&mut h);
+            assert!(state(&h).phone.player_open);
+        }
+    }
+
+    #[test]
+    fn a_short_window_scrolled_down_keeps_a_pull_for_its_scroll() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = window_stepped(dir.path(), crate::COMPACT_MIN, FRAME, |app| {
+            playing(app, true);
+            app.phone.player_open = true;
+        });
+        let bookmark = shell::keys::shown("Add bookmark (⌘B)");
+        h.get_by_label(&bookmark).scroll_to_me();
+        settle(&mut h);
+        assert!(state(&h).phone.player_scrolled);
+        let from = pos2(crate::COMPACT_MIN[0] / 2.0, 120.0);
+        press_and_drag(&mut h, from, from + egui::vec2(0.0, 2.0 * PULL_CLOSE));
+        lift(&mut h, from + egui::vec2(0.0, 2.0 * PULL_CLOSE));
+        settle(&mut h);
+        assert!(state(&h).phone.player_open, "the column scrolled back instead");
     }
 
     #[test]

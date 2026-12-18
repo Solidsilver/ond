@@ -173,6 +173,11 @@ impl ViewCtx<'_> {
             // all leave the scrubber and transport where the thumb last found them.
             let top = (full.height() - rest).max(TOP_MIN).floor();
             let (place, _) = ui.allocate_exact_size(vec2(full.width(), top), Sense::hover());
+            // A pull down from the cover (or, with the chapters open, the
+            // book's line over them) puts the Player away; the list keeps
+            // its own drag.
+            let grab = if self.chapters_inline() { Rect::from_min_size(place.min, vec2(place.width(), INLINE_HEADER_H)) } else { place };
+            super::phone::set_grab(ui.ctx(), grab);
             let mut above = ui.new_child(UiBuilder::new().id_salt("player-cover-place").max_rect(place).layout(Layout::top_down(Align::Min)));
             above.spacing_mut().item_spacing.y = 0.0;
             if self.chapters_inline() {
@@ -226,6 +231,7 @@ impl ViewCtx<'_> {
             self.panel(&mut list);
         } else if left.width() >= COVER_MIN {
             self.paint_cover(ui, left, egui::Align2::CENTER_CENTER);
+            super::phone::set_grab(ui.ctx(), left);
         }
 
         let mut col = ui.new_child(UiBuilder::new().id_salt("wide-column").max_rect(column).layout(Layout::top_down(Align::Min)));
