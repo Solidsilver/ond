@@ -454,7 +454,7 @@ impl RedeApp {
         // A swipe in from the left edge under the bar goes back, as in the
         // rest of the compact layout.
         let below_bar = Rect::from_min_max(pos2(screen.left(), screen.top() + super::BAR_H), screen.max);
-        if shell::kit::back_swipe(ctx, egui::Id::unique("rede-phone-settings-swipe"), below_bar, active) {
+        if shell::kit::back_swipe(ctx, egui::Id::unique("rede-phone-settings-swipe"), below_bar, active && !egui::Popup::is_any_open(ctx)) {
             self.actions.push(Action::Settings(SettingsAction::Back));
         }
         // Above the page's panels, below popups (a row's menu, the accent
@@ -499,13 +499,7 @@ impl ViewCtx<'_> {
     fn phone_settings_bar(&mut self, ui: &mut Ui, title: &str, menu: bool) {
         let t = Tokens::of(ui);
         let whole = ui.max_rect();
-        let bar = ui.interact(whole, ui.scope_id().with("phone-settings-bar"), Sense::click_and_drag());
-        if bar.drag_started() {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
-        }
-        if bar.double_clicked() {
-            shell::chrome::title_double_click(ui.ctx());
-        }
+        super::phone::window_drag(ui, whole);
         use shell::csd::{Side, reserved};
         let mut row = whole.shrink2(vec2(4.0, 0.0));
         row.max.x -= reserved(ui.ctx(), Side::Right);

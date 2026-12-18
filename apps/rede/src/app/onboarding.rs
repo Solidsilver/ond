@@ -52,16 +52,11 @@ impl RedeApp {
         // A phone's sign-in has a thumb's targets, as the rest of its window does.
         if super::phone::compact(ui.ctx().content_rect().size()) {
             shell::kit::set_touch(ui.ctx());
+            shell::csd::hide_when_maximized(ui.ctx());
         }
         egui::CentralPanel::default().frame(egui::Frame::new().fill(t.bg)).show(ui, |ui| {
             let strip = egui::Rect::from_min_size(ui.max_rect().min, egui::vec2(ui.max_rect().width(), super::BAR_H));
-            let bar = ui.interact(strip, ui.scope_id().with("login-titlebar"), egui::Sense::click_and_drag());
-            if bar.drag_started() {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
-            }
-            if bar.double_clicked() {
-                shell::chrome::title_double_click(ui.ctx());
-            }
+            super::phone::window_drag(ui, strip);
             let waiting = self.login.as_ref().is_some_and(|f| f.busy) || self.openid.pending.is_some();
             let (step, back) = match self.onboarding {
                 Some(step) => (step, true),

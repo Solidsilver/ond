@@ -156,6 +156,21 @@ fn fills_screen(ctx: &egui::Context) -> bool {
     ctx.input(|i| i.viewport().maximized.unwrap_or(false) || i.viewport().fullscreen.unwrap_or(false))
 }
 
+/// On a maximized phone even starting a move can restore the window.
+/// Leave the bar to the Player's pull and to the shell in that case.
+pub(super) fn window_drag(ui: &Ui, rect: Rect) {
+    if compact(ui.ctx().content_rect().size()) && fills_screen(ui.ctx()) {
+        return;
+    }
+    let bar = ui.interact(rect, ui.scope_id().with("window-drag"), Sense::CLICK | Sense::DRAG);
+    if bar.drag_started() {
+        ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+    }
+    if bar.double_clicked() {
+        shell::chrome::title_double_click(ui.ctx());
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PhoneAction {
     OpenPlayer,
@@ -191,16 +206,7 @@ impl RedeApp {
         let mut full = ui.available_rect_before_wrap();
         shell::csd::set_bar(ui.ctx(), full, None);
         let whole = full.expand2(vec2(12.0, 0.0));
-        let bar = ui.interact(whole, ui.scope_id().with("phone-bar"), Sense::click_and_drag());
-        // Over the Player on a phone, a drag on the bar is a pull down
-        // rather than a move the window can't make.
-        let pulls = self.phone.player() && fills_screen(ui.ctx());
-        if bar.drag_started() && !pulls {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
-        }
-        if bar.double_clicked() {
-            shell::chrome::title_double_click(ui.ctx());
-        }
+        window_drag(ui, whole);
         use shell::csd::{Side, reserved};
         full.max.x -= reserved(ui.ctx(), Side::Right);
         full.min.x = if shell::chrome::folded(ui.ctx()) {
@@ -727,6 +733,29 @@ mod tests {
         *h.state_mut() = Some(app);
         h.run_steps(3);
         h
+    }
+
+    #[test]
+    fn a_drag_on_the_bar_moves_a_floating_window_or_closes_a_maximized_player() {
+        for maximized in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut h = linux_window(dir.path(), PHONE, maximized);
+            let app = h.state_mut().as_mut().unwrap();
+            playing(app, true);
+            app.phone.player_open = true;
+            h.run_steps(3);
+            let from = pos2(150.0, 25.0);
+            let to = from + vec2(0.0, PULL_CLOSE + 20.0);
+            h.event(egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
+            h.step();
+            h.event(egui::Event::PointerMoved(to));
+            h.step();
+            let commands = &h.output().viewport_output[&egui::ViewportId::ROOT].commands;
+            assert_eq!(commands.contains(&egui::ViewportCommand::StartDrag), !maximized);
+            lift(&mut h, to);
+            settle(&mut h);
+            assert_eq!(state(&h).phone.player_open, !maximized);
+        }
     }
 
     #[test]
@@ -1308,16 +1337,21 @@ mod tests {
                 |ui, app: &mut Option<RedeApp>| {
                     if let Some(app) = app {
                         whole_window(ui, |ui| app.login_ui(ui));
+                        shell::csd::overlay(ui.ctx(), Some(super::super::BAR_H));
                     }
                 },
                 None,
             );
+            shell::csd::preview(&h.ctx, true);
+            shell::csd::set_window(&h.ctx, true, true);
+            h.input_mut().viewports.entry(egui::ViewportId::ROOT).or_default().maximized = Some(true);
             let mut app = signed_out(&h.ctx.clone(), dir.path());
             if let Some(form) = app.login.as_mut() {
                 form.busy = true;
             }
             *h.state_mut() = Some(app);
             h.run_steps(3);
+            assert_eq!(h.query_by_role_and_label(Role::Button, "Close").is_none(), touch);
             let cancel = h.get_by_role_and_label(Role::Link, "Cancel").rect();
             assert_eq!(cancel.height() >= TOUCH - 0.5, touch, "{cancel:?}");
         }
