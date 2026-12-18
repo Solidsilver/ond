@@ -892,3 +892,100 @@ fn a_plain_aac_lc_config_is_left_alone() {
     assert!(he_aac_core(&aac_params(&[0x12, 0x10])).is_none(), "LC, 44.1 kHz, stereo");
     assert!(he_aac_core(&aac_params(&[])).is_none(), "an empty config");
 }
+
+#[test]
+fn an_aac_config_naming_a_core_coder_it_has_no_room_for_drops_the_flag() {
+    let fixed = lone_core_coder_flag(&aac_params(&[0x12, 0x12])).expect("repaired");
+    assert_eq!(&*fixed, &[0x12, 0x10]);
+    codecs().make_audio_decoder(&aac_params(&fixed), &AudioDecoderOptions::default()).expect("Symphonia takes the repaired config");
+}
+
+#[test]
+fn an_aac_config_with_room_for_its_core_coder_delay_or_without_the_flag_is_left_alone() {
+    assert!(lone_core_coder_flag(&aac_params(&[0x12, 0x10])).is_none());
+    assert!(lone_core_coder_flag(&aac_params(&[0x12, 0x12, 0x00, 0x00])).is_none());
+    assert!(lone_core_coder_flag(&aac_params(&[])).is_none());
+}
+
+/// `testdata/sine-1s.m4a`: a second of 440 Hz stereo, made with
+/// `afconvert -f m4af -d aac -b 64000` from a WAV. Its atoms are ftyp, moov,
+/// free and mdat, and its AAC config is `12 90`.
+fn m4a_fixture() -> Vec<u8> {
+    std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/sine-1s.m4a")).unwrap()
+}
+
+/// The fixture laid out the way the broken audiobook was: ftyp, an mdat
+/// whose size leaves out the chapter text that follows it, then the moov.
+/// The AAC config also gets the stray dependsOnCoreCoder flag the same book
+/// had, so both repairs are needed to play it.
+fn m4a_with_a_short_mdat() -> Vec<u8> {
+    let file = m4a_fixture();
+    let atom = |at: usize| (u32::from_be_bytes(file[at..at + 4].try_into().unwrap()) as usize, &file[at + 4..at + 8]);
+    let (ftyp, kind) = atom(0);
+    assert_eq!(kind, b"ftyp");
+    let (moov_len, kind) = atom(ftyp);
+    assert_eq!(kind, b"moov");
+    let (free_len, _) = atom(ftyp + moov_len);
+    let mdat_at = ftyp + moov_len + free_len;
+    let (mdat_len, kind) = atom(mdat_at);
+    assert_eq!(kind, b"mdat");
+    let samples = &file[mdat_at + 8..mdat_at + mdat_len];
+
+    let mut moov = file[ftyp..ftyp + moov_len].to_vec();
+    let stco = moov.windows(4).position(|w| w == b"stco").expect("32-bit chunk offsets") + 4;
+    let count = u32::from_be_bytes(moov[stco + 4..stco + 8].try_into().unwrap()) as usize;
+    let moved_by = (ftyp + 8) as i64 - (mdat_at + 8) as i64;
+    for entry in moov[stco + 8..stco + 8 + count * 4].as_chunks_mut::<4>().0 {
+        let offset = u32::from_be_bytes(*entry) as i64 + moved_by;
+        entry.copy_from_slice(&(offset as u32).to_be_bytes());
+    }
+    let asc = moov.windows(5).position(|w| w == [0x05, 0x80, 0x80, 0x80, 0x02]).expect("decoder config") + 5;
+    assert_eq!(moov[asc..asc + 2], [0x12, 0x90]);
+    moov[asc + 1] |= 0x02;
+
+    let mut out = file[..ftyp].to_vec();
+    out.extend_from_slice(&(8 + samples.len() as u32).to_be_bytes());
+    out.extend_from_slice(b"mdat");
+    out.extend_from_slice(samples);
+    out.extend_from_slice(b"\x00\x0aChapter 1\x00\x00\x00\x0cencd\x00\x00\x01\x00");
+    out.extend_from_slice(&moov);
+    out
+}
+
+#[test]
+fn an_m4b_whose_mdat_leaves_out_its_chapter_text_still_plays() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("book.m4b");
+    std::fs::write(&path, m4a_with_a_short_mdat()).unwrap();
+    let src = TrackSource { id: "book".into(), url: format!("file://{}", path.display()), suffix: Some("m4b".into()), ..Default::default() };
+    let status = bit_perfect_status();
+    let s = Session::start(src, None, config(0.05), status.clone(), None, None, Arc::default());
+    let (input, seen) = wait_ring(&s);
+    let Some(DecoderMsg::Track { format, .. }) = seen.first() else { panic!("no Track message: {seen:?}") };
+    let rate = format.sample_rate as usize;
+    let mut dev = Device { input, status, played: Vec::new() };
+    play_to_end(&s, &mut dev);
+    // More than half of the second's stereo samples came out as sound.
+    assert!(dev.played.len() > rate, "{} samples played at {rate} Hz", dev.played.len());
+}
+
+#[test]
+fn a_sound_mp4_reads_back_byte_for_byte() {
+    let file = m4a_fixture();
+    let mut mended = mp4::mend(Box::new(std::io::Cursor::new(file.clone()))).unwrap();
+    let mut back = Vec::new();
+    mended.read_to_end(&mut back).unwrap();
+    assert!(back == file);
+}
+
+#[test]
+fn a_short_mdat_reads_as_reaching_the_moov_and_nothing_else_changes() {
+    let file = m4a_with_a_short_mdat();
+    let mut mended = mp4::mend(Box::new(std::io::Cursor::new(file.clone()))).unwrap();
+    let mut back = Vec::new();
+    mended.read_to_end(&mut back).unwrap();
+    let mdat_at = u32::from_be_bytes(file[..4].try_into().unwrap()) as usize;
+    let moov_at = file.windows(4).position(|w| w == b"moov").unwrap() - 4;
+    assert_eq!(back[mdat_at..mdat_at + 4], ((moov_at - mdat_at) as u32).to_be_bytes());
+    assert!(back[..mdat_at] == file[..mdat_at] && back[mdat_at + 4..] == file[mdat_at + 4..]);
+}

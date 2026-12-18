@@ -518,13 +518,18 @@ impl Ctx {
             let (cancel, seek, probed) = (self.cancel.clone(), self.seek_pending.clone(), probed.clone());
             Arc::new(move || cancel.load(Ordering::Relaxed) || (probed.load(Ordering::Relaxed) && seek.load(Ordering::Relaxed)))
         };
-        let mss = MediaSourceStream::new(
-            open_source(src, self.cache.as_ref(), abort).map_err(|(kind, message)| {
-                self.error_kind = kind;
-                message
-            })?,
-            Default::default(),
-        );
+        let source = open_source(src, self.cache.as_ref(), abort).map_err(|(kind, message)| {
+            self.error_kind = kind;
+            message
+        })?;
+        let source = mp4::mend(source).map_err(|e| {
+            let e = SymError::IoError(e);
+            if stream_unavailable(src, &e) {
+                self.error_kind = crate::ErrorKind::Unavailable;
+            }
+            format!("read: {e}")
+        })?;
+        let mss = MediaSourceStream::new(source, Default::default());
 
         let mut hint = Hint::new();
         if let Some(ext) = &src.suffix {
@@ -555,6 +560,10 @@ impl Ctx {
             }
             None => total_frames,
         };
+        if let Some(config) = lone_core_coder_flag(&params) {
+            tracing::info!("{}: AAC config says it depends on a core coder it doesn't name; ignoring that", src.id);
+            params.extra_data = Some(config);
+        }
         // `gapless` makes decoders that support it (MP3, Vorbis) drop encoder delay and padding.
         let mut opts = AudioDecoderOptions::default();
         opts.gapless = true;
@@ -1489,6 +1498,38 @@ fn he_aac_core(params: &symphonia::core::codecs::audio::AudioCodecParameters) ->
     Some(AacCore { config: out.finish(), rate: core_rate, channels })
 }
 
+/// An AAC-LC config with its dependsOnCoreCoder flag set but too short for
+/// the 14-bit core coder delay that flag promises, rewritten with the flag
+/// clear.
+///
+/// Some encoders write `12 12` for 44.1 kHz stereo where `12 10` is meant.
+/// Symphonia reads on for the delay and fails the whole config ("unexpected
+/// end of bitstream"); other decoders shrug. AAC-LC has no core coder to
+/// depend on, so clearing the flag changes nothing about the audio.
+fn lone_core_coder_flag(params: &symphonia::core::codecs::audio::AudioCodecParameters) -> Option<Box<[u8]>> {
+    use symphonia::core::codecs::audio::well_known::CODEC_ID_AAC;
+    if params.codec != CODEC_ID_AAC {
+        return None;
+    }
+    let asc = params.extra_data.as_deref()?;
+    let mut bits = Bits { buf: asc, pos: 0 };
+    if bits.take(5)? != 2 {
+        return None;
+    }
+    if bits.take(4)? == 15 {
+        bits.take(24)?;
+    }
+    // The channel config, then GASpecificConfig's frameLengthFlag.
+    bits.take(5)?;
+    let flag_at = bits.pos;
+    if bits.take(1)? != 1 || asc.len() * 8 - bits.pos >= 14 {
+        return None;
+    }
+    let mut config = asc.to_vec();
+    config[flag_at / 8] &= !(0x80 >> (flag_at % 8));
+    Some(config.into_boxed_slice())
+}
+
 /// Big-endian bits out of a byte slice.
 struct Bits<'a> {
     buf: &'a [u8],
@@ -1531,6 +1572,8 @@ impl Writer {
         self.bytes.into_boxed_slice()
     }
 }
+
+mod mp4;
 
 #[cfg(test)]
 pub(crate) mod tests;
