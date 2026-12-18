@@ -19,8 +19,8 @@
   <url type="homepage">https://github.com/Solidsilver/ond/blob/main/docs/rede/README.md</url>
   <url type="bugtracker">https://github.com/Solidsilver/ond/issues</url>
   <!-- Fits a phone held either way (Phosh), as well as a desktop. The
-       controls are listed under both: <supports> is AppStream 1.0's, and
-       older software centres read <recommends>. -->
+       controls go under <supports> alone: AppStream rejects an item that
+       appears under two relations. -->
   <requires>
     <display_length compare="ge">360</display_length>
   </requires>
@@ -29,11 +29,6 @@
     <control>keyboard</control>
     <control>touch</control>
   </supports>
-  <recommends>
-    <control>pointing</control>
-    <control>keyboard</control>
-    <control>touch</control>
-  </recommends>
   <content_rating type="oars-1.1"/>
   <releases>
     <release version="0.1.0-beta.7" date="2026-11-17" type="development">
