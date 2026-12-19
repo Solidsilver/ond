@@ -246,6 +246,10 @@ impl OndApp {
                 let mode = if on { PlaybackMode::BitPerfect } else { PlaybackMode::Normal };
                 if self.output.set_mode_in_use(mode, &self.engine) {
                     self.bit_perfect = on;
+                } else if on && self.output.devices().0.is_empty() {
+                    // In a Flatpak the cards are out of reach, and the sound
+                    // server plays everything. The key would seem dead.
+                    self.show_notice("Bit-perfect isn't available: Ond can't reach a sound card");
                 }
             }
             OutputAction::SelectDevice(uid) => self.output.choose(Some(uid), &self.engine),

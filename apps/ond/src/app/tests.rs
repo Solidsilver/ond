@@ -2143,3 +2143,15 @@ fn unchanged_ping_metadata_preserves_a_freshly_minted_managed_account_without_wr
     assert_eq!(app.prefs.snapshot().account(), Some(account), "an unchanged ping must not reapply managed ids");
     assert!(!path.exists(), "an unchanged ping must not write settings");
 }
+
+#[test]
+fn asking_for_bit_perfect_with_no_sound_card_in_reach_says_why_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut app = app(&ctx, dir.path());
+    // As in a Flatpak: the sound server plays, and no card is listed.
+    app.handle_engine(audio::Event::Devices { devices: Vec::new(), current: None });
+    app.apply(Action::Output(OutputAction::ToggleBitPerfect));
+    assert!(!app.bit_perfect);
+    assert_eq!(app.ui.toasts.texts().last().copied(), Some("Bit-perfect isn't available: Ond can't reach a sound card"));
+}
