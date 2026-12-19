@@ -406,6 +406,7 @@ impl ViewCtx<'_> {
             hint: "Once a day, Rede looks on GitHub for a newer version and tells you when there is one.",
             check_locked: None,
             channel_locked: None,
+            touch: false,
         };
         let asked = kit::about_updates(ui, &about);
         self.actions.extend(asked.into_iter().map(Action::Update));

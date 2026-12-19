@@ -7,10 +7,10 @@
 //! asked for as [`UpdateAction`]s. Nothing here repaints on its own: a
 //! download's progress is redrawn as its messages arrive.
 
-use super::buttons::{primary, secondary};
+use super::buttons::{primary, primary_sized, secondary, secondary_sized};
 use super::controls::{choice, switch};
-use super::rows::{Head, group, managed, row_with};
-use super::text::link;
+use super::rows::{BUTTON_H, Head, TOUCH_TARGET, choice_setting, group, managed, row_sized, row_with, switch_setting_with};
+use super::text::link_sized;
 use crate::icons::{self, Icon};
 use crate::theme::{Tokens, semibold};
 use crate::updates::install::{Fallback, State};
@@ -42,6 +42,39 @@ pub struct AboutUpdates<'a> {
     pub check_locked: Option<&'a str>,
     /// The same for Channel.
     pub channel_locked: Option<&'a str>,
+    /// Draw its controls for a thumb: the switches take their rows, and the
+    /// buttons and the link are a [`TOUCH_TARGET`] tall.
+    pub touch: bool,
+}
+
+impl AboutUpdates<'_> {
+    /// A row that does something, as tall as its control.
+    fn row<R>(&self, ui: &mut Ui, head: Head<'_>, control: impl FnOnce(&mut Ui) -> R) -> R {
+        row_sized(ui, head, if self.touch { TOUCH_TARGET } else { BUTTON_H }, control)
+    }
+
+    /// A row that's on or off, named as its label. True when it changed.
+    fn switch(&self, ui: &mut Ui, head: Head<'_>, on: &mut bool) -> bool {
+        let name = head.label;
+        if self.touch {
+            let accent = Tokens::of(ui).accent;
+            switch_setting_with(ui, head, on, name, accent).changed()
+        } else {
+            row_with(ui, head, |ui| switch(ui, on, name)).changed()
+        }
+    }
+
+    fn size(&self) -> egui::Vec2 {
+        vec2(0.0, if self.touch { TOUCH_TARGET } else { BUTTON_H })
+    }
+
+    fn primary(&self, ui: &mut Ui, icon: Option<Icon>, text: &str) -> Response {
+        if self.touch { primary_sized(ui, icon, text, self.size()) } else { primary(ui, icon, text) }
+    }
+
+    fn secondary(&self, ui: &mut Ui, text: &str) -> Response {
+        if self.touch { secondary_sized(ui, text, self.size()) } else { secondary(ui, text) }
+    }
 }
 
 /// About's Updates group: for a GitHub copy, Check for updates, then (while
@@ -83,7 +116,7 @@ fn check_rows(ui: &mut Ui, about: &AboutUpdates<'_>) -> Option<UpdateCheck> {
     let installed = egui::Id::unique("kit-updates-installed-before-off");
     let mut on = about.check != UpdateCheck::Off;
     let head = Head { label: "Check for updates", hint: about.hint, tag: about.check_locked, ..Default::default() };
-    if managed(ui, locked, |ui| row_with(ui, head, |ui| switch(ui, &mut on, "Check for updates")).changed()) {
+    if managed(ui, locked, |ui| about.switch(ui, head, &mut on)) {
         if !on {
             ui.data_mut(|d| d.insert_temp(installed, about.check == UpdateCheck::Install));
             return Some(UpdateCheck::Off);
@@ -97,7 +130,7 @@ fn check_rows(ui: &mut Ui, about: &AboutUpdates<'_>) -> Option<UpdateCheck> {
     let mut install = about.check == UpdateCheck::Install;
     let hint = format!("{} downloads new versions in the background and installs them when you quit or restart.", about.app);
     let head = Head { label: "Install updates automatically", hint: &hint, tag: about.check_locked, ..Default::default() };
-    let changed = managed(ui, locked, |ui| row_with(ui, head, |ui| switch(ui, &mut install, "Install updates automatically")).changed());
+    let changed = managed(ui, locked, |ui| about.switch(ui, head, &mut install));
     changed.then_some(if install { UpdateCheck::Install } else { UpdateCheck::Notify })
 }
 
@@ -113,7 +146,10 @@ fn channel_row(ui: &mut Ui, about: &AboutUpdates<'_>) -> Option<UpdateChannel> {
     };
     let head = Head { label: "Channel", hint, tag: about.channel_locked, ..Default::default() };
     let all = [UpdateChannel::Releases, UpdateChannel::Betas];
-    let changed = managed(ui, about.channel_locked.is_some(), |ui| row_with(ui, head, |ui| choice(ui, &all, &mut pick, None, |c| c.label().into())));
+    let name = |c: UpdateChannel| c.label().to_owned();
+    let changed = managed(ui, about.channel_locked.is_some(), |ui| {
+        if about.touch { choice_setting(ui, head, &all, &mut pick, name) } else { row_with(ui, head, |ui| choice(ui, &all, &mut pick, None, name)) }
+    });
     changed.then_some(pick)
 }
 
@@ -135,7 +171,7 @@ fn update_status(ui: &mut Ui, about: &AboutUpdates<'_>, newer: Option<Version>, 
         let skipped = about.skipped == Some(&v.to_string());
         let beta = if v.is_prerelease() { "A beta. " } else { "" };
         let skip = |ui: &mut Ui, asked: &mut Vec<UpdateAction>| {
-            if !skipped && secondary(ui, "Skip").clicked() {
+            if !skipped && about.secondary(ui, "Skip").clicked() {
                 asked.push(UpdateAction::Skip(v.clone()));
             }
         };
@@ -144,12 +180,12 @@ fn update_status(ui: &mut Ui, about: &AboutUpdates<'_>, newer: Option<Version>, 
             Some(State::Downloading { received, total, .. }) => {
                 let size = total.map(|t| format!("{} of {} MB. ", megabytes(*received), megabytes(t))).unwrap_or_default();
                 let hint = format!("{beta}{size}You have {current}.");
-                row_with(ui, Head { label: &format!("Downloading {app} {v}…"), hint: &hint, ..Default::default() }, |ui| skip(ui, asked));
+                about.row(ui, Head { label: &format!("Downloading {app} {v}…"), hint: &hint, ..Default::default() }, |ui| skip(ui, asked));
             }
             Some(State::Ready { .. }) => {
                 let hint = format!("{beta}It also installs when you quit {app}.");
-                row_with(ui, Head { label: &format!("{app} {v} is ready"), hint: &hint, ..Default::default() }, |ui| {
-                    if primary(ui, None, "Restart to Update").clicked() {
+                about.row(ui, Head { label: &format!("{app} {v} is ready"), hint: &hint, ..Default::default() }, |ui| {
+                    if about.primary(ui, None, "Restart to Update").clicked() {
                         asked.push(UpdateAction::Restart);
                     }
                     skip(ui, asked);
@@ -157,8 +193,8 @@ fn update_status(ui: &mut Ui, about: &AboutUpdates<'_>, newer: Option<Version>, 
             }
             Some(State::Failed { error, .. }) => {
                 let hint = format!("{beta}{}", sentence(&error.to_string()));
-                row_with(ui, Head { label: &format!("{app} {v} didn't download"), hint: &hint, ..Default::default() }, |ui| {
-                    if primary(ui, None, "Retry").clicked() {
+                about.row(ui, Head { label: &format!("{app} {v} didn't download"), hint: &hint, ..Default::default() }, |ui| {
+                    if about.primary(ui, None, "Retry").clicked() {
                         asked.push(UpdateAction::Retry);
                     }
                     skip(ui, asked);
@@ -174,11 +210,11 @@ fn update_status(ui: &mut Ui, about: &AboutUpdates<'_>, newer: Option<Version>, 
                 // copy installed by hand, and is all a copy that can't install
                 // itself can offer.
                 let can_install = !matches!(install, Some(State::NotifyOnly { .. }));
-                row_with(ui, Head { label: &format!("{app} {v} is available"), hint: &hint, ..Default::default() }, |ui| {
-                    if can_install && primary(ui, Some(Icon::Download), "Install").clicked() {
+                about.row(ui, Head { label: &format!("{app} {v} is available"), hint: &hint, ..Default::default() }, |ui| {
+                    if can_install && about.primary(ui, Some(Icon::Download), "Install").clicked() {
                         asked.push(UpdateAction::Install(v.clone()));
                     }
-                    let github = if can_install { secondary(ui, "Get from GitHub") } else { primary(ui, None, "Get from GitHub") };
+                    let github = if can_install { about.secondary(ui, "Get from GitHub") } else { about.primary(ui, None, "Get from GitHub") };
                     if github.clicked() {
                         asked.push(UpdateAction::Open(v.clone()));
                     }
@@ -197,8 +233,8 @@ fn update_status(ui: &mut Ui, about: &AboutUpdates<'_>, newer: Option<Version>, 
     } else {
         ("Not checked yet".to_owned(), String::new())
     };
-    row_with(ui, Head { label: &label, hint: &hint, ..Default::default() }, |ui| {
-        if ui.add_enabled_ui(!u.checking, |ui| secondary(ui, "Check now")).inner.clicked() {
+    about.row(ui, Head { label: &label, hint: &hint, ..Default::default() }, |ui| {
+        if ui.add_enabled_ui(!u.checking, |ui| about.secondary(ui, "Check now")).inner.clicked() {
             asked.push(UpdateAction::CheckNow);
         }
     });
@@ -270,7 +306,7 @@ fn release_notes(ui: &mut Ui, about: &AboutUpdates<'_>, v: Version, asked: &mut 
             }
         }
         ui.add_space(4.0);
-        if link(ui, "Release page", FontId::proportional(13.0), t.accent).clicked() {
+        if link_sized(ui, "Release page", FontId::proportional(13.0), t.accent, if about.touch { TOUCH_TARGET } else { 0.0 }).clicked() {
             asked.push(UpdateAction::Open(v.clone()));
         }
     });
@@ -344,6 +380,7 @@ mod tests {
         channel: Option<UpdateChannel>,
         check_locked: Option<&'static str>,
         channel_locked: Option<&'static str>,
+        touch: bool,
         updates: Updates,
         asked: Vec<UpdateAction>,
     }
@@ -360,12 +397,12 @@ mod tests {
 
     /// Checking, with the channel locked by `locked`.
     fn harness(channel: Option<UpdateChannel>, locked: Option<&'static str>, updates: Updates) -> egui_kittest::Harness<'static, (bool, Page)> {
-        show(Page { check: UpdateCheck::Notify, channel, check_locked: None, channel_locked: locked, updates, asked: Vec::new() })
+        show(Page { check: UpdateCheck::Notify, channel, check_locked: None, channel_locked: locked, touch: false, updates, asked: Vec::new() })
     }
 
     /// `check`, locked by `locked`, on the build's channel.
     fn page(check: UpdateCheck, locked: Option<&'static str>, updates: Updates) -> egui_kittest::Harness<'static, (bool, Page)> {
-        show(Page { check, channel: None, check_locked: locked, channel_locked: None, updates, asked: Vec::new() })
+        show(Page { check, channel: None, check_locked: locked, channel_locked: None, touch: false, updates, asked: Vec::new() })
     }
 
     fn show(page: Page) -> egui_kittest::Harness<'static, (bool, Page)> {
@@ -383,6 +420,7 @@ mod tests {
                 hint: "Once a day.",
                 check_locked: page.check_locked,
                 channel_locked: page.channel_locked,
+                touch: page.touch,
             };
             let asked = about_updates(ui, &about);
             page.asked.extend(asked.into_iter().filter(|a| !matches!(a, UpdateAction::Notes(_))));
@@ -552,5 +590,33 @@ mod tests {
         assert_eq!(megabytes(1), 1);
         assert_eq!(megabytes(12_400_000), 12);
         assert_eq!(megabytes(12_600_000), 13);
+    }
+
+    #[test]
+    fn for_a_thumb_every_control_is_a_touch_target_and_still_works() {
+        use egui_kittest::kittest::NodeT;
+        let states = [
+            Updates::default(),
+            newer(State::Idle),
+            newer(State::preview_ready(v("0.7.0"))),
+            newer(State::Failed { version: v("0.7.0"), error: Error::Signature }),
+            newer(State::NotifyOnly { version: v("0.7.0"), reason: Fallback::ReadOnly }),
+        ];
+        for updates in states {
+            let page = Page { check: UpdateCheck::Notify, channel: None, check_locked: None, channel_locked: None, touch: true, updates, asked: Vec::new() };
+            let mut h = show(page);
+            for role in [egui::accesskit::Role::Button, egui::accesskit::Role::Switch, egui::accesskit::Role::Link] {
+                for node in h.query_all_by_role(role) {
+                    let size = node.rect().size();
+                    assert!(size.x >= TOUCH_TARGET && size.y >= TOUCH_TARGET, "{:?} is {size}", node.accesskit_node().label());
+                }
+            }
+            h.get_by_role_and_label(egui::accesskit::Role::Switch, "Check for updates").click();
+            h.run();
+            assert_eq!(h.state().1.checks(), [UpdateCheck::Off]);
+            h.get_by_label("Betas").click();
+            h.run();
+            assert_eq!(h.state().1.picked(), [Some(UpdateChannel::Betas)]);
+        }
     }
 }

@@ -42,6 +42,45 @@ pub fn choice_touch<T: Copy + PartialEq>(ui: &mut Ui, all: &[T], current: &mut T
     }
 }
 
+/// How wide [`choice_fitted_touch`] draws `labels` when it has the room: each
+/// segment fits its label, and a thumb.
+pub fn pill_touch_width(ui: &Ui, labels: &[String]) -> f32 {
+    natural_touch(ui, labels).iter().map(|w| (w + 24.0).max(super::TOUCH_TARGET)).sum::<f32>() + 4.0
+}
+
+fn natural_touch(ui: &Ui, labels: &[String]) -> Vec<f32> {
+    labels.iter().map(|l| ui.painter().layout_no_wrap(l.clone(), FontId::proportional(13.5), Color32::WHITE).size().x).collect()
+}
+
+/// One of `all` (named `labels`) in a pill `width` wide, at a thumb's size:
+/// equal segments where every label fits one, else each as wide as its label
+/// needs, with the rest shared out. Its targets reach above and below the
+/// pill, as [`segmented_wide_touch`]'s do.
+pub fn choice_fitted_touch<T: Copy + PartialEq>(ui: &mut Ui, all: &[T], current: &mut T, labels: &[String], width: f32) -> bool {
+    let natural = natural_touch(ui, labels);
+    let n = labels.len().max(1) as f32;
+    let room = width - 4.0;
+    let widths = if natural.iter().all(|w| w + 20.0 <= room / n) {
+        vec![room / n; labels.len()]
+    } else {
+        // The room each one's label and a thumb need, where that's there to give.
+        let padded: Vec<f32> = natural.iter().map(|w| (w + 24.0).max(super::TOUCH_TARGET)).collect();
+        let least = if padded.iter().sum::<f32>() <= room + 0.5 { &padded } else { &natural };
+        let spare = (room - least.iter().sum::<f32>()) / n;
+        least.iter().map(|w| w + spare).collect()
+    };
+    let names: Vec<&str> = labels.iter().map(String::as_str).collect();
+    let at = all.iter().position(|v| v == current).unwrap_or(0);
+    let reach = (super::TOUCH_TARGET - SEGMENTED_TOUCH_H) / 2.0;
+    match segments(ui, &names, &widths, at, SEGMENTED_TOUCH_H, 13.5, reach).map(|i| all[i]) {
+        Some(v) if v != *current => {
+            *current = v;
+            true
+        }
+        _ => false,
+    }
+}
+
 /// One of `all` in a segmented control, each labelled by `label`. With a
 /// `width`, equal segments fill it; otherwise each fits its label. Writes the
 /// pick into `current` and says whether it changed.
@@ -168,16 +207,50 @@ pub fn thin_slider(ui: &mut Ui, value: &mut f32, width: f32, label: &str) -> Res
 /// [`thin_slider`] with a small dot of `mark` in its knob (it says what the
 /// slider sets, e.g. a device's own volume).
 pub fn thin_slider_marked(ui: &mut Ui, value: &mut f32, width: f32, label: &str, mark: Option<Color32>) -> Response {
-    slider(ui, value, width, label, mark, 18.0)
+    slider(ui, value, width, label, mark, 18.0, false)
 }
 
 /// [`thin_slider`] drawn the same in a target `height` tall: a thumb's, on
 /// a touch screen.
 pub fn thin_slider_sized(ui: &mut Ui, value: &mut f32, width: f32, label: &str, height: f32) -> Response {
-    slider(ui, value, width, label, None, height.max(18.0))
+    slider(ui, value, width, label, None, height.max(18.0), false)
 }
 
-fn slider(ui: &mut Ui, value: &mut f32, width: f32, label: &str, mark: Option<Color32>, height: f32) -> Response {
+/// [`thin_slider_sized`] among a scrolling page's rows. On a [`touch`]
+/// screen, where it's as big as the rows round it, a scroll is bound to pass
+/// over it or start on it, and mustn't change a setting on its way: a drag
+/// has to go sideways to move the knob, one up or down moves the page, and
+/// the wheel is the page's alone. A tap still sets it.
+///
+/// [`touch`]: super::touch
+pub fn thin_slider_in_page(ui: &mut Ui, value: &mut f32, width: f32, label: &str, height: f32) -> Response {
+    let touch = super::touch(ui.ctx());
+    slider(ui, value, width, label, None, height.max(18.0), touch)
+}
+
+/// Whether the drag on `resp` goes sideways, settled once it has gone far
+/// enough to tell and kept until the finger lifts. One that goes up or down
+/// scrolls the page it's in.
+fn goes_sideways(ui: &Ui, resp: &Response) -> bool {
+    /// How far a finger goes before its direction counts.
+    const TELLS: f32 = 6.0;
+    let id = resp.id.with("sideways");
+    if resp.drag_started() {
+        ui.data_mut(|d| d.remove_temp::<bool>(id));
+    }
+    let gone = ui.input(|i| Some(i.pointer.interact_pos()? - i.pointer.press_origin()?)).unwrap_or_default();
+    let settled = ui.data(|d| d.get_temp::<bool>(id));
+    let Some(sideways) = settled.or_else(|| (gone.length() >= TELLS).then(|| gone.x.abs() > gone.y.abs())) else {
+        return false;
+    };
+    ui.data_mut(|d| d.insert_temp(id, sideways));
+    if !sideways {
+        ui.scroll_with_delta_animation(vec2(0.0, resp.drag_delta().y), egui::style::ScrollAnimation::none());
+    }
+    sideways
+}
+
+fn slider(ui: &mut Ui, value: &mut f32, width: f32, label: &str, mark: Option<Color32>, height: f32, in_page: bool) -> Response {
     let t = Tokens::of(ui);
     let fill = t.accent;
     let enabled = ui.is_enabled();
@@ -187,11 +260,11 @@ fn slider(ui: &mut Ui, value: &mut f32, width: f32, label: &str, mark: Option<Co
     let before = *value;
     if enabled {
         if let Some(p) = resp.interact_pointer_pos()
-            && (resp.dragged() || resp.clicked() || resp.drag_started())
+            && (resp.clicked() || ((resp.dragged() || resp.drag_started()) && (!in_page || goes_sideways(ui, &resp))))
         {
             *value = ((p.x - track.left()) / track.width()).clamp(0.0, 1.0);
         }
-        if resp.hovered() {
+        if resp.hovered() && !in_page {
             let scroll = ui.input(|i| i.smooth_scroll_delta);
             let d = if scroll.x.abs() > scroll.y.abs() { scroll.x } else { scroll.y };
             if d != 0.0 {
@@ -238,11 +311,14 @@ fn slider(ui: &mut Ui, value: &mut f32, width: f32, label: &str, mark: Option<Co
     resp
 }
 
+/// A [`readout`]'s width.
+pub const READOUT_W: f32 = 52.0;
+
 /// A slider's value, right-aligned in a fixed width so the slider beside it
 /// doesn't shift as the value changes.
 pub fn readout(ui: &mut Ui, text: &str) {
     let t = Tokens::of(ui);
-    let (r, _) = ui.allocate_exact_size(vec2(52.0, 18.0), Sense::hover());
+    let (r, _) = ui.allocate_exact_size(vec2(READOUT_W, 18.0), Sense::hover());
     ui.painter().text(r.right_center(), egui::Align2::RIGHT_CENTER, text, FontId::proportional(12.0), t.muted);
 }
 
@@ -252,6 +328,12 @@ pub fn readout(ui: &mut Ui, text: &str) {
 /// the wheel and the arrow keys, which move it a little at a time, add up to
 /// a step.
 pub fn step_slider(ui: &mut Ui, label: &str, value: &mut u8, range: std::ops::RangeInclusive<u8>, width: f32, text: impl Fn(u8) -> String) {
+    step_slider_sized(ui, label, value, range, vec2(width, 18.0), text);
+}
+
+/// [`step_slider`] in a target `size` big: a thumb's, on a touch screen,
+/// where it's a [`thin_slider_in_page`].
+pub fn step_slider_sized(ui: &mut Ui, label: &str, value: &mut u8, range: std::ops::RangeInclusive<u8>, size: egui::Vec2, text: impl Fn(u8) -> String) {
     let (lo, hi) = (*range.start(), *range.end());
     let span = f32::from(hi - lo);
     let at = (*value).clamp(lo, hi);
@@ -259,7 +341,7 @@ pub fn step_slider(ui: &mut Ui, label: &str, value: &mut u8, range: std::ops::Ra
     readout(ui, &text(at));
     let id = ui.scope_id().with(("step", label));
     let mut v = ui.data(|d| d.get_temp::<f32>(id)).filter(|&v| snapped(v) == at).unwrap_or(f32::from(at - lo) / span);
-    if thin_slider(ui, &mut v, width, label).changed() {
+    if thin_slider_in_page(ui, &mut v, size.x, label, size.y).changed() {
         ui.data_mut(|d| d.insert_temp(id, v));
         *value = snapped(v);
     }

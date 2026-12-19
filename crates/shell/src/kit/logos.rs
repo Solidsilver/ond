@@ -14,7 +14,7 @@
 //! kind with no logo (a plain OpenSubsonic server, a folder on this
 //! computer) gets `None`, so the caller draws the icon it always has.
 
-use super::text::link;
+use super::text::link_sized;
 use crate::theme::Tokens;
 use egui::{Context, FontId, Image, TextureHandle, Ui, vec2};
 
@@ -83,19 +83,32 @@ pub fn server_logo(ui: &Ui, kind: ServerKind, style: LogoStyle, size: f32) -> Op
 /// About's credit for the logos: "Server logos by selfh.st/icons, CC BY
 /// 4.0", the source and the licence each a link.
 pub fn logo_credit(ui: &mut Ui) {
+    logo_credit_sized(ui, 0.0);
+}
+
+/// [`logo_credit`] on a line at least `height` tall, as each of its links
+/// is: a thumb's, on a touch screen.
+pub fn logo_credit_sized(ui: &mut Ui, height: f32) {
     let t = Tokens::of(ui);
     let font = FontId::proportional(13.0);
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        ui.label(egui::RichText::new("Server logos by ").font(font.clone()).color(t.muted));
-        if link(ui, "selfh.st/icons", font.clone(), t.accent).clicked() {
-            ui.ctx().open_url(egui::OpenUrl::new_tab("https://selfh.st/icons/"));
-        }
-        ui.label(egui::RichText::new(", ").font(font.clone()).color(t.muted));
-        if link(ui, "CC BY 4.0", font, t.accent).clicked() {
-            ui.ctx().open_url(egui::OpenUrl::new_tab("https://creativecommons.org/licenses/by/4.0/"));
-        }
+    let line = ui.spacing().interact_size.y.max(height);
+    ui.scope(|ui| {
+        // The line starts this tall, so its first words sit level with the links.
+        ui.spacing_mut().interact_size.y = line;
+        ui.horizontal_wrapped(|ui| credit(ui, &t, font, height));
     });
+}
+
+fn credit(ui: &mut Ui, t: &Tokens, font: FontId, height: f32) {
+    ui.spacing_mut().item_spacing.x = 0.0;
+    ui.label(egui::RichText::new("Server logos by ").font(font.clone()).color(t.muted));
+    if link_sized(ui, "selfh.st/icons", font.clone(), t.accent, height).clicked() {
+        ui.ctx().open_url(egui::OpenUrl::new_tab("https://selfh.st/icons/"));
+    }
+    ui.label(egui::RichText::new(", ").font(font.clone()).color(t.muted));
+    if link_sized(ui, "CC BY 4.0", font, t.accent, height).clicked() {
+        ui.ctx().open_url(egui::OpenUrl::new_tab("https://creativecommons.org/licenses/by/4.0/"));
+    }
 }
 
 /// The smallest rendering at least `px` pixels across, or the largest.

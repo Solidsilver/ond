@@ -561,6 +561,9 @@ impl OndApp {
         };
         let t = Tokens::of(ui);
         let w = ui.available_width();
+        // On a phone each field, button and link is a thumb's height.
+        let touch = kit::touch(ui.ctx());
+        let target = if touch { kit::TOUCH_TARGET } else { 0.0 };
         let mut enter = false;
         ui.add_enabled_ui(!form.busy, |ui| {
             let field = |ui: &mut egui::Ui, label: &str, text: &mut String, hint: &str, password: bool, locked: bool, focus: bool| {
@@ -584,7 +587,7 @@ impl OndApp {
                         });
                     return false;
                 }
-                kit::TextField::new(label).hint(hint).password(password).focus(focus).show_input(ui, text)
+                kit::TextField::new(label).height(target).hint(hint).password(password).focus(focus).show_input(ui, text)
             };
             enter |= field(ui, "Server", &mut form.server, "https://music.example.com", false, locked.0, first == Some(0));
             if !locked.0 {
@@ -597,7 +600,7 @@ impl OndApp {
         });
         ui.add_space(18.0);
         let label = if form.busy { "Connecting…" } else { "Connect" };
-        let resp = kit::form_button(ui, label, true, form.busy.then_some(true));
+        let resp = kit::form_button_sized(ui, label, true, form.busy.then_some(true), kit::FORM_BUTTON_H.max(target));
         if form.busy {
             ui.ctx().request_repaint_after(Duration::from_millis(33));
         }
@@ -611,7 +614,7 @@ impl OndApp {
         if form.busy {
             ui.add_space(16.0);
             ui.vertical_centered(|ui| {
-                if crate::widgets::link(ui, "Cancel", egui::FontId::proportional(12.0), t.accent).clicked() {
+                if kit::link_sized(ui, "Cancel", egui::FontId::proportional(12.0), t.accent, target).clicked() {
                     cancel = true;
                 }
             });
@@ -619,7 +622,7 @@ impl OndApp {
         if form.closable {
             ui.add_space(if form.busy { 8.0 } else { 16.0 });
             ui.vertical_centered(|ui| {
-                if crate::widgets::link(ui, "Keep browsing offline", egui::FontId::proportional(12.0), t.accent).clicked() {
+                if kit::link_sized(ui, "Keep browsing offline", egui::FontId::proportional(12.0), t.accent, target).clicked() {
                     close = true;
                 }
             });

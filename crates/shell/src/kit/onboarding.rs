@@ -31,7 +31,7 @@
 //! knows what any kind of source is: the names, icons and blurbs are the
 //! app's.
 
-use super::form::form_button;
+use super::form::{FORM_BUTTON_H, form_button_sized};
 use super::logos::{LogoStyle, ServerKind, server_logo};
 use super::sources::{SourceInfo, source_dot};
 use super::text::elide;
@@ -107,9 +107,21 @@ pub struct Onboarding<'a> {
     /// Roughly how tall the app's form is, so the column sits a little above
     /// the middle of the window whatever the form holds.
     pub form_height: f32,
+    /// The least height of its buttons and of a listed source: a thumb's
+    /// ([`TOUCH_TARGET`](super::TOUCH_TARGET)) on a touch screen, 0 for the
+    /// desktop's.
+    pub target: f32,
 }
 
 impl Onboarding<'_> {
+    fn button(&self, ui: &mut Ui, label: &str, primary: bool) -> egui::Response {
+        form_button_sized(ui, label, primary, None, FORM_BUTTON_H.max(self.target))
+    }
+
+    fn row_h(&self) -> f32 {
+        ADDED_ROW_H.max(self.target)
+    }
+
     /// The step drawn: [`step`](Self::step), unless it can't be (a form for
     /// a kind that isn't there, a list with nothing in it), and the one
     /// kind's form in place of the tiles when there's only one.
@@ -215,7 +227,7 @@ pub fn onboarding(ui: &mut Ui, sheet: &Onboarding<'_>, form: impl FnOnce(&mut Ui
                         }
                         heading(ui, Some((kind.logo, kind.icon)), kind.name, sheet.subtitle, compact);
                         if !sheet.added.is_empty() {
-                            event = list(ui, sheet.added, pick).map(OnboardingEvent::Open).or(event);
+                            event = list(ui, sheet.added, sheet.row_h(), pick).map(OnboardingEvent::Open).or(event);
                             ui.add_space(GAP);
                         }
                         form(ui, kind);
@@ -223,7 +235,7 @@ pub fn onboarding(ui: &mut Ui, sheet: &Onboarding<'_>, form: impl FnOnce(&mut Ui
                         // way past it.
                         if let Some((label, out)) = sheet.way_out() {
                             ui.add_space(GAP);
-                            if form_button(ui, label, false, None).clicked() {
+                            if sheet.button(ui, label, false).clicked() {
                                 event = Some(out);
                             }
                         }
@@ -231,7 +243,7 @@ pub fn onboarding(ui: &mut Ui, sheet: &Onboarding<'_>, form: impl FnOnce(&mut Ui
                     OnboardingStep::Kinds => {
                         heading(ui, None, sheet.welcome, None, compact);
                         if !sheet.added.is_empty() {
-                            event = list(ui, sheet.added, pick).map(OnboardingEvent::Open).or(event);
+                            event = list(ui, sheet.added, sheet.row_h(), pick).map(OnboardingEvent::Open).or(event);
                             ui.add_space(GAP);
                         }
                         if let Some(i) = tiles(ui, sheet.kinds) {
@@ -239,22 +251,22 @@ pub fn onboarding(ui: &mut Ui, sheet: &Onboarding<'_>, form: impl FnOnce(&mut Ui
                         }
                         if let Some((label, out)) = sheet.way_out() {
                             ui.add_space(GAP);
-                            if form_button(ui, label, out == OnboardingEvent::Done, None).clicked() {
+                            if sheet.button(ui, label, out == OnboardingEvent::Done).clicked() {
                                 event = Some(out);
                             }
                         }
                     }
                     OnboardingStep::Added => {
                         heading(ui, None, sheet.welcome, None, compact);
-                        event = list(ui, sheet.added, pick).map(OnboardingEvent::Open).or(event);
+                        event = list(ui, sheet.added, sheet.row_h(), pick).map(OnboardingEvent::Open).or(event);
                         ui.add_space(18.0);
                         if sheet.add_another {
-                            if form_button(ui, "Add another", false, None).clicked() {
+                            if sheet.button(ui, "Add another", false).clicked() {
                                 event = Some(OnboardingEvent::AddAnother);
                             }
                             ui.add_space(4.0);
                         }
-                        let done = form_button(ui, "Done", true, None);
+                        let done = sheet.button(ui, "Done", true);
                         // Nothing on this step takes typing, so Enter is Done.
                         if done.clicked() || (ui.memory(|m| m.focused().is_none()) && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
                             event = Some(OnboardingEvent::Done);
@@ -276,7 +288,7 @@ fn column_width(room: f32) -> f32 {
 }
 
 fn content_height(sheet: &Onboarding<'_>, step: OnboardingStep) -> f32 {
-    let list = if sheet.added.is_empty() { 0.0 } else { sheet.added.len() as f32 * ADDED_ROW_H + 2.0 + GAP };
+    let list = if sheet.added.is_empty() { 0.0 } else { sheet.added.len() as f32 * sheet.row_h() + 2.0 + GAP };
     let way_out = if sheet.way_out().is_some() { GAP + BUTTON_H } else { 0.0 };
     let available = sheet.kinds.iter().filter(|k| k.available).count();
     let footnote = if sheet.kinds.iter().any(|k| !k.available) { 28.0 } else { 0.0 };
@@ -410,13 +422,13 @@ fn ready(source: &SourceInfo<'_>) -> bool {
 /// over its kind, and a check when it's ready or its state, in the warning
 /// colour, when it isn't. With `pick`, a ready one is a button; the one
 /// picked, if any.
-fn list(ui: &mut Ui, sources: &[SourceInfo<'_>], pick: bool) -> Option<AccountId> {
+fn list(ui: &mut Ui, sources: &[SourceInfo<'_>], row_h: f32, pick: bool) -> Option<AccountId> {
     let t = Tokens::of(ui);
     let mut picked = None;
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), sources.len() as f32 * ADDED_ROW_H + 2.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), sources.len() as f32 * row_h + 2.0), Sense::hover());
     ui.painter().rect_stroke(rect, 10.0, egui::Stroke::new(1.0, t.hairline), egui::StrokeKind::Inside);
     for (i, s) in sources.iter().enumerate() {
-        let row = Rect::from_min_size(pos2(rect.left(), rect.top() + 1.0 + i as f32 * ADDED_ROW_H), vec2(rect.width(), ADDED_ROW_H));
+        let row = Rect::from_min_size(pos2(rect.left(), rect.top() + 1.0 + i as f32 * row_h), vec2(rect.width(), row_h));
         let opens = pick && ready(s);
         let resp = ui.interact(row, ui.scope_id().with(("onboarding-added", s.id)), if opens { Sense::click() } else { Sense::hover() });
         let p = ui.painter();
@@ -452,6 +464,7 @@ fn list(ui: &mut Ui, sources: &[SourceInfo<'_>], pick: bool) -> Option<AccountId
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kit::form_button;
     use crate::theme;
     use accounts::{SourceColor, SourceState};
     use egui_kittest::kittest::{NodeT, Queryable};
@@ -538,6 +551,7 @@ mod tests {
                 cancel: app.cancel,
                 waiting: app.waiting,
                 form_height: 120.0,
+                target: 0.0,
             };
             let mut signed_in = false;
             let event = onboarding(ui, &sheet, |ui, kind| {
@@ -647,6 +661,7 @@ mod tests {
                 cancel: false,
                 waiting: false,
                 form_height: 0.0,
+                target: 0.0,
             };
             onboarding(ui, &sheet, |_, _| {});
         });
@@ -752,6 +767,7 @@ mod tests {
                         cancel,
                         waiting: false,
                         form_height: 150.0,
+                        target: 0.0,
                     };
                     onboarding(ui, &sheet, |ui, _| {
                         let mut address = String::new();
@@ -777,6 +793,7 @@ mod tests {
                     cancel: false,
                     waiting: false,
                     form_height: 0.0,
+                    target: 0.0,
                 };
                 onboarding(ui, &sheet, |_, _| {});
             });

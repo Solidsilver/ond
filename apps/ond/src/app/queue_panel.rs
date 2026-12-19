@@ -148,10 +148,10 @@ impl ViewCtx<'_> {
             let max = (out.content_size.y - out.inner_rect.height()).max(0.0);
             lift.drawn_in(ListView { offset: out.state.clamped_offset().y, max, rect: out.inner_rect });
         }
-        if lyrics_tab {
-            shell::kit::fade_below_into(ui, &out, t.panel);
-        } else if !self.ui.prefs.backdrop {
-            shell::kit::fade_below_into(ui, &out, t.bg);
+        // A carried row is over the list, so the fade isn't over it.
+        let under = if lyrics_tab { Some(t.panel) } else { (!self.ui.prefs.backdrop).then_some(t.bg) };
+        if let Some(bg) = under.filter(|_| self.ui.queue_ui.lift.is_none()) {
+            shell::kit::fade_below_into(ui, &out, bg);
         }
         self.queue_keys(ui);
 

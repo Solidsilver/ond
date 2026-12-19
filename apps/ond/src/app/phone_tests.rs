@@ -24,7 +24,14 @@ fn window(dir: &Path, size: Vec2, step: f32, setup: impl FnOnce(&mut OndApp)) ->
     let mut h = Harness::builder().with_size(size).with_os(egui::os::OperatingSystem::Mac).with_step_dt(step).build_ui_state(
         |ui, app: &mut Option<OndApp>| {
             if let Some(app) = app {
-                whole_window(ui, |ui| if app.signing_in() { app.login_ui(ui) } else { app.main_ui(ui) });
+                whole_window(ui, |ui| {
+                    if app.signing_in() {
+                        app.phone_frame(ui.ctx());
+                        app.login_ui(ui)
+                    } else {
+                        app.main_ui(ui)
+                    }
+                });
             }
         },
         None,
@@ -79,7 +86,8 @@ fn fits(h: &App, what: &str) {
         if rect.width() <= 0.0 || matches!(role, Role::Window | Role::GenericContainer | Role::Unknown) {
             continue;
         }
-        let label = node.accesskit_node().label().unwrap_or_default();
+        let node = node.accesskit_node();
+        let label = node.label().or(node.value()).unwrap_or_default();
         assert!(rect.left() >= -0.5 && rect.right() <= width + 0.5, "{what}: {role:?} “{label}” at {rect:?} in a window {width} wide");
     }
     h.check_accessibility();
@@ -735,4 +743,195 @@ fn a_rows_menu_moves_it_a_step_for_whoever_cannot_drag() {
     h.get_by_label("Move up").click();
     h.run_steps(4);
     assert_eq!(uids(&h), before);
+}
+
+/// Every control drawn is a thumb's target: 44 points either way, but for
+/// the width of one among several sharing a row (a segment, a short word).
+fn thumb_sized(h: &App, what: &str) {
+    const CONTROLS: [Role; 11] = [
+        Role::Button,
+        Role::Switch,
+        Role::CheckBox,
+        Role::RadioButton,
+        Role::Slider,
+        Role::SpinButton,
+        Role::TextInput,
+        Role::PasswordInput,
+        Role::Link,
+        Role::MenuItem,
+        Role::ListBoxOption,
+    ];
+    let mut seen = 0;
+    for node in h.query_all(egui_kittest::kittest::by()) {
+        let role = node.accesskit_node().role();
+        if !CONTROLS.contains(&role) {
+            continue;
+        }
+        let Some(at) = node.accesskit_node().bounding_box() else { continue };
+        let (w, tall) = ((at.x1 - at.x0) as f32, (at.y1 - at.y0) as f32);
+        let label = node.accesskit_node().label().unwrap_or_default();
+        seen += 1;
+        assert!(tall >= TOUCH - 0.01 && w >= TOUCH - 0.01, "{what}: {role:?} “{label}” is {w} by {tall}");
+    }
+    assert!(seen > 0, "{what}: nothing to press");
+}
+
+/// As [`thumb_sized`], and nothing runs off the side or says "computer".
+fn made_for_a_phone(h: &App, what: &str) {
+    thumb_sized(h, what);
+    fits(h, what);
+    assert!(h.query_by_label_contains("this computer").is_none(), "{what}: a phone is a device");
+}
+
+#[test]
+fn every_setting_is_a_thumbs_target() {
+    for size in [PHONE, SIDEWAYS] {
+        for source in ["a server", "a folder", "two sources"] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut h = window(dir.path(), size, 0.25, |app| match source {
+                "a folder" => use_folder(app),
+                "two sources" => two_sources(app),
+                _ => {}
+            });
+            every_setting_on(app_mut(&mut h));
+            app_mut(&mut h).apply(Action::Phone(PhoneAction::Settings));
+            h.run_steps(3);
+            made_for_a_phone(&h, &format!("Settings for {source} at {size}"));
+            for section in state(&h).sections() {
+                app_mut(&mut h).apply(Action::OpenSettings(section));
+                h.run_steps(3);
+                made_for_a_phone(&h, &format!("{} for {source} at {size}", section.label()));
+            }
+            *h.state_mut() = None;
+        }
+    }
+}
+
+#[test]
+fn the_menus_settings_open_are_thumb_sized_and_stay_in_the_window() {
+    let dir = tempfile::tempdir().unwrap();
+    for size in [PHONE, SIDEWAYS] {
+        let mut h = window(dir.path(), size, 0.25, two_sources);
+        every_setting_on(app_mut(&mut h));
+        let inside = |h: &App, label: &str| {
+            let at = h.get_by_label(label).rect();
+            assert!(Rect::from_min_size(Pos2::ZERO, size).contains_rect(at), "{label} at {at:?} in {size}");
+        };
+        app_mut(&mut h).apply(Action::OpenSettings(settings_page::Section::Offline));
+        h.run_steps(3);
+        h.get_by_role_and_label(Role::Button, "No limit").scroll_to_me();
+        h.run_steps(4);
+        h.get_by_role_and_label(Role::Button, "No limit").click();
+        h.run_steps(4);
+        made_for_a_phone(&h, &format!("the storage limit's menu at {size}"));
+        inside(&h, "10 GB");
+        egui::Popup::close_all(&h.ctx);
+
+        app_mut(&mut h).apply(Action::Phone(PhoneAction::Settings));
+        h.run_steps(3);
+        h.get_by_label_contains("All sources").click();
+        h.run_steps(4);
+        made_for_a_phone(&h, &format!("the sources' menu at {size}"));
+        inside(&h, "Include Music folder");
+        // Its box takes it out without picking it alone.
+        h.get_by_label("Include Music folder").click();
+        h.run_steps(4);
+        assert!(state(&h).session.scope.chip_selected(local_account()));
+        *h.state_mut() = None;
+    }
+}
+
+#[test]
+fn the_source_chips_are_thumb_sized() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = phone(dir.path(), two_sources);
+    for route in [Route::Albums, Route::Songs, Route::Playlists] {
+        reset(&mut h, PHONE, route);
+        let mut seen = 0;
+        for name in ["All sources", "Home server", "Music folder"] {
+            let rect = h.get_by_role_and_label(Role::Button, name).rect();
+            assert!(rect.height() >= TOUCH && rect.width() >= TOUCH, "{name} {rect:?}");
+            seen += 1;
+        }
+        assert_eq!(seen, 3);
+    }
+}
+
+#[test]
+fn signing_in_and_adding_a_folder_are_thumb_sized() {
+    use shell::kit::OnboardingStep;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = phone(dir.path(), |_| {});
+    for size in [PHONE, SIDEWAYS] {
+        for busy in [false, true] {
+            for (step, adding) in [
+                (OnboardingStep::Kinds, false),
+                (OnboardingStep::Kinds, true),
+                (OnboardingStep::Form(0), true),
+                (OnboardingStep::Form(onboarding::FOLDER), true),
+            ] {
+                reset(&mut h, size, Route::Recent);
+                let app = app_mut(&mut h);
+                app.login = Some(session::LoginForm { busy, closable: true, ..Default::default() });
+                let folders = sources::FolderForm { folders: vec!["/home/demo/Music".into()], busy, ..Default::default() };
+                app.onboarding = Some(onboarding::Onboard { step, adding, folders, ..Default::default() });
+                h.run_steps(3);
+                // Phones aren't computers here either.
+                made_for_a_phone(&h, &format!("{step:?}, adding {adding}, busy {busy}, at {size}"));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_tap_anywhere_on_a_settings_row_flips_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = phone(dir.path(), |_| {});
+    app_mut(&mut h).apply(Action::OpenSettings(settings_page::Section::Playback));
+    h.run_steps(3);
+    let on = state(&h).prefs.get(|s| s.scrobble);
+    let row = h.get_by_role_and_label(Role::Switch, "Scrobble plays").rect();
+    assert!(row.width() > 300.0, "{row:?}");
+    tap(&mut h, row.left_center() + vec2(12.0, 0.0));
+    h.run_steps(2);
+    assert_eq!(state(&h).prefs.get(|s| s.scrobble), !on);
+}
+
+#[test]
+fn scrolling_a_settings_page_over_a_slider_leaves_its_value_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = phone(dir.path(), |_| {});
+    every_setting_on(app_mut(&mut h));
+    app_mut(&mut h).apply(Action::OpenSettings(settings_page::Section::Appearance));
+    h.run_steps(3);
+    let slider = |h: &App| h.get_by_role_and_label(Role::Slider, "Thickness").rect();
+    h.get_by_role_and_label(Role::Slider, "Thickness").scroll_to_me();
+    h.run_steps(20);
+    let width = |h: &App| state(h).prefs.get(|s| s.waveform_bars.width);
+    let before = width(&h);
+
+    // A finger going down from near its far end, a little crooked, moves the page.
+    let from = slider(&h).right_center() - vec2(12.0, 0.0);
+    press_and_drag(&mut h, from, from + vec2(-8.0, 90.0));
+    let moved = slider(&h).center().y - from.y;
+    lift(&mut h, from + vec2(-8.0, 90.0));
+    assert_eq!(width(&h), before);
+    assert!(moved > 60.0, "the page followed the finger by {moved}");
+
+    // So does the wheel.
+    h.run_steps(20);
+    let at = slider(&h);
+    wheel(&mut h, at.center(), -60.0, 4);
+    assert_eq!(width(&h), before);
+    assert!(slider(&h).top() < at.top() - 20.0, "the wheel scrolls the page");
+
+    // Sideways is the slider's, and so is a tap.
+    h.run_steps(20);
+    let at = slider(&h);
+    press_and_drag(&mut h, at.center(), at.right_center() + vec2(-2.0, 10.0));
+    lift(&mut h, at.right_center() + vec2(-2.0, 10.0));
+    assert_eq!(width(&h), *crate::visuals::waveform::Bars::WIDTHS.end());
+    let start = slider(&h).left_center() + vec2(2.0, 0.0);
+    tap(&mut h, start);
+    assert_eq!(width(&h), *crate::visuals::waveform::Bars::WIDTHS.start());
 }

@@ -23,7 +23,8 @@
 //! - [`controls`]: the segmented pill ([`segmented`], [`segmented_wide`]
 //!   and [`segmented_wide_touch`],
 //!   [`choice`]; [`icon_choice`] for icons), [`thin_slider`] (and [`thin_slider_marked`], and
-//!   [`thin_slider_sized`] in a thumb's target; [`step_slider`] steps a
+//!   [`thin_slider_sized`] in a thumb's target, [`thin_slider_in_page`] where
+//!   a page scrolls under it; [`step_slider`] steps a
 //!   whole number on one, beside its [`readout`]), [`switch`]
 //!   (and [`switch_tinted`], [`switch_sized`] in a thumb's target, and
 //!   [`paint_switch`] for a target of the caller's), [`stepper`] and its
@@ -31,10 +32,11 @@
 //!   on) and [`stepper_chip`] (one whose value is the user's own, stepped in
 //!   place), and the [`accent_swatches`]. Each has a form for a touch
 //!   screen: [`stepper_sized`], [`step_button_sized`], [`choice_chip_sized`],
-//!   [`stepper_chip_sized`] and [`accent_swatches_touch`].
+//!   [`stepper_chip_sized`], [`step_slider_sized`], [`choice_touch`],
+//!   [`choice_fitted_touch`] and [`accent_swatches_touch`].
 //! - [`form`]: a form's pieces, for signing in and a source's settings: a
 //!   [`TextField`] with its [`field_label`], [`field_error`] and
-//!   [`field_help`], the full-width [`form_button`] (the main way in, or a
+//!   [`field_help`], the full-width [`form_button`] ([`form_button_sized`] at a thumb's height; the main way in, or a
 //!   quieter one, either able to say it's waiting), the [`or_divider`]
 //!   between two ways in, a [`notice`] to read, and a [`folder_list`] (the
 //!   folders a source reads, each with a ×, and Choose folder…).
@@ -45,11 +47,13 @@
 //!   list scrolls under it ([`edge_scroll`]).
 //! - [`logos`]: [`server_logo`], the bundled logo of the server a source
 //!   is on ([`ServerKind`]), in colour or one colour for the theme
-//!   ([`LogoStyle`]), and About's [`logo_credit`] for them.
+//!   ([`LogoStyle`]), and About's [`logo_credit`] for them ([`logo_credit_sized`] on a
+//!   thumb's line).
 //! - [`rows`]: a [`group`] of [`setting`]s (or [`row_with`] and its
 //!   [`Head`], or [`row_sized`] for a taller control), hairlines between
 //!   them ([`divider`]), [`managed`] to lock one, and [`switch_setting`],
-//!   a row a touch screen flips whole ([`TOUCH_TARGET`] is a thumb's least); [`kv_section`], [`kv_row`] and [`kv_text`] (a label and its value,
+//!   a row a touch screen flips whole, and [`choice_setting`], choices that go
+//!   under their name where they crowd it ([`TOUCH_TARGET`] is a thumb's least); [`kv_section`], [`kv_row`] and [`kv_text`] (a label and its value,
 //!   the values lined up, as an info panel lists facts); [`row_fill`] (a list
 //!   row's selection or hover), and a touch list row's [`row_more`] and
 //!   [`row_grip`]; [`LIST_W`], the widest a list of rows grows;
@@ -65,7 +69,8 @@
 //!   buttons, sized for a thumb by its [`menu_body`].
 //! - [`sheets`]: [`sheet_frame`] (the frame a sheet over the window is drawn
 //!   in), [`sheet_header`] (its title, and a × that closes it), a question
-//!   in one ([`confirm`], its verb in red, or [`ask`], filled), and the
+//!   in one ([`confirm`], its verb in red, or [`ask`], filled; [`dialog_w`] fits
+//!   one to a phone), and the
 //!   [`shortcuts_sheet`] that sets out an app's [`ShortcutGroup`]s.
 //! - [`sources`]: a source as the app describes it ([`SourceInfo`]), the
 //!   [`source_dot`] in its colour (and [`source_dots`], stacked, for All
@@ -181,8 +186,8 @@ pub use toasts::Toasts;
 pub use updates::*;
 
 /// This pass draws for a touch screen: the kit's menu rows, a sheet's ×
-/// and its answers, a source's menu and the first-run sheet's Back take a
-/// thumb's size ([`TOUCH_TARGET`]) rather than the desktop's. The app says
+/// and its answers, the source switcher, its menu and its chips, a list of
+/// folders and the first-run sheet's Back take a thumb's size ([`TOUCH_TARGET`]) rather than the desktop's. The app says
 /// so each frame its compact layout draws, before anything that opens a
 /// menu; a menu deep inside the kit can't be handed a size. Lasts the one
 /// pass, as `csd::hide_when_maximized` does, so a window that grows back to
@@ -196,6 +201,13 @@ pub fn set_touch(ctx: &egui::Context) {
 pub fn touch(ctx: &egui::Context) -> bool {
     let pass = ctx.cumulative_pass_nr();
     ctx.data(|d| d.get_temp::<u64>(touch_id())) == Some(pass)
+}
+
+/// What the machine is called in a sentence, after "this": a computer, or a
+/// device where the pass draws for a touch screen, as a phone isn't called
+/// a computer.
+pub fn machine(ctx: &egui::Context) -> &'static str {
+    if touch(ctx) { "device" } else { "computer" }
 }
 
 fn touch_id() -> egui::Id {
