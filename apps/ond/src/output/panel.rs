@@ -291,7 +291,7 @@ impl Outputs {
         let Some(d) = self.in_use().cloned() else {
             ui.horizontal(|ui| {
                 ui.add_space(12.0);
-                ui.label(egui::RichText::new("No output device").size(13.0).color(t.muted));
+                ui.label(egui::RichText::new(super::NONE_LISTED).size(13.0).color(t.muted));
             });
             return;
         };

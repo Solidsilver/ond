@@ -321,7 +321,7 @@ impl OndApp {
             paragraph(ui, "The eye hides a device from the output menu.");
             ui.add_space(10.0);
             if devices.is_empty() {
-                setting(ui, "No output devices found", "", |_| ());
+                setting(ui, crate::output::NONE_LISTED, "", |_| ());
             }
             let t = Tokens::of(ui);
             for (k, (name, list)) in sections.drain(..).enumerate() {

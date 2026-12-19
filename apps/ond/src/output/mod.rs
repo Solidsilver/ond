@@ -21,6 +21,10 @@ use std::time::Instant;
 
 /// The volume slider in the toolbar and the Player's status bar.
 pub const SLIDER_W: f32 = 90.0;
+/// What stands in for the devices when none are listed. On Linux the list is
+/// the sound cards, which a Flatpak can't reach: music still plays, through
+/// the sound server.
+pub const NONE_LISTED: &str = if cfg!(target_os = "linux") { "Playing through the system's output" } else { "No output device" };
 /// The group software devices go in, after the rest.
 pub const OTHER: &str = "Other";
 /// The group hardware goes in, first (it has no heading in the menu).
