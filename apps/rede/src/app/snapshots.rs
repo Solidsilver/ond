@@ -1310,6 +1310,12 @@ fn phone_scenes(s: &Shooter) {
             app
         });
     }
+    scene(h, "phone-question", &|| {
+        let mut app = at(Route::Home, true);
+        app.apply(Action::OpenSettings(super::settings_page::Tab::Downloads));
+        app.sheet = Some(super::sheets::Sheet::RemoveDownloads);
+        app
+    });
     h.set_size(egui::vec2(crate::COMPACT_MIN[0], crate::COMPACT_MIN[1]));
     scene(h, "phone-settings-short", &|| {
         let mut app = at(Route::Home, true);

@@ -836,6 +836,43 @@ mod tests {
     }
 
     #[test]
+    fn every_question_keeps_inside_a_phone_and_its_desktop_width_elsewhere() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = window(dir.path(), PHONE, |_| {});
+        let account = state(&h).shown.accounts.first().expect("the fixture's account").id;
+        use super::super::sheets::Sheet;
+        let questions = [
+            (Sheet::SignOut { from_settings: false }, "Sign out"),
+            (Sheet::SignOut { from_settings: true }, "Sign out"),
+            (Sheet::RemoveDownloads, "Remove"),
+            (Sheet::SignOutOf(account), "Sign out"),
+            (Sheet::RemoveSource(account), "Remove"),
+        ];
+        for size in [PHONE, [720.0, 360.0], SHORT, FULL] {
+            for (sheet, verb) in questions {
+                h.set_size(egui::vec2(size[0], size[1]));
+                h.state_mut().as_mut().unwrap().sheet = Some(sheet);
+                h.run_steps(4);
+                // The sheet's frame is a margin out from its text and answers.
+                let words = match sheet {
+                    Sheet::RemoveDownloads => "Their files are deleted",
+                    Sheet::RemoveSource(_) => "Its downloads and its library",
+                    _ => "stay on this computer.",
+                };
+                let body = h.get_by_label_contains(words).rect();
+                let (cancel, yes) = (h.get_by_role_and_label(Role::Button, "Cancel").rect(), h.get_by_role_and_label(Role::Button, verb).rect());
+                let all = body.union(cancel).union(yes);
+                assert!(all.left() >= 24.0 && all.right() <= size[0] - 24.0, "{sheet:?} in {size:?}: {all:?}");
+                if size == FULL {
+                    assert!(all.width() > 300.0 && all.width() <= kit::DIALOG_W, "{sheet:?}: {all:?}");
+                } else {
+                    assert!(cancel.height() >= TOUCH - 0.5 && yes.height() >= TOUCH - 0.5);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_desktop_window_keeps_its_settings_and_has_no_tab_bar_group() {
         let dir = tempfile::tempdir().unwrap();
         let mut h = window(dir.path(), FULL, |_| {});
