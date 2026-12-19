@@ -48,6 +48,10 @@ fn phone_snapshots() {
         let s = Shooter { out: out.clone(), theme: name };
         upright(&mut h, &s);
         sideways(&mut h, &s);
+        // After the search pages, whose caret blinks by the frames before them.
+        outputs(&mut h, &s, PHONE, "phone-player-output", &["bluetooth", "speaker", "headphones", "long"]);
+        outputs(&mut h, &s, vec2(360.0, 480.0), "phone-player-short-output", &["bluetooth"]);
+        outputs(&mut h, &s, SIDEWAYS, "phone-landscape-player-output", &["bluetooth", "speaker", "long"]);
         // Last: nothing undoes a second source.
         sources(&mut h, &s);
         *h.state_mut() = None;
@@ -79,6 +83,25 @@ fn open(h: &mut Harness<'_, Option<OndApp>>, tab: PlayerTab) {
     fixture_lyrics(app_mut(h), true);
     app_mut(h).actions.push(Action::Phone(PhoneAction::Show(tab)));
     h.run_steps(30);
+}
+
+/// Outputs the sound server may name.
+const OUTPUTS: [(&str, &str, audio::DeviceKind); 4] = [
+    ("bluetooth", "Technics EAH-AZ100", audio::DeviceKind::Bluetooth),
+    ("speaker", "Speaker", audio::DeviceKind::BuiltInSpeakers),
+    ("headphones", "Headphones", audio::DeviceKind::BuiltInHeadphones),
+    ("long", "Living Room Soundbar and Rear Speakers (second pair, by the window)", audio::DeviceKind::Bluetooth),
+];
+
+/// The Player naming each output, then not knowing it again.
+fn outputs(h: &mut Harness<'_, Option<OndApp>>, s: &Shooter, size: egui::Vec2, prefix: &str, only: &[&str]) {
+    for (scene, name, kind) in OUTPUTS.into_iter().filter(|o| only.contains(&o.0)) {
+        reset(h, size, Route::Recent);
+        app_mut(h).handle_engine(audio::Event::PlayingOn(Some(audio::PlayingOn { name: name.into(), kind })));
+        open(h, PlayerTab::Playing);
+        s.shoot(h, &format!("{prefix}-{scene}"));
+    }
+    app_mut(h).handle_engine(audio::Event::PlayingOn(None));
 }
 
 fn upright(h: &mut Harness<'_, Option<OndApp>>, s: &Shooter) {

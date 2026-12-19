@@ -167,14 +167,14 @@ impl Outputs {
                 icons::paint(ui.painter(), speaker, if muted { Icon::Muted } else { Icon::Volume }, if muted { t.warn } else { t.text });
             }
             let glyph = egui::Rect::from_center_size(egui::pos2(rect.left() + speaker_w + 14.0, rect.center().y), egui::vec2(15.0, 15.0));
-            icons::paint(ui.painter(), glyph, kind_icon(self.in_use().map(|d| d.kind)), t.text);
+            icons::paint(ui.painter(), glyph, kind_icon(self.in_use().map(|d| d.kind).or_else(|| Some(self.playing_on()?.kind))), t.text);
             if let Some(s) = status {
                 icons::status_mark(ui.painter(), egui::pos2(glyph.right() + 1.0, glyph.top() + 1.0), 3.5, s, Some(t.bg));
             }
             let chevron = egui::Rect::from_center_size(egui::pos2(rect.right() - 8.0, rect.center().y + 1.0), egui::vec2(7.0, 7.0));
             icons::paint(ui.painter(), chevron, Icon::ChevronDown, t.muted);
         }
-        let name = self.in_use_name().unwrap_or("System output").to_owned();
+        let name = self.in_use_name().or_else(|| Some(&self.playing_on()?.name)).unwrap_or("System output").to_owned();
         let what = if volume { "Volume and output" } else { "Output" };
         let state = self.signal.as_ref().and_then(|p| super::readout::verdict_of(&p.bit_perfect).words()).map_or(String::new(), |w| format!(", {w}"));
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, format!("{what}: {name}{state}")));
@@ -291,7 +291,15 @@ impl Outputs {
         let Some(d) = self.in_use().cloned() else {
             ui.horizontal(|ui| {
                 ui.add_space(12.0);
-                ui.label(egui::RichText::new(super::NONE_LISTED).size(13.0).color(t.muted));
+                // No card in reach (a Flatpak), but the sound server may have
+                // said where it plays us.
+                let Some(on) = self.playing_on() else {
+                    ui.label(egui::RichText::new(super::NONE_LISTED).size(13.0).color(t.muted));
+                    return;
+                };
+                let (g, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                icons::paint(ui.painter(), g, kind_icon(Some(on.kind)), t.text);
+                ui.add(egui::Label::new(egui::RichText::new(&on.name).size(13.0).color(t.text)).truncate());
             });
             return;
         };

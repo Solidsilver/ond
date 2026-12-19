@@ -541,6 +541,24 @@ fn window(dir: &Path, size: Vec2, draw: fn(&mut egui::Ui, &mut OndApp)) -> Harne
 /// Holding the alphabet rail's last letter takes the album grid to the end,
 /// and its first back to the start.
 #[test]
+fn the_output_menu_names_the_sound_servers_output_when_no_card_is_listed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = full_window(dir.path());
+    // As in a Flatpak.
+    app_mut(&mut h).handle_engine(audio::Event::Devices { devices: Vec::new(), current: None });
+    h.run_steps(2);
+    h.get_by_label_contains("Output: System output").click();
+    h.run_steps(3);
+    assert!(h.query_by_label(crate::output::NONE_LISTED).is_some(), "until the server has said");
+    let on = audio::PlayingOn { name: "Technics EAH-AZ100".into(), kind: audio::DeviceKind::Bluetooth };
+    app_mut(&mut h).handle_engine(audio::Event::PlayingOn(Some(on)));
+    h.run_steps(3);
+    h.get_by_label("Technics EAH-AZ100");
+    assert!(h.query_by_label(crate::output::NONE_LISTED).is_none());
+    h.get_by_label_contains("Output: Technics EAH-AZ100");
+}
+
+#[test]
 fn the_alphabet_rail_jumps_the_grid() {
     let dir = tempfile::tempdir().unwrap();
     let mut h = full_window(dir.path());

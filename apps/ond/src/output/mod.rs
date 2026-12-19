@@ -15,13 +15,14 @@ use crate::playback::{NetworkProbe, PlaybackPrefs};
 use crate::prefs::Prefs;
 use crate::settings::DbReadout;
 use crate::settings::DeviceMode;
-use audio::{Command, DeviceInfo, DeviceKind, DeviceVolume, EngineHandle, PlaybackMode, SignalPath, Transcode};
+use audio::{Command, DeviceInfo, DeviceKind, DeviceVolume, EngineHandle, PlaybackMode, PlayingOn, SignalPath, Transcode};
 use std::collections::HashMap;
 use std::time::Instant;
 
 /// The volume slider in the toolbar and the Player's status bar.
 pub const SLIDER_W: f32 = 90.0;
-/// What stands in for the devices when none are listed. On Linux the list is
+/// What stands in for the devices when none are listed and the sound server
+/// hasn't named its output (see [`Outputs::playing_on`]). On Linux the list is
 /// the sound cards, which a Flatpak can't reach: music still plays, through
 /// the sound server.
 pub const NONE_LISTED: &str = if cfg!(target_os = "linux") { "Playing through the system's output" } else { "No output device" };
@@ -38,6 +39,8 @@ pub struct Outputs {
     devices: Vec<DeviceInfo>,
     current: Option<String>,
     signal: Option<SignalPath>,
+    /// Where the music comes out, as the engine last heard.
+    playing_on: Option<PlayingOn>,
     /// "Output settings…" was clicked in the popup this frame.
     wants_settings: bool,
     /// The device's own volume, while bit-perfect holds a device that has one.
@@ -88,6 +91,7 @@ impl Outputs {
             devices: Vec::new(),
             current: None,
             signal: None,
+            playing_on: None,
             wants_settings: false,
             device_volume: None,
             awaiting: None,
@@ -124,6 +128,13 @@ impl Outputs {
     /// The signal path of what's playing, as the engine last reported it.
     pub fn signal(&self) -> Option<&SignalPath> {
         self.signal.as_ref()
+    }
+
+    /// The output the music comes out of, or would; `None` when it isn't known.
+    /// Unlike the device [in use](Self::in_use_name) this follows the sound
+    /// server where it plays us, listed or not.
+    pub fn playing_on(&self) -> Option<&PlayingOn> {
+        self.playing_on.as_ref()
     }
 
     /// The transcode new tracks should be streamed with, if any.
@@ -240,6 +251,7 @@ impl Outputs {
             }
             audio::Event::ModeChanged { mode, .. } => return Some(*mode),
             audio::Event::DeviceVolume(v) => self.device_volume_reported(*v),
+            audio::Event::PlayingOn(on) => self.playing_on.clone_from(on),
             _ => {}
         }
         None

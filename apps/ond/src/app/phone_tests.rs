@@ -178,6 +178,37 @@ fn the_player_and_its_views_fit_a_phone_upright_and_on_its_side() {
     }
 }
 
+fn plays_on(name: &str, kind: audio::DeviceKind) -> audio::Event {
+    audio::Event::PlayingOn(Some(audio::PlayingOn { name: name.into(), kind }))
+}
+
+#[test]
+fn the_player_says_where_the_music_comes_out_and_follows_it() {
+    use audio::DeviceKind as Kind;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = phone(dir.path(), |_| {});
+    let long = "Wohnzimmer Lautsprecher mit einem wirklich sehr langen Namen, zweites Paar";
+    // With a strip of the screen taken by a keyboard, too.
+    for size in [PHONE, vec2(360.0, 480.0), SIDEWAYS] {
+        reset(&mut h, size, Route::Recent);
+        app_mut(&mut h).handle_engine(audio::Event::PlayingOn(None));
+        app_mut(&mut h).apply(Action::Phone(PhoneAction::Show(PlayerTab::Playing)));
+        h.run_steps(6);
+        assert!(h.query_by_label_contains("Playing on").is_none(), "not known, not guessed");
+        for (name, kind) in [("Speaker", Kind::BuiltInSpeakers), ("Technics EAH-AZ100", Kind::Bluetooth), (long, Kind::Bluetooth)] {
+            app_mut(&mut h).handle_engine(plays_on(name, kind));
+            h.run_steps(2);
+            let line = h.get_by_label(&format!("Playing on {name}")).rect();
+            fits(&h, &format!("{name} at {size}"));
+            let play = h.get_by_role_and_label(Role::Button, "Pause").rect();
+            let tabs = h.get_by_label("Lyrics").rect();
+            assert!(line.top() >= play.bottom() && line.bottom() <= tabs.top(), "{name} at {size}: {play:?}, {line:?}, {tabs:?}");
+            assert!(tabs.bottom() <= size.y, "{name} at {size}: nothing to scroll to");
+        }
+        app_mut(&mut h).handle_engine(audio::Event::PlayingOn(None));
+    }
+}
+
 #[test]
 fn settings_search_and_sign_in_fit_a_phone() {
     let dir = tempfile::tempdir().unwrap();
