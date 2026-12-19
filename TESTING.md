@@ -284,6 +284,22 @@ select AirPlay or another output in the system controls for now. Bookmarks
 - [ ] On Wayland and X11: app icon/menu entry, dragging and resizing, Full/Player/Mini, keyboard shortcuts and idle CPU. Media keys play, pause and skip by the skip intervals; `playerctl -p rede metadata` shows the book.
 - [ ] Download, quit, disconnect, relaunch and listen offline; reconnect and check progress and listening sessions on ABS.
 
+## Ond on Phosh
+
+Install `target/flatpak/Ond-<version>-aarch64.flatpak` ([how](packaging/flatpak/README.md)).
+
+- [ ] Launch Ond from the app drawer; it's listed with "Show only mobile-friendly apps" on, and GNOME Software shows it as adaptive. Play a streamed song and a downloaded one and check the speaker, pause, resume, seek and next. `pactl list sink-inputs` shows Ond on the active output.
+- [ ] Lock the phone while a song plays. The lock screen's media controls show the title, artist and album with the cover; play/pause, next and previous work, and the cover changes with the song. The quick-settings media widget shows the same, and its seek (where offered) lands. Repeat with a song whose cover Ond hasn't shown yet.
+- [ ] With wired and Bluetooth headsets, the play/pause button toggles and next/previous change songs, with the phone locked and unlocked.
+- [ ] Set idle suspend to its shortest delay, play a queue of several songs and lock the screen. Playback goes on well past the delay and from song to song, also where the next isn't gapless (a different sample rate, or a slow server).
+- [ ] Still locked: pause from the lock screen, and the phone suspends on schedule. Wake it, press play on the lock screen without unlocking, and it stays up past the delay again. Repeat the suspend check after the queue ends, after signing out and after quitting. `gdbus call --session -d org.gnome.SessionManager -o /org/gnome/SessionManager -m org.gnome.SessionManager.IsInhibited 4` reports true only while playing (allow a couple of seconds).
+- [ ] Sign in to a server, quit and relaunch: still signed in, with the keyring unlocked. Repeat after restarting the phone.
+- [ ] Add `~/Music` as a music folder through the folder picker: Settings › Sources shows its real path, not one under `/run/user`, and it scans and plays. Copy an album into it: it appears without Rescan. Nothing in the folder is changed by Ond.
+- [ ] Add a folder outside `~/Music` (an SD card, say): it scans and plays, is still there after a relaunch and a restart, and Rescan finds new files.
+- [ ] Move downloads to another folder, relaunch and play one offline. Show in File Manager opens the folder. Export a playlist as M3U into `~/Music`.
+- [ ] Settings › Output lists no devices and offers no bit-perfect switch, and Ctrl+Shift+B on a keyboard says bit-perfect isn't available; playback carries on. Settings › About says updates come from the package manager.
+- [ ] On desktop Linux (the archive or Nix), automatic suspend is held off only while music plays, and choosing Suspend from the system menu still suspends.
+
 ## Rede OpenID sign-in on macOS
 
 These checks require a person signing in to an identity provider. Automated
