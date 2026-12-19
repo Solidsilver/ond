@@ -11,7 +11,7 @@ cargo test --workspace                                     # hardware and PNG te
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --document-private-items
 ```
 
-Run a crate alone with `cargo test -p audio` (package names: `audio`, `analysis`, `library`, `offline`, `scan`, `streamcache`, `subsonic`, `abs`, `accounts`, `sources`, `shelf`, `shell`, `testkit`, `ond-player` for Ond and `rede` for Rede). The UI renders every screen to PNG without a server: `cargo test -p ond-player --release snapshots -- --ignored --nocapture` writes `target/snapshots/*.png`. Use `--release` whenever audio plays; debug builds drop out.
+Run a crate alone with `cargo test -p audio` (package names: `audio`, `analysis`, `library`, `offline`, `scan`, `streamcache`, `subsonic`, `abs`, `accounts`, `sources`, `shelf`, `shell`, `testkit`, `ond-player` for Ond and `rede` for Rede). The UI renders every screen to PNG without a server: `cargo test -p ond-player --release snapshots -- --ignored --nocapture` writes `target/snapshots/*.png`. `OND_PHONE_ONLY=1` renders only the compact layout. Use `--release` whenever audio plays; debug builds drop out.
 
 Things that need real hardware or a real server are listed in [TESTING.md](TESTING.md). If you change something there, say so in the pull request so a human can run it.
 
@@ -21,7 +21,7 @@ Things that need real hardware or a real server are listed in [TESTING.md](TESTI
 |---|---|
 | `apps/ond` (package `ond-player`, binary `Ond`) | UI, queue, sync, settings, each platform's integration |
 | `apps/rede` (package `rede`, binary `Rede`) | Audiobook player: Audiobookshelf sign-in, library sync, cover grid and book pages |
-| `crates/shell` | What the apps share on screen: theme, colors, icons, the window, its title bar (`chrome`, `csd`), the widget kit (`kit`: text, buttons, controls, rows, menus, sheets, toasts), and the machinery under the cover-art cache (`art`: the size buckets, the load queue, the LRU set, the disk cache, the decode) |
+| `crates/shell` | What the apps share on screen: theme, colors, icons, the window, its title bar (`chrome`, `csd`), the widget kit (`kit`: text, buttons, controls, rows, menus, sheets, toasts), the frame round a page at a phone's size (`phone`: the bars, the strip, the Player's slide), and the machinery under the cover-art cache (`art`: the size buckets, the load queue, the LRU set, the disk cache, the decode) |
 | `crates/subsonic` | OpenSubsonic API client |
 | `crates/library` | Local mirror in redb with hand-written indexes and migrations |
 | `crates/streamcache` | Download cache playback can read and seek while it fills |
@@ -52,7 +52,7 @@ Inside the app crate, `src/app.rs` is the root: the `Action` enum, `handle` for 
 
 - **A server call:** a method on `Bridge` (scoped), a `Msg` variant in the right group, a handler in the matching `src/app/*.rs`. Errors cross the bridge typed as network, server or local; only network failures trigger a reachability probe.
 - **A preference:** a field on `Settings` (with `#[serde(default)]` and a lenient fallback if it's an enum), a `PrefsView` field, a `PrefsAction` variant and its `apply_prefs` arm, a `locked()` arm in `prefs_view.rs` if Home Manager may manage it, a row in `settings_page.rs`, and a line in `docs/home-manager.md`.
-- **A view:** `src/app/<view>.rs` taking `ViewCtx`, a `Route`, an entry in `every_view_draws` in `src/app/tests.rs`, a route in `every_view_names_its_controls` in `src/app/ui_tests.rs` (every painted control needs a `widget_info`), and a scene in `snapshots/scenes.rs`. Reuse what's there (the kit first): `virtual_list` for long lists, `track_list` for tracks, `browse::heading_bar` for a page heading with its picker and sort, `kit::empty_state` for an empty list.
+- **A view:** `src/app/<view>.rs` taking `ViewCtx`, a `Route`, an entry in `every_view_draws` in `src/app/tests.rs`, a route in `every_view_names_its_controls` in `src/app/ui_tests.rs` (every painted control needs a `widget_info`), and a scene in `snapshots/scenes.rs`. Reuse what's there (the kit first): `virtual_list` for long lists, `track_list` for tracks, `browse::heading_bar` for a page heading with its picker and sort, `kit::empty_state` for an empty list. Below 640 by 420 the same view draws for a thumb (`shell::kit::touch`; `app/phone.rs` has the design): give it a page in `phone_tests.rs` and a scene in `snapshots/phone.rs`.
 - **Test data:** `test_tracks::track(id, album, title)` builds a `Track` for any test; `app/fixture.rs` has the UI's fixture library and harness helpers.
 - **Waits and fakes:** take them from `testkit` (a dev-dependency): `wait_until` or a `Deadline` for anything a test can't hurry, `RangeServer` for a download, `JsonFake` for an API. A wait doesn't pick its own timeout (a budget that guards performance is an assertion, not a wait, and goes through `slack`). Give testkit the option a fake lacks before hand-rolling a server; only a scripted sequence, like streamcache's stall and reconnect, earns its own.
 - **A queue or playback behaviour:** `queue.rs` is pure data with its own tests; `player.rs` drives the engine and is tested with fakes. Keep them that way.

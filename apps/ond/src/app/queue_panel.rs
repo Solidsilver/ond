@@ -84,7 +84,17 @@ impl ViewCtx<'_> {
         let until = (self.player.queue.current.is_some() && !self.player.queue.upcoming.is_empty() && self.ui.queue_ui.tab == QueueTab::UpNext)
             .then(|| format!("until {}", clock_label(now, end_offset(remaining, &self.player.queue.upcoming))));
         let mut until_below = false;
+        let touch = shell::kit::touch(ui.ctx());
+        if touch {
+            shell::kit::choice_touch(ui, &tabs, &mut self.ui.queue_ui.tab, ui.available_width(), |t| t.label().into());
+        }
+        // On a phone the line at the foot says how long it runs.
+        let until_foot = until.clone().filter(|_| touch);
+        let until = until.filter(|_| !touch);
         ui.horizontal(|ui| {
+            if touch {
+                return;
+            }
             choice(ui, &tabs, &mut self.ui.queue_ui.tab, None, |t| t.label().into());
             if let Some(until) = &until {
                 // Beside the switch when there's room, else on its own line.
@@ -115,9 +125,10 @@ impl ViewCtx<'_> {
             QueueTab::History => true,
         };
 
-        let footer_h = 40.0;
+        let footer_h = if touch { shell::kit::TOUCH_TARGET + 16.0 } else { 40.0 };
         let list_h = (ui.available_height() - footer_h).max(60.0);
-        let out = egui::ScrollArea::vertical().id_salt("queue").max_height(list_h).auto_shrink([false, false]).show_viewport(ui, |ui, viewport| {
+        let scroll = egui::ScrollArea::vertical().id_salt("queue").max_height(list_h).auto_shrink([false, false]);
+        let out = scroll.show_viewport(ui, |ui, viewport| {
             ui.spacing_mut().item_spacing.y = 0.0;
             if history {
                 self.history(ui, viewport);
@@ -134,6 +145,10 @@ impl ViewCtx<'_> {
 
         // Footer: what happens when the queue runs out.
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+            if touch {
+                // The row's height up front: laid out from the bottom, it can't grow down.
+                ui.spacing_mut().interact_size.y = shell::kit::TOUCH_TARGET;
+            }
             ui.horizontal(|ui| {
                 ui.add_space(2.0);
                 let label = |e: EndAction| match e {
@@ -141,13 +156,22 @@ impl ViewCtx<'_> {
                     EndAction::RepeatQueue => "Repeat queue",
                 };
                 let mut end = self.player.queue.end;
-                let button = crate::widgets::menu_label(ui, &format!("Then: {}", label(end)), t.text).on_hover_text("What happens when the queue runs out");
-                egui::Popup::menu(&button).show(|ui| {
+                let text = format!("Then: {}", label(end));
+                let button = if touch {
+                    shell::kit::menu_label_sized(ui, &text, t.text, shell::kit::TOUCH_TARGET)
+                } else {
+                    crate::widgets::menu_label(ui, &text, t.text)
+                };
+                let button = button.on_hover_text("What happens when the queue runs out");
+                shell::kit::menu(&button, |ui| {
                     ui.selectable_value(&mut end, EndAction::Stop, label(EndAction::Stop));
                     ui.selectable_value(&mut end, EndAction::RepeatQueue, label(EndAction::RepeatQueue));
                 });
                 if end != self.player.queue.end {
                     self.actions.push(Action::Queue(QueueEdit::SetEnd(end)));
+                }
+                if let Some(until) = &until_foot {
+                    ui.label(egui::RichText::new(until).size(12.0).color(t.muted));
                 }
                 if self.player.queue.can_clear() {
                     let hint = match self.player.queue.prefs.clear {
@@ -155,6 +179,12 @@ impl ViewCtx<'_> {
                         crate::queue::ClearWhat::Added => "Remove the tracks you added",
                     };
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if touch {
+                            if shell::kit::quiet_button_sized(ui, None, "Clear", vec2(0.0, shell::kit::TOUCH_TARGET)).clicked() {
+                                self.actions.push(Action::Queue(QueueEdit::Clear));
+                            }
+                            return;
+                        }
                         ui.add_space(8.0);
                         if crate::widgets::link(ui, "Clear", FontId::proportional(12.0), t.muted).on_hover_text(hint).clicked() {
                             self.actions.push(Action::Queue(QueueEdit::Clear));
@@ -172,7 +202,9 @@ impl ViewCtx<'_> {
     pub(super) fn up_next(&mut self, ui: &mut Ui, viewport: Rect, now: chrono::NaiveTime, remaining: f64) {
         let t = Tokens::of(ui);
         if self.player.queue.upcoming.is_empty() {
-            crate::widgets::empty_state(ui, Icon::Queue, "Nothing up next", "⌥⏎ play next · ⇧⏎ add to queue");
+            let hint =
+                if shell::kit::touch(ui.ctx()) { "Play next and Add to queue are in every song's menu." } else { "⌥⏎ play next · ⇧⏎ add to queue" };
+            crate::widgets::empty_state(ui, Icon::Queue, "Nothing up next", hint);
             return;
         }
         // Borrowed from the player, not from `self`, so rows can take `&mut self`.
@@ -182,11 +214,12 @@ impl ViewCtx<'_> {
         let split = queue.added_is_split();
         let lines = self.up_next_lines(queue);
         let more_h = |n: usize| ui.painter().layout_no_wrap(more_text(n), FontId::proportional(11.0), t.muted).size().y;
+        let (group_h, row_h) = if shell::kit::touch(ui.ctx()) { (shell::kit::TOUCH_TARGET, shell::kit::TOUCH_ROW_H) } else { (GROUP_H, ROW_H) };
         let heights: Vec<f32> = lines
             .iter()
             .map(|line| match line {
-                Line::Group(..) => GROUP_H,
-                Line::Track(_) => ROW_H,
+                Line::Group(..) => group_h,
+                Line::Track(_) => row_h,
                 Line::Gap => GROUP_GAP,
                 Line::More(n) => more_h(*n),
             })
@@ -239,9 +272,14 @@ impl ViewCtx<'_> {
     fn queue_group(&mut self, ui: &mut Ui, t: &Tokens, g: &Group<'_>, open: bool, split: bool) {
         let (source, len) = (g.source, g.len);
         let key = source.key();
-        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), GROUP_H), Sense::click());
+        let touch = shell::kit::touch(ui.ctx());
+        // The menu's button takes the row's end, left of which the rest fits.
+        let gather = split && *source == Source::Added;
+        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), if touch { shell::kit::TOUCH_TARGET } else { GROUP_H }), Sense::click());
+        let whole = rect;
+        let rect = if touch { Rect::from_min_max(rect.min, pos2(rect.right() - if gather { 36.0 } else { 0.0 }, rect.bottom())) } else { rect };
         if ui.is_rect_visible(rect) {
-            if resp.hovered() {
+            if resp.hovered() && !touch {
                 ui.painter().rect_filled(rect, 5.0, t.hover);
             }
             icons::paint(
@@ -250,7 +288,7 @@ impl ViewCtx<'_> {
                 group_icon(source),
                 t.muted,
             );
-            let name = elide(ui, source.label(), FontId::new(11.5, semibold()), t.muted, rect.width() - GROUP_NAME_CLEAR);
+            let name = elide(ui, source.label(), FontId::new(if touch { 13.0 } else { 11.5 }, semibold()), t.muted, rect.width() - GROUP_NAME_CLEAR);
             ui.painter().galley(pos2(rect.left() + GROUP_NAME_X, rect.center().y - name.size().y / 2.0), name, t.muted);
             let chevron = if open { Icon::ChevronDown } else { Icon::ChevronRight };
             icons::paint(
@@ -263,7 +301,7 @@ impl ViewCtx<'_> {
                 pos2(rect.right() - GROUP_COUNT_FROM_RIGHT, rect.center().y),
                 egui::Align2::RIGHT_CENTER,
                 len.to_string(),
-                FontId::proportional(11.0),
+                FontId::proportional(if touch { 12.0 } else { 11.0 }),
                 t.muted,
             );
         }
@@ -277,12 +315,17 @@ impl ViewCtx<'_> {
         if resp.clicked() {
             self.ui.queue_ui.open.insert(key, !open);
         }
-        if split && *source == Source::Added {
-            resp.context_menu(|ui| {
+        if gather {
+            let menu = |this: &mut Self, ui: &mut Ui| {
                 if ui.button("Bring together").on_hover_text("Everything you added, in one group").clicked() {
-                    self.actions.push(Action::Queue(QueueEdit::GatherAdded));
+                    this.actions.push(Action::Queue(QueueEdit::GatherAdded));
                 }
-            });
+            };
+            if touch {
+                let more = shell::kit::row_more(ui, whole, "group", "More for what you added");
+                shell::kit::menu(&more, |ui| menu(self, ui));
+            }
+            shell::kit::context_menu(&resp, |ui| menu(self, ui));
         }
     }
 
@@ -295,9 +338,14 @@ impl ViewCtx<'_> {
         }
         let player = self.player;
         let shown: Vec<&Item> = player.queue.history.iter().rev().take(MAX_ROWS).collect();
-        super::virtual_list::visible_lines(ui, viewport, &vec![ROW_H; shown.len()], |ui, k| {
-            ui.push_id(shown[k].uid, |ui| self.queue_row(ui, &t, shown[k], None, None));
-        });
+        super::virtual_list::visible_lines(
+            ui,
+            viewport,
+            &vec![if shell::kit::touch(ui.ctx()) { shell::kit::TOUCH_ROW_H } else { ROW_H }; shown.len()],
+            |ui, k| {
+                ui.push_id(shown[k].uid, |ui| self.queue_row(ui, &t, shown[k], None, None));
+            },
+        );
     }
 
     /// One queue item, in the list's colors `t`. `index` is its place in
@@ -305,6 +353,9 @@ impl ViewCtx<'_> {
     /// starts), shown on hover. Drag to reorder; double-click plays;
     /// right-click has the actions.
     pub(super) fn queue_row(&mut self, ui: &mut Ui, t: &Tokens, item: &Item, index: Option<usize>, starts: Option<(chrono::NaiveTime, f64)>) {
+        if shell::kit::touch(ui.ctx()) {
+            return self.touch_queue_row(ui, item, index);
+        }
         let sense = if index.is_some() { Sense::click_and_drag() } else { Sense::click() };
         let row = TrackRow::new(ui, ROW_H, sense);
         let (rect, resp) = (row.rect, &row.resp);
@@ -368,25 +419,39 @@ impl ViewCtx<'_> {
         if resp.double_clicked() {
             self.actions.push(if index.is_some() { Action::Queue(QueueEdit::JumpTo(item.uid)) } else { Action::Queue(QueueEdit::Replay(item.uid)) });
         }
-        resp.context_menu(|ui| {
-            if index.is_some() {
-                if ui.button("Play now").clicked() {
-                    self.actions.push(Action::Queue(QueueEdit::JumpTo(item.uid)));
-                }
-                if ui.button("Move to top").clicked() {
-                    self.actions.push(Action::Queue(QueueEdit::Move(item.uid, 0)));
-                }
-                if ui.button("Remove").clicked() {
-                    self.actions.push(Action::Queue(QueueEdit::Remove(item.uid)));
-                }
-            } else if ui.button("Play again").clicked() {
-                self.actions.push(Action::Queue(QueueEdit::Replay(item.uid)));
+        shell::kit::context_menu(resp, |ui| self.queue_menu(ui, item, index));
+    }
+
+    /// One queue item for touch: a tap plays it, its More button has the menu.
+    fn touch_queue_row(&mut self, ui: &mut Ui, item: &Item, index: Option<usize>) {
+        let dots = self.queue_dots(item);
+        let row = self.touch_song(ui, &item.track, super::track_row::Lead::Cover, false, &dots);
+        let more = shell::kit::row_more(ui, row.rect, item.uid, &format!("More for {}", item.track.title));
+        shell::kit::menu(&more, |ui| self.queue_menu(ui, item, index));
+        shell::kit::context_menu(&row.resp, |ui| self.queue_menu(ui, item, index));
+        if row.resp.clicked() {
+            self.actions.push(Action::Queue(if index.is_some() { QueueEdit::JumpTo(item.uid) } else { QueueEdit::Replay(item.uid) }));
+        }
+    }
+
+    fn queue_menu(&mut self, ui: &mut Ui, item: &Item, index: Option<usize>) {
+        if index.is_some() {
+            if ui.button("Play now").clicked() {
+                self.actions.push(Action::Queue(QueueEdit::JumpTo(item.uid)));
             }
-            ui.separator();
-            if ui.button("Go to album").clicked() {
-                self.actions.push(Action::Go(crate::nav::Route::Album(item.track.album_id.clone())));
+            if ui.button("Move to top").clicked() {
+                self.actions.push(Action::Queue(QueueEdit::Move(item.uid, 0)));
             }
-        });
+            if ui.button("Remove").clicked() {
+                self.actions.push(Action::Queue(QueueEdit::Remove(item.uid)));
+            }
+        } else if ui.button("Play again").clicked() {
+            self.actions.push(Action::Queue(QueueEdit::Replay(item.uid)));
+        }
+        ui.separator();
+        if ui.button("Go to album").clicked() {
+            self.actions.push(Action::Go(crate::nav::Route::Album(item.track.album_id.clone())));
+        }
     }
 
     /// With a queue item selected: ↑/↓ select, ⌥↑/⌥↓ move it, ⌫ remove, ⏎ play.

@@ -7,7 +7,9 @@
 //! off; [`switch_row_sized`] at a thumb's height); and the [`menu_label`]
 //! (or [`menu_label_sized`]) and [`menu_heading`] that open a menu. The
 //! command and choice rows are a thumb's height in a pass the app draws
-//! for a touch screen ([`super::set_touch`]), wherever the menu is opened.
+//! for a touch screen ([`super::set_touch`]), wherever the menu is opened;
+//! so are the plain buttons of a [`menu`] or a [`context_menu`] (and of a
+//! submenu whose contents go through [`menu_body`]).
 
 use super::controls::switch;
 use super::focus_ring;
@@ -146,6 +148,39 @@ pub fn popover_at<R>(anchor: &Response, width: f32, align: egui::RectAlign, body
             }
         })
         .map(|r| r.inner)
+}
+
+/// A touch menu's width: the same for each, with room for a song's title.
+const TOUCH_MENU_W: f32 = 248.0;
+
+/// The menu of plain buttons under `anchor`, opened by a click on it. In a
+/// pass drawn for a touch screen its buttons are a thumb's height and it
+/// scrolls if the window is too short for them (see [`menu_body`]).
+pub fn menu(anchor: &Response, body: impl FnOnce(&mut Ui)) {
+    egui::Popup::menu(anchor).show(|ui| menu_body(ui, body));
+}
+
+/// [`menu`] opened by a right-click (a long press) on `anchor`.
+pub fn context_menu(anchor: &Response, body: impl FnOnce(&mut Ui)) {
+    egui::Popup::context_menu(anchor).show(|ui| menu_body(ui, body));
+}
+
+/// What goes in an egui menu (or a submenu) of plain buttons: drawn as it is
+/// with a pointer, and with targets a thumb can hit on a touch screen.
+pub fn menu_body(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+    if !super::touch(ui.ctx()) {
+        return body(ui);
+    }
+    let screen = ui.ctx().content_rect();
+    ui.set_width(TOUCH_MENU_W.min(screen.width() - 48.0));
+    ui.set_max_height((screen.height() - egui::Frame::menu(ui.style()).total_margin().sum().y).max(1.0));
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        ui.spacing_mut().interact_size.y = super::TOUCH_TARGET;
+        ui.spacing_mut().button_padding.x = 10.0;
+        ui.spacing_mut().item_spacing.y = 0.0;
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+        body(ui);
+    });
 }
 
 /// `body` in a column inset by [`POPOVER_PAD`] on both sides, so it lines up

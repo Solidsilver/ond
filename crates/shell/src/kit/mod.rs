@@ -7,7 +7,7 @@
 //! - [`text`]: [`elide`], [`elide_middle`], [`elide_job`], the quiet
 //!   [`link`] and [`link_line`] that underline on hover ([`link_sized`] in
 //!   a thumb's target), a page's title
-//!   ([`page_heading`]), the muted
+//!   ([`page_heading`], and [`touch_heading`] beside a picture on a phone), the muted
 //!   [`section`] label, [`key_cap`] (a combo drawn as a key), [`chip`] (a
 //!   finding in tinted text), and the one [`empty_state`].
 //! - [`buttons`]: the filled [`primary`], [`secondary`], [`danger`] (and
@@ -58,7 +58,8 @@
 //!   with a count), [`info_row`] (a fact), [`switch_row`] (or
 //!   [`switch_row_sized`]), and [`menu_label`] (a quiet button with a
 //!   chevron that opens one; [`menu_label_sized`] at a thumb's height) or [`menu_heading`] (a
-//!   section heading that does).
+//!   section heading that does); and a [`menu`] or [`context_menu`] of plain
+//!   buttons, sized for a thumb by its [`menu_body`].
 //! - [`sheets`]: [`sheet_frame`] (the frame a sheet over the window is drawn
 //!   in), [`sheet_header`] (its title, and a × that closes it), a question
 //!   in one ([`confirm`], its verb in red, or [`ask`], filled), and the

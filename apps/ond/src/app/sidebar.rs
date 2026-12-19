@@ -227,7 +227,7 @@ impl OndApp {
         let switcher = kit::SourceSwitcher {
             sources: &sources,
             scope: &scope,
-            look: kit::SwitcherLook::Line,
+            look: self.switcher_look(),
             add: !self.prefs.managed("sources"),
             manage: true,
             toggles: false,
@@ -251,6 +251,17 @@ impl OndApp {
         });
     }
 
+    /// One line at the sidebar's foot, a card where a thumb presses it.
+    fn switcher_look(&self) -> kit::SwitcherLook {
+        if self.ui.phone.frame.compact { kit::SwitcherLook::Card } else { kit::SwitcherLook::Line }
+    }
+
+    /// The same switcher across the top of the compact layout's Settings.
+    pub(super) fn phone_switcher(&mut self, ui: &mut Ui) {
+        let width = ui.available_width();
+        self.server_switcher(ui, kit::SwitcherPlace::Foot { width });
+    }
+
     /// The switcher with several sources live: each source with its own
     /// state, All sources, Add and Manage, then going offline or online for
     /// every server at once. Hovering it lists what each source is doing.
@@ -263,7 +274,7 @@ impl OndApp {
         let switcher = kit::SourceSwitcher {
             sources: &sources,
             scope: &self.session.scope,
-            look: kit::SwitcherLook::Line,
+            look: self.switcher_look(),
             add: !self.prefs.managed("sources"),
             manage: true,
             toggles: true,
@@ -546,21 +557,7 @@ impl ViewCtx<'_> {
             if resp.clicked() {
                 self.actions.push(Action::Go(Route::Playlist { id: p.id.clone(), name: p.name.clone() }));
             }
-            resp.context_menu(|ui| {
-                let kept = self.downloads.snap.pin(&offline::Pin::Playlist(p.id.clone())).is_some();
-                super::browse::collection_menu(
-                    ui,
-                    &super::browse::Collection::Playlist(p.id.clone()),
-                    true,
-                    self.session.caps().downloads.then_some(kept),
-                    None,
-                    self.actions,
-                );
-                if mine {
-                    ui.separator();
-                    self.playlist_edit_items(ui, &p.id, &p.name);
-                }
-            });
+            resp.context_menu(|ui| self.playlist_menu(ui, p));
         }
     }
 }

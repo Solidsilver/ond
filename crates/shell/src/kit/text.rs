@@ -169,6 +169,25 @@ pub fn page_heading(ui: &mut Ui, title: &str, sub: Option<String>) {
     ui.add_space(10.0);
 }
 
+/// The name of what a touch page is about, over a muted `sub`, beside its
+/// picture: up to two lines in `width`, centred on the picture's `height`.
+pub fn touch_heading(ui: &mut Ui, title: &str, sub: Option<&str>, width: f32, height: f32) {
+    let t = Tokens::of(ui);
+    let mut job = egui::text::LayoutJob::simple(title.to_owned(), FontId::new(20.0, semibold()), t.text, width);
+    job.wrap.max_rows = 2;
+    let title_g = ui.painter().layout_job(job);
+    let sub = sub.map(|sub| elide(ui, sub, FontId::proportional(13.0), t.muted, width));
+    let h = title_g.size().y + sub.as_ref().map_or(0.0, |s| s.size().y + 4.0);
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, height.max(h)), Sense::hover());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, title));
+    let top = rect.center().y - h / 2.0;
+    let under = top + title_g.size().y + 4.0;
+    ui.painter().galley(egui::pos2(rect.left(), top), title_g, t.text);
+    if let Some(sub) = sub {
+        ui.painter().galley(egui::pos2(rect.left(), under), sub, t.muted);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

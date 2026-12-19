@@ -10,7 +10,7 @@ use crate::theme::{Tokens, semibold};
 use crate::widgets::{primary, secondary};
 use egui::{FontId, Key, Modifiers, vec2};
 use library::Track;
-use shell::kit::{DIALOG_W, ShortcutGroup, ask, confirm, shortcuts_sheet};
+use shell::kit::{DIALOG_W, ShortcutGroup, ask_in, confirm_in, shortcuts_sheet};
 
 pub enum Overlay {
     SignOutSource {
@@ -83,10 +83,12 @@ impl OndApp {
         let mut done: Option<Option<Action>> = None;
         let modal = egui::Modal::new(id).frame(frame).show(ctx, |ui| {
             let t = Tokens::of(ui);
+            let width = dialog_w(ctx);
             match overlay {
                 Overlay::SignOutSource { account } => {
-                    if let Some(yes) = confirm(
+                    if let Some(yes) = confirm_in(
                         ui,
+                        width,
                         "Sign out of this source?",
                         "Ond forgets its saved password. Its library and queue entries stay on this computer.",
                         "Sign out",
@@ -95,7 +97,7 @@ impl OndApp {
                     }
                 }
                 Overlay::MixedPlaylist => {
-                    if let Some(yes) = ask(ui, "Make an Ond playlist instead?", &mixed_body, "Make Ond playlist") {
+                    if let Some(yes) = ask_in(ui, width, "Make an Ond playlist instead?", &mixed_body, "Make Ond playlist") {
                         done = Some(Some(Action::PlaylistEdit(PlaylistAction::AcceptMixed(yes))));
                     }
                 }
@@ -122,7 +124,7 @@ impl OndApp {
                     }
                 }
                 Overlay::KeepAdded { tracks, source, action, added } => {
-                    ui.set_width(DIALOG_W);
+                    ui.set_width(dialog_w(ui.ctx()));
                     let what = if *added == 1 { "the track you added".to_owned() } else { format!("the {added} tracks you added") };
                     ui.label(egui::RichText::new("Keep what you added?").font(FontId::new(15.0, semibold())).color(t.text));
                     ui.add_space(6.0);
@@ -137,11 +139,11 @@ impl OndApp {
                     let mut answer = None;
                     ui.horizontal(|ui| {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if primary(ui, None, "Keep").clicked() || enter {
+                            if answer_primary(ui, "Keep").clicked() || enter {
                                 answer = Some(true);
                             }
                             ui.add_space(4.0);
-                            if secondary(ui, "Clear").clicked() {
+                            if answer_secondary(ui, "Clear").clicked() {
                                 answer = Some(false);
                             }
                         });
@@ -153,13 +155,13 @@ impl OndApp {
                 Overlay::SignOut { host, .. } => {
                     let title = if host.is_empty() { "Sign out?".to_owned() } else { format!("Sign out of {host}?") };
                     let body = "Playback stops and the queue clears. Ond forgets the password. Downloads stay on this computer.";
-                    if let Some(yes) = confirm(ui, &title, body, "Sign out") {
+                    if let Some(yes) = confirm_in(ui, width, &title, body, "Sign out") {
                         done = Some(yes.then_some(Action::SignOut));
                     }
                 }
                 Overlay::RemoveSource { id, name } => {
                     let body = "Ond forgets its library on this computer. Your music files are kept, untouched.";
-                    if let Some(yes) = confirm(ui, &format!("Remove “{name}”?"), body, "Remove") {
+                    if let Some(yes) = confirm_in(ui, width, &format!("Remove “{name}”?"), body, "Remove") {
                         done = Some(yes.then(|| super::SourceAction::Remove(*id).into()));
                     }
                 }
@@ -169,7 +171,7 @@ impl OndApp {
                     } else {
                         "This deletes the playlist. The songs stay in your library."
                     };
-                    if let Some(yes) = confirm(ui, &format!("Delete “{name}”?"), body, "Delete") {
+                    if let Some(yes) = confirm_in(ui, width, &format!("Delete “{name}”?"), body, "Delete") {
                         done = Some(yes.then(|| Action::PlaylistEdit(PlaylistAction::Delete { id: id.clone() })));
                     }
                 }
@@ -194,18 +196,33 @@ impl OndApp {
     }
 }
 
+/// A dialog's width: the kit's, or what a phone has room for.
+fn dialog_w(ctx: &egui::Context) -> f32 {
+    if shell::kit::touch(ctx) { DIALOG_W.min(ctx.content_rect().width() - 72.0) } else { DIALOG_W }
+}
+
+/// A dialog's filled answer, and the one beside it: a thumb's height on touch.
+fn answer_primary(ui: &mut egui::Ui, label: &str) -> egui::Response {
+    if shell::kit::touch(ui.ctx()) { shell::kit::primary_sized(ui, None, label, vec2(0.0, shell::kit::TOUCH_TARGET)) } else { primary(ui, None, label) }
+}
+
+fn answer_secondary(ui: &mut egui::Ui, label: &str) -> egui::Response {
+    if shell::kit::touch(ui.ctx()) { shell::kit::secondary_sized(ui, label, vec2(0.0, shell::kit::TOUCH_TARGET)) } else { secondary(ui, label) }
+}
+
 /// Title, a name field (focused, ⏎ submits) and Cancel / `verb`.
 /// `Some(true)` submits, `Some(false)` cancels.
 fn name_dialog(ui: &mut egui::Ui, title: &str, sub: &str, name: &mut String, verb: &str) -> Option<bool> {
     let t = Tokens::of(ui);
-    ui.set_width(DIALOG_W);
+    ui.set_width(dialog_w(ui.ctx()));
     ui.label(egui::RichText::new(title).font(FontId::new(15.0, semibold())).color(t.text));
     if !sub.is_empty() {
         ui.add_space(2.0);
         ui.label(egui::RichText::new(sub).size(12.0).color(t.muted));
     }
     ui.add_space(14.0);
-    let field = ui.add(egui::TextEdit::singleline(name).hint_text("Playlist name").desired_width(DIALOG_W).margin(vec2(10.0, 7.0)).background_color(t.field));
+    let field =
+        ui.add(egui::TextEdit::singleline(name).hint_text("Playlist name").desired_width(dialog_w(ui.ctx())).margin(vec2(10.0, 7.0)).background_color(t.field));
     // Focus once; after that the user may tab away.
     if !ui.data(|d| d.get_temp::<bool>(name_focused_id()).unwrap_or(false)) {
         field.request_focus();
@@ -216,11 +233,11 @@ fn name_dialog(ui: &mut egui::Ui, title: &str, sub: &str, name: &mut String, ver
     let mut out = None;
     ui.horizontal(|ui| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if primary(ui, None, verb).clicked() || enter {
+            if answer_primary(ui, verb).clicked() || enter {
                 out = Some(true);
             }
             ui.add_space(4.0);
-            if secondary(ui, "Cancel").clicked() {
+            if answer_secondary(ui, "Cancel").clicked() {
                 out = Some(false);
             }
         });

@@ -88,7 +88,8 @@ impl ViewCtx<'_> {
                 s.pulse.gamma_multiply(alpha),
             );
         }
-        if grabbed && seekable {
+        // Nothing hovers it on a touch screen: the knob says it can be moved.
+        if (grabbed || shell::kit::touch(ui.ctx())) && seekable {
             painter.circle_filled(pos2(x, line.center().y), s.knob_r, s.knob);
         }
         // A screen reader hears where it is, in seconds, out of how long

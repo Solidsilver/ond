@@ -97,6 +97,15 @@ Try at least one GNOME and one KDE Plasma session, Wayland and X11 if you can.
 - [ ] Mini mode: undecorated window can be dragged, resized and closed (Alt+F4); on Wayland check resizing in particular.
 - [ ] Settings → Offline → Move opens the desktop's folder dialog; "Show in File Manager" opens the folder.
 
+## Ond on a Linux phone
+
+- [ ] On Phosh, open Ond: it fills the screen at its own scale, with tabs along the foot and no close button. With a saved Player or Mini window mode, it opens on the compact Player, and closing that shows the tabs.
+- [ ] Scroll Albums, Songs and the queue with a finger: nothing plays or moves in the queue. A tap on a song plays it; its … button and a long press open the same menu.
+- [ ] Open the Player from the strip, then close it each way: the chevron, a pull down on the artwork, Escape on a keyboard. Switch between Playing, Queue and Lyrics, and drag the seek bar.
+- [ ] Turn the phone on its side with a song playing: the tabs and the strip share one bar, and the Player keeps open with the cover beside the controls.
+- [ ] Open Search, the Songs filter and New playlist with the on-screen keyboard: the field stays in view. Sign in with it, too.
+- [ ] On a Linux desktop, drag the window small: below 640 wide or 420 tall the compact layout takes over, and back above it the desktop's returns. A floating window keeps its buttons clear of the gear.
+
 ## Windows
 CI builds and runs the tests; nothing below has been tried on real Windows yet.
 - [ ] `Ond.exe` has the icon in Explorer and the taskbar; no console window opens.

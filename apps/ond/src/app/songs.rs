@@ -5,7 +5,7 @@
 //! album from that track, ⌥⏎ plays next, ⇧⏎ adds, right-click has the rest.
 
 use super::table::{Head, Width};
-use super::track_row::{TrackRow, col, length, title_font};
+use super::track_row::{Lead, TrackRow, col, length, title_font};
 use super::view_ctx::ViewCtx;
 use super::virtual_list::VirtualList;
 use super::{Action, Focus, QueueAction};
@@ -41,6 +41,20 @@ pub enum Column {
     Album,
     Time,
     Format,
+}
+
+impl Column {
+    const ALL: [Column; 5] = [Column::Title, Column::Artist, Column::Album, Column::Time, Column::Format];
+
+    fn label(self) -> &'static str {
+        match self {
+            Column::Title => "Title",
+            Column::Artist => "Artist",
+            Column::Album => "Album",
+            Column::Time => "Time",
+            Column::Format => "Format",
+        }
+    }
 }
 
 #[derive(Default)]
@@ -170,37 +184,44 @@ impl ViewCtx<'_> {
         let filtering = !self.ui.songs.filter.trim().is_empty();
         let count = if filtering { format!("{} of {n}", order.len()) } else { n.to_string() };
         let mut play_action = None;
+        let touch = shell::kit::touch(ui.ctx());
         let head_w = ui.available_width().min(TABLE_MAX_W);
-        ui.allocate_ui_with_layout(vec2(head_w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-            ui.set_max_width(head_w);
-            ui.horizontal(|ui| {
-                shell::kit::page_heading(ui, "Songs", Some(count));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.add_enabled_ui(!order.is_empty(), |ui| {
-                        if crate::widgets::secondary(ui, "Shuffle").clicked() {
-                            play_action = Some(QueueAction::Shuffle);
+        if touch {
+            play_action = self.touch_songs_bar(ui, !order.is_empty());
+        }
+        if !touch {
+            ui.allocate_ui_with_layout(vec2(head_w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.set_max_width(head_w);
+                ui.horizontal(|ui| {
+                    shell::kit::page_heading(ui, "Songs", Some(count));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add_enabled_ui(!order.is_empty(), |ui| {
+                            if crate::widgets::secondary(ui, "Shuffle").clicked() {
+                                play_action = Some(QueueAction::Shuffle);
+                            }
+                            ui.add_space(4.0);
+                            if crate::widgets::primary(ui, Some(Icon::Play), "Play").clicked() {
+                                play_action = Some(QueueAction::Play { start: 0 });
+                            }
+                        });
+                        ui.add_space(10.0);
+                        if !self.ui.songs.filter.is_empty()
+                            && icons::sized_button(ui, Icon::Close, "Clear filter", vec2(24.0, 24.0), 10.0, Some(t.muted)).clicked()
+                        {
+                            self.ui.songs.filter.clear();
                         }
-                        ui.add_space(4.0);
-                        if crate::widgets::primary(ui, Some(Icon::Play), "Play").clicked() {
-                            play_action = Some(QueueAction::Play { start: 0 });
-                        }
+                        let resp = ui.add(
+                            egui::TextEdit::singleline(&mut self.ui.songs.filter)
+                                .hint_text("Filter songs…")
+                                .desired_width(FILTER_W)
+                                .margin(vec2(8.0, 5.0))
+                                .background_color(t.field),
+                        );
+                        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Filter songs"));
                     });
-                    ui.add_space(10.0);
-                    if !self.ui.songs.filter.is_empty() && icons::sized_button(ui, Icon::Close, "Clear filter", vec2(24.0, 24.0), 10.0, Some(t.muted)).clicked()
-                    {
-                        self.ui.songs.filter.clear();
-                    }
-                    let resp = ui.add(
-                        egui::TextEdit::singleline(&mut self.ui.songs.filter)
-                            .hint_text("Filter songs…")
-                            .desired_width(FILTER_W)
-                            .margin(vec2(8.0, 5.0))
-                            .background_color(t.field),
-                    );
-                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Filter songs"));
                 });
             });
-        });
+        }
         ui.add_space(4.0);
         if let Some(action) = play_action {
             let tracks: Vec<Track> = order.iter().map(|&i| self.data.tracks.all[i].clone()).collect();
@@ -212,6 +233,9 @@ impl ViewCtx<'_> {
             return;
         }
         let marks = self.songs_marks(&order);
+        if touch {
+            return self.touch_songs(ui, &order, marks.as_deref());
+        }
         self.songs_keys(ui, &order);
 
         // Header, over the columns (clear of the alphabet rail).
@@ -310,14 +334,92 @@ impl ViewCtx<'_> {
             self.ui.songs.selected = Some(i);
             self.ui.focus = Focus::Main;
         }
-        row.resp.context_menu(|ui| {
-            let source = self.album_source(&tr.album_id);
-            if ui.button("Play").clicked() {
-                self.play_from_album(tr, QueueAction::Play { start: 0 });
+        shell::kit::context_menu(&row.resp, |ui| self.songs_menu(ui, tr));
+    }
+
+    fn songs_menu(&mut self, ui: &mut Ui, tr: &Track) {
+        let source = self.album_source(&tr.album_id);
+        if ui.button("Play").clicked() {
+            self.play_from_album(tr, QueueAction::Play { start: 0 });
+        }
+        self.track_menu(ui, tr, &source);
+        if ui.button("Go to album").clicked() {
+            self.actions.push(Action::Go(crate::nav::Route::Album(tr.album_id.clone())));
+        }
+    }
+
+    /// The compact layout's controls over the list: the filter, then Play,
+    /// Shuffle and what it's sorted by. Returns which of the two was pressed.
+    fn touch_songs_bar(&mut self, ui: &mut Ui, any: bool) -> Option<QueueAction> {
+        const H: f32 = shell::kit::TOUCH_TARGET;
+        let t = Tokens::of(ui);
+        let wide = self.ui.phone.frame.wide;
+        let full = ui.available_width();
+        let field_w = if wide { (full - 352.0).max(160.0) } else { full };
+        let mut picked = None;
+        let field = |this: &mut Self, ui: &mut Ui| {
+            let (rect, _) = ui.allocate_exact_size(vec2(field_w, H), Sense::hover());
+            ui.painter().rect_filled(rect, 10.0, t.field);
+            icons::paint(ui.painter(), Rect::from_center_size(pos2(rect.left() + 18.0, rect.center().y), vec2(14.0, 14.0)), Icon::Search, t.muted);
+            let clear = !this.ui.songs.filter.is_empty();
+            let inner = Rect::from_min_max(pos2(rect.left() + 34.0, rect.top()), pos2(rect.right() - if clear { H } else { 8.0 }, rect.bottom()));
+            let edit = egui::TextEdit::singleline(&mut this.ui.songs.filter)
+                .hint_text("Filter songs")
+                .font(FontId::proportional(15.0))
+                .frame(egui::Frame::NONE)
+                .align(egui::Align2::LEFT_CENTER)
+                .margin(vec2(0.0, 0.0));
+            let resp = ui.put(inner, edit);
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Filter songs"));
+            if clear {
+                let at = Rect::from_min_max(pos2(rect.right() - H, rect.top()), rect.max);
+                let pressed = ui.scope_builder(egui::UiBuilder::new().id_salt("clear-filter").max_rect(at), |ui| {
+                    icons::sized_button(ui, Icon::Close, "Clear filter", vec2(H, H), 11.0, Some(t.muted)).clicked()
+                });
+                if pressed.inner {
+                    this.ui.songs.filter.clear();
+                }
             }
-            self.track_menu(ui, tr, &source);
-            if ui.button("Go to album").clicked() {
-                self.actions.push(Action::Go(crate::nav::Route::Album(tr.album_id.clone())));
+        };
+        let mut buttons = |this: &mut Self, ui: &mut Ui| {
+            ui.add_enabled_ui(any, |ui| picked = super::browse::play_shuffle(ui));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                super::browse::sort_menu(ui, &Column::ALL, &mut this.ui.songs.sort, Column::label);
+            });
+        };
+        ui.horizontal(|ui| {
+            if wide {
+                field(self, ui);
+                ui.add_space(12.0);
+                buttons(self, ui);
+            } else {
+                field(self, ui);
+            }
+        });
+        if !wide {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| buttons(self, ui));
+        }
+        picked
+    }
+
+    fn touch_songs(&mut self, ui: &mut Ui, order: &[usize], marks: Option<&super::alpha::Marks>) {
+        let (data, player) = (self.data, self.player);
+        let tracks = &data.tracks.all;
+        let current = player.queue.current.as_ref().map(|c| &c.key);
+        let mixed = self.mixed_sources();
+        VirtualList::table("songs", marks, shell::kit::TOUCH_ROW_H, order.len()).show(ui, |ui, range| {
+            for i in range {
+                let tr = &tracks[order[i]];
+                let playing = current.is_some_and(|key| crate::source::matches_track(key, self.session.account(), &tr.id));
+                let dots = if mixed { self.track_sources(&tr.id).iter().map(|m| m.color).collect() } else { Vec::new() };
+                let row = self.touch_song(ui, tr, Lead::Cover, playing, &dots);
+                let more = shell::kit::row_more(ui, row.rect, &tr.id, &format!("More for {}", tr.title));
+                shell::kit::menu(&more, |ui| self.songs_menu(ui, tr));
+                shell::kit::context_menu(&row.resp, |ui| self.songs_menu(ui, tr));
+                if row.resp.clicked() {
+                    self.play_from_album(tr, QueueAction::Play { start: 0 });
+                }
             }
         });
     }

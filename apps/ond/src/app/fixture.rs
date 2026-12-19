@@ -477,6 +477,7 @@ pub(super) fn reset(h: &mut Harness<'_, Option<OndApp>>, size: Vec2, route: Rout
         s.muted = false;
     });
     app.ui.queue_sheet = false;
+    app.ui.phone = Default::default();
     app.analysis.runner.clear();
     app.ui.queue_ui = QueueUi::default();
     app.ui.np_details = false;
@@ -523,6 +524,16 @@ pub(super) fn reset(h: &mut Harness<'_, Option<OndApp>>, size: Vec2, route: Rout
     h.ctx.data_mut(|d| d.remove::<crate::visuals::colors::Tints>(crate::visuals::colors::id()));
     // Settle layout (measured header heights etc.) before anything is hovered.
     h.run_steps(3);
+}
+
+/// Draws `body` over the whole window, without the margin a harness puts
+/// round its `Ui`: a phone's layout is judged to the edge.
+pub(super) fn whole_window(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui)) {
+    let rect = ui.ctx().content_rect();
+    ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+        ui.set_clip_rect(rect);
+        body(ui);
+    });
 }
 
 /// Colors adapt to the album art.

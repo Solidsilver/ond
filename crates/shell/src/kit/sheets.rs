@@ -40,20 +40,30 @@ pub const DIALOG_W: f32 = 340.0;
 /// the red `verb`, which ⏎ answers too. `Some(true)` for `verb`,
 /// `Some(false)` for Cancel.
 pub fn confirm(ui: &mut Ui, title: &str, body: &str, verb: &str) -> Option<bool> {
-    question(ui, title, body, verb, true)
+    confirm_in(ui, DIALOG_W, title, body, verb)
+}
+
+/// [`confirm`] in a dialog `width` wide, for a window narrower than [`DIALOG_W`].
+pub fn confirm_in(ui: &mut Ui, width: f32, title: &str, body: &str, verb: &str) -> Option<bool> {
+    question(ui, width, title, body, verb, true)
 }
 
 /// An offer in a sheet: as [`confirm`], but `verb` is the filled
 /// [`primary`](super::primary), for a question whose yes loses nothing
 /// (making a copy, carrying on).
 pub fn ask(ui: &mut Ui, title: &str, body: &str, verb: &str) -> Option<bool> {
-    question(ui, title, body, verb, false)
+    ask_in(ui, DIALOG_W, title, body, verb)
+}
+
+/// [`ask`] in a dialog `width` wide, as [`confirm_in`].
+pub fn ask_in(ui: &mut Ui, width: f32, title: &str, body: &str, verb: &str) -> Option<bool> {
+    question(ui, width, title, body, verb, false)
 }
 
 /// [`confirm`] and [`ask`]: the verb in red when it can't be undone.
-fn question(ui: &mut Ui, title: &str, body: &str, verb: &str, danger: bool) -> Option<bool> {
+fn question(ui: &mut Ui, width: f32, title: &str, body: &str, verb: &str, danger: bool) -> Option<bool> {
     let t = Tokens::of(ui);
-    ui.set_width(DIALOG_W);
+    ui.set_width(width);
     ui.label(egui::RichText::new(title).font(FontId::new(15.0, semibold())).color(t.text));
     ui.add_space(6.0);
     ui.add(egui::Label::new(egui::RichText::new(body).size(12.0).color(t.muted)).wrap());

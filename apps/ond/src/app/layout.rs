@@ -2,6 +2,7 @@
 //! (the user drags their inner edges), and which of them fit at a given
 //! window width. The content between them always keeps room to breathe.
 
+use super::phone::{BAR_H, PAGE_TOP};
 use crate::theme::Tokens;
 use egui::{CursorIcon, Id, Rect, Sense, Stroke, Ui, pos2};
 
@@ -107,13 +108,34 @@ pub const GUTTER: f32 = 20.0;
 /// scroll area inside `.content_margin(gutter())` so its content stays put.
 pub fn into_gutter<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     let mut rect = ui.available_rect_before_wrap();
-    rect.max.x += GUTTER;
+    rect.max.x += gutter_w(ui);
+    if shell::kit::touch(ui.ctx()) && starts_at(rect.top(), PAGE_TOP) {
+        rect.min.y -= f32::from(PAGE_TOP);
+    }
     ui.scope_builder(egui::UiBuilder::new().max_rect(rect), add).inner
 }
 
-/// A scroll area's content margin that keeps its content out of [`GUTTER`].
-pub fn gutter() -> egui::Margin {
-    egui::Margin { right: GUTTER as i8, ..Default::default() }
+/// Draws `add` in `rect` without growing `ui` by it, for a touch target that
+/// reaches past the content's edge so its glyph lines up with it.
+pub fn hang(ui: &mut Ui, salt: &str, rect: egui::Rect, add: impl FnOnce(&mut Ui)) {
+    let layout = egui::Layout::left_to_right(egui::Align::Center);
+    add(&mut ui.new_child(egui::UiBuilder::new().id_salt(salt).max_rect(rect).layout(layout)));
+}
+
+/// [`GUTTER`], or as much of it as the compact layout's margins have.
+pub fn gutter_w(ui: &Ui) -> f32 {
+    if shell::kit::touch(ui.ctx()) { f32::from(shell::phone::MARGIN_X) } else { GUTTER }
+}
+
+/// A scroll area's content margin that keeps its content out of the gutter.
+pub fn gutter(ui: &Ui) -> egui::Margin {
+    let top = if shell::kit::touch(ui.ctx()) && starts_at(ui.cursor().top(), 0) { PAGE_TOP } else { 0 };
+    egui::Margin { right: gutter_w(ui) as i8, top, ..Default::default() }
+}
+
+/// Whether `y` is `below` under the compact layout's bar: the top of a page.
+fn starts_at(y: f32, below: i8) -> bool {
+    (y - BAR_H - f32::from(below)).abs() < 1.0
 }
 
 #[cfg(test)]

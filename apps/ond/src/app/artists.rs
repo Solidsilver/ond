@@ -3,9 +3,9 @@
 //! how many albums, or by when they started. The photos are the server's
 //! (Settings › Appearance › Lists can turn them off).
 
-use super::browse::{Collection, GAP_X, GAP_Y, LABEL_H, collection_menu, grid_metrics, heading_bar};
+use super::browse::{Collection, GAP_Y, LABEL_H, collection_menu, grid_gap, grid_metrics, heading_bar};
 use super::table::{Head, Width};
-use super::track_row::{TrackRow, col};
+use super::track_row::{TOUCH_SUB, TOUCH_TEXT_X, TOUCH_TITLE, TrackRow, col};
 use super::view_ctx::ViewCtx;
 use super::virtual_list::{VirtualList, near};
 use super::{Action, ArtistSort, PrefsAction, QueueAction};
@@ -40,7 +40,8 @@ impl ViewCtx<'_> {
         let artists = Arc::clone(&index.artists);
         let mut view = self.ui.prefs.artist_view;
         // The list's column headers sort too, so the pill shows only over the grid.
-        let sort = (view == ViewMode::Grid).then_some((&ArtistSort::ALL[..], &mut self.ui.artist_sort));
+        let touch = shell::kit::touch(ui.ctx());
+        let sort = (view == ViewMode::Grid || touch).then_some((&ArtistSort::ALL[..], &mut self.ui.artist_sort));
         if heading_bar(ui, "Artists", Some(artists.len().to_string()), Some(&mut view), sort, |s| s.label().into()) {
             self.ui.artist_desc = false;
         }
@@ -52,6 +53,7 @@ impl ViewCtx<'_> {
         let marks = self.artist_marks(&artists, &order);
         match view {
             ViewMode::Grid => self.artist_grid(ui, &artists, &order, marks),
+            ViewMode::List if touch => self.touch_artists(ui, &artists, &order, marks.as_deref()),
             ViewMode::List => self.artist_table(ui, &artists, &order, marks),
         }
     }
@@ -75,15 +77,15 @@ impl ViewCtx<'_> {
     fn artist_grid(&mut self, ui: &mut Ui, artists: &[ArtistEntry], order: &[usize], marks: Option<Arc<super::alpha::Marks>>) {
         let t = Tokens::of(ui);
         let photos = self.ui.prefs.artist_photos;
-        let margin = super::virtual_list::margin(marks.is_some());
-        let (cols, tile) = grid_metrics(ui.available_width() - f32::from(margin.right) + super::layout::GUTTER);
+        let margin = super::virtual_list::margin(ui, marks.is_some());
+        let (cols, tile) = grid_metrics(ui, ui.available_width() - f32::from(margin.right) + super::layout::gutter_w(ui));
         let rows = order.len().div_ceil(cols);
         let row_h = tile + LABEL_H + GAP_Y;
         VirtualList::grid("artists-grid", marks.as_deref(), row_h, rows, cols).show(ui, |ui, range| {
             let row_ids = |row: usize| &order[row * cols..((row + 1) * cols).min(order.len())];
             for row in range.clone() {
                 ui.horizontal_top(|ui| {
-                    ui.spacing_mut().item_spacing.x = GAP_X;
+                    ui.spacing_mut().item_spacing.x = grid_gap(ui);
                     for &i in row_ids(row) {
                         self.artist_tile(ui, &t, &artists[i], tile);
                     }
@@ -118,7 +120,7 @@ impl ViewCtx<'_> {
             let at = photo.center() + vec2(-1.0, 1.0) * (tile / 2.0 * std::f32::consts::FRAC_1_SQRT_2);
             let shuffle = Rect::from_center_size(at, vec2(32.0, 32.0));
             let id = ui.scope_id().with(("artist-shuffle", a.id.as_ref().unwrap_or(&a.name)));
-            if crate::widgets::tile_button(ui, t, shuffle, id, resp.hovered(), Icon::Shuffle, "Shuffle artist") {
+            if !shell::kit::touch(ui.ctx()) && crate::widgets::tile_button(ui, t, shuffle, id, resp.hovered(), Icon::Shuffle, "Shuffle artist") {
                 self.actions.push(Action::Artist(a.name.clone(), a.id.clone(), QueueAction::Shuffle));
                 return;
             }
@@ -127,7 +129,7 @@ impl ViewCtx<'_> {
         if resp.clicked() {
             self.open_artist(a);
         }
-        resp.context_menu(|ui| collection_menu(ui, &Collection::Artist(a.name.clone(), a.id.clone()), true, None, None, self.actions));
+        shell::kit::context_menu(&resp, |ui| collection_menu(ui, &Collection::Artist(a.name.clone(), a.id.clone()), true, None, None, self.actions));
     }
 
     /// The table: name (with the photo), genre, albums and years.
@@ -156,6 +158,47 @@ impl ViewCtx<'_> {
         });
     }
 
+    /// The list for touch: the photo, the name over the albums and years,
+    /// and the menu.
+    fn touch_artists(&mut self, ui: &mut Ui, artists: &[ArtistEntry], order: &[usize], marks: Option<&super::alpha::Marks>) {
+        VirtualList::table("artists", marks, shell::kit::TOUCH_ROW_H, order.len()).show(ui, |ui, range| {
+            for &i in &order[range] {
+                let a = &artists[i];
+                let sub = albums_and_years(a);
+                let row = self.touch_artist(ui, &a.name, &sub, a.cover.as_deref(), &a.album_covers);
+                let menu =
+                    |ui: &mut Ui, actions: &mut Vec<Action>| collection_menu(ui, &Collection::Artist(a.name.clone(), a.id.clone()), true, None, None, actions);
+                let more = shell::kit::row_more(ui, row.rect, i, &format!("More for {}", a.name));
+                shell::kit::menu(&more, |ui| menu(ui, self.actions));
+                shell::kit::context_menu(&row.resp, |ui| menu(ui, self.actions));
+                if row.resp.clicked() {
+                    self.open_artist(a);
+                }
+            }
+        });
+    }
+
+    /// An artist in a touch list, with their photo when those are on.
+    pub(super) fn touch_artist(&mut self, ui: &mut Ui, name: &str, sub: &str, cover: Option<&str>, albums: &[String]) -> TrackRow {
+        let row = TrackRow::touch(ui);
+        if ui.is_rect_visible(row.rect) {
+            let t = Tokens::of(ui);
+            let mut x = row.rect.left();
+            if self.ui.prefs.artist_photos {
+                avatar(self.art, ui, row.picture(), cover.as_slice(), name, albums);
+                x += TOUCH_TEXT_X;
+            }
+            let w = row.touch_end() - x;
+            if sub.is_empty() {
+                row.line(ui, x, w, name, FontId::proportional(TOUCH_TITLE), t.text);
+            } else {
+                row.two_lines(ui, x, w, (name, FontId::proportional(TOUCH_TITLE), t.text), (sub, FontId::proportional(TOUCH_SUB), t.muted));
+            }
+        }
+        row.describe(false, || name.to_owned());
+        row
+    }
+
     fn artist_row(&mut self, ui: &mut Ui, t: &Tokens, a: &ArtistEntry, photos: bool) {
         let row = TrackRow::new(ui, ROW_H, Sense::click());
         if ui.is_rect_visible(row.rect) {
@@ -179,7 +222,7 @@ impl ViewCtx<'_> {
         if row.resp.clicked() {
             self.open_artist(a);
         }
-        row.resp.context_menu(|ui| collection_menu(ui, &Collection::Artist(a.name.clone(), a.id.clone()), true, None, None, self.actions));
+        shell::kit::context_menu(&row.resp, |ui| collection_menu(ui, &Collection::Artist(a.name.clone(), a.id.clone()), true, None, None, self.actions));
     }
 
     /// Goes to the artist's page. One known only by name (no artists from
