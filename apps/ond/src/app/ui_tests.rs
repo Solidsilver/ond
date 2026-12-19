@@ -538,8 +538,6 @@ fn window(dir: &Path, size: Vec2, draw: fn(&mut egui::Ui, &mut OndApp)) -> Harne
     h
 }
 
-/// Holding the alphabet rail's last letter takes the album grid to the end,
-/// and its first back to the start.
 #[test]
 fn the_output_menu_names_the_sound_servers_output_when_no_card_is_listed() {
     let dir = tempfile::tempdir().unwrap();
@@ -558,6 +556,8 @@ fn the_output_menu_names_the_sound_servers_output_when_no_card_is_listed() {
     h.get_by_label_contains("Output: Technics EAH-AZ100");
 }
 
+/// Holding the alphabet rail's last letter takes the album grid to the end,
+/// and its first back to the start.
 #[test]
 fn the_alphabet_rail_jumps_the_grid() {
     let dir = tempfile::tempdir().unwrap();
