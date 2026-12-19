@@ -2,7 +2,8 @@
 //! [`setting`]s, or [`row_with`] and its [`Head`] ([`row_sized`] for a
 //! control taller than a button), hairlines between them, [`managed`] to
 //! lock one, and [`switch_setting`], a row a touch screen flips whole); the facts a panel lists, a [`kv_section`] of
-//! [`kv_row`]s (or [`kv_text`]); a list row's [`row_fill`]; and the
+//! [`kv_row`]s (or [`kv_text`]); a list row's [`row_fill`], and a touch
+//! list row's [`row_more`]; and the
 //! [`sidebar_row`] a place in a sidebar is (or [`sidebar_row_logo`], led by
 //! a server's logo).
 
@@ -102,6 +103,22 @@ pub fn row_sized<R>(ui: &mut Ui, head: Head<'_>, control_h: f32, control: impl F
 
 /// The least a target on a touch screen is, on either side.
 pub const TOUCH_TARGET: f32 = 44.0;
+/// A list row made for touch: a picture beside two lines.
+pub const TOUCH_ROW_H: f32 = 56.0;
+
+/// The More button at the right end of a touch list's `row`, named `label`:
+/// its target is a thumb's width inside the row, and its glyph sits at the
+/// row's end, in line with the rest of the page's right edge. `salt` keeps
+/// it apart from the other rows'.
+pub fn row_more(ui: &Ui, row: Rect, salt: impl std::hash::Hash + std::fmt::Debug, label: &str) -> Response {
+    let t = Tokens::of(ui);
+    let hit = Rect::from_min_max(pos2(row.right() - TOUCH_TARGET, row.top()), row.max);
+    let resp = ui.interact(hit, ui.scope_id().with(("row-more", salt)), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    let ink = if resp.is_pointer_button_down_on() || egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp)) { t.text } else { t.muted };
+    crate::icons::paint(ui.painter(), Rect::from_center_size(pos2(row.right() - 9.0, row.center().y), vec2(16.0, 16.0)), crate::icons::Icon::More, ink);
+    resp
+}
 
 /// A [`setting`] that is a switch, for a touch screen: the whole row is the
 /// switch, a tap anywhere on it flips it, and it lights while pressed. The
