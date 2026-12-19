@@ -10,3 +10,4 @@ Categories=AudioVideo;Audio;Player;
 Keywords=music;navidrome;subsonic;player;
 StartupWMClass=dev.solidsilver.ond
 SingleMainWindow=true
+X-Purism-FormFactor=Workstation;Mobile;
