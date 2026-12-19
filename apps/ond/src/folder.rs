@@ -20,6 +20,43 @@ pub fn pick(message: &str, start: &Path, done: impl FnOnce(Option<PathBuf>) + Se
     done(modal(message, start));
 }
 
+/// The folder itself, for one that will only be read. In a Flatpak the file
+/// chooser asks for write access too, so a folder the sandbox shows read-only
+/// (`~/Music`) comes back as a document under `/run/user/<uid>/doc`: slower,
+/// and silent when its files change, so it couldn't be watched. The document
+/// names the real folder, which is used if it's there to read.
+pub fn readable(chosen: PathBuf) -> PathBuf {
+    #[cfg(target_os = "linux")]
+    if let Some(real) = host_path(&chosen).filter(|real| same_listing(real, &chosen)) {
+        return real;
+    }
+    chosen
+}
+
+/// Where the document portal says a document really is.
+#[cfg(target_os = "linux")]
+fn host_path(document: &Path) -> Option<PathBuf> {
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    let path = std::ffi::CString::new(document.as_os_str().as_bytes()).ok()?;
+    let mut value = vec![0u8; libc::PATH_MAX as usize];
+    // SAFETY: both names are NUL-terminated, and the value is written within
+    // the buffer whose length is passed.
+    let len = unsafe { libc::getxattr(path.as_ptr(), c"user.document-portal.host-path".as_ptr(), value.as_mut_ptr().cast(), value.len()) };
+    value.truncate(usize::try_from(len).ok()?);
+    if value.last() == Some(&0) {
+        value.pop();
+    }
+    Some(PathBuf::from(std::ffi::OsString::from_vec(value))).filter(|p| p.is_absolute())
+}
+
+/// Whether `a` and `b` hold the same names. The sandbox may have another
+/// folder of its own at the host's path (`/usr`, `/tmp`), or none.
+#[cfg(any(target_os = "linux", test))]
+fn same_listing(a: &Path, b: &Path) -> bool {
+    let names = |dir: &Path| -> std::io::Result<std::collections::BTreeSet<_>> { std::fs::read_dir(dir)?.map(|e| Ok(e?.file_name())).collect() };
+    matches!((names(a), names(b)), (Ok(a), Ok(b)) if a == b)
+}
+
 #[cfg(target_os = "macos")]
 fn modal(message: &str, start: &Path) -> Option<PathBuf> {
     use objc2::MainThreadMarker;
@@ -113,4 +150,51 @@ pub fn reveal(dir: &Path) -> std::io::Result<()> {
         "xdg-open"
     };
     std::process::Command::new(opener).arg(dir).spawn().map(drop)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_that_is_no_document_is_used_as_chosen() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(readable(dir.path().to_owned()), dir.path());
+        let gone = dir.path().join("gone");
+        assert_eq!(readable(gone.clone()), gone);
+    }
+
+    #[test]
+    fn a_folder_stands_in_for_another_only_with_the_same_contents() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        for d in [&a, &b] {
+            std::fs::create_dir_all(d.join("Album")).unwrap();
+        }
+        assert!(same_listing(&a, &b));
+        std::fs::write(b.join("song.flac"), b"").unwrap();
+        assert!(!same_listing(&a, &b));
+        assert!(!same_listing(&a, &dir.path().join("gone")), "the sandbox doesn't have it");
+    }
+
+    /// A document as the portal shows it: the attribute names the real folder.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_document_gives_way_to_the_real_folder_when_that_can_be_read() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (music, document) = (dir.path().join("Music"), dir.path().join("doc"));
+        for d in [&music, &document] {
+            std::fs::create_dir_all(d.join("Album")).unwrap();
+        }
+        let path = std::ffi::CString::new(document.as_os_str().as_bytes()).unwrap();
+        let value = music.as_os_str().as_bytes();
+        let set = unsafe { libc::setxattr(path.as_ptr(), c"user.document-portal.host-path".as_ptr(), value.as_ptr().cast(), value.len(), 0) };
+        if set != 0 {
+            return eprintln!("skipped: no user attributes on this filesystem");
+        }
+        assert_eq!(readable(document.clone()), music);
+        std::fs::remove_dir_all(&music).unwrap();
+        assert_eq!(readable(document.clone()), document, "outside the sandbox, the document is the way in");
+    }
 }

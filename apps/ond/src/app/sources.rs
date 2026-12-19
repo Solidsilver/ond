@@ -151,7 +151,7 @@ impl OndApp {
             "Choose a folder of music",
             &start,
             Box::new(move |chosen| {
-                if let Some(path) = chosen {
+                if let Some(path) = chosen.map(crate::folder::readable) {
                     bridge.post(Msg::FolderChosen { target, path });
                 }
             }),
