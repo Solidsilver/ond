@@ -24,6 +24,12 @@ Frame times on a big library and the search index's keystroke latency:
 - [ ] A 16-bit track followed by a 24-bit one at the same rate (queue them by hand if no album mixes them), bit-perfect on the headphone jack: no gap or click between them, Audio MIDI Setup shows no reopen, and the status changes from `16/44.1` to `24/44.1` at the boundary. On the UMC22 (16-bit) the 24-bit track reads `dithered` and the 16-bit one doesn't; a loopback recording of the 16-bit one is bit-exact.
 - [ ] A 44.1 kHz track followed by a 48 kHz one (a format change): the first track's last note isn't clipped before the switch. Same at the end of the queue: the last track's tail plays out before playback stops.
 
+On Linux, one test plays through a real PulseAudio: it checks that Ond names the output it's on, follows a move, and carries on after the server is killed and restarted. It starts and kills a server of its own, so run it where no other PulseAudio matters (a container will do) with `pulseaudio`, `pactl`, `pkill`, ALSA's pulse plugin and `pcm.!default { type pulse }` in `/etc/asound.conf`:
+
+```sh
+XDG_RUNTIME_DIR=$(mktemp -d) cargo test -p audio real_server -- --ignored --nocapture
+```
+
 ## Playback
 - [ ] Debug build (`cargo run -p ond-player`, no `--release`): a 24/96 FLAC plays without dropouts (dependencies are optimised in debug builds).
 - [ ] Gapless: a live album plays without gaps (also a hi-res one, resampled on the UMC22).
@@ -299,6 +305,10 @@ Install `target/flatpak/Ond-<version>-aarch64.flatpak` ([how](packaging/flatpak/
 
 - [ ] Launch Ond from the app drawer; it's listed with "Show only mobile-friendly apps" on, and GNOME Software shows it as adaptive. Play a streamed song and a downloaded one and check the speaker, pause, resume, seek and next. `pactl list sink-inputs` shows Ond on the active output.
 - [ ] Lock the phone while a song plays. The lock screen's media controls show the title, artist and album with the cover; play/pause, next and previous work, and the cover changes with the song. The quick-settings media widget shows the same, and its seek (where offered) lands. Repeat with a song whose cover Ond hasn't shown yet.
+- [ ] Open the Player on the speaker: a small line over its tabs says Speaker. Connect Bluetooth earbuds while a song plays: the line has their name and the Bluetooth icon within about a second. Plug in wired headphones, then disconnect everything: it follows each time, also while paused and with the phone on its side. The name is one you'd recognise, not `alsa_output.…`; if it isn't, note what `pactl list sinks` has for that sink's Description, ports and Active Port.
+- [ ] With Ond and Rede both open and playing on different outputs (`pactl move-sink-input`), Ond names its own.
+- [ ] `systemctl --user restart pulseaudio` (or `pulseaudio -k`) during a song: after a moment it carries on where it was, and the line comes back. Repeat while paused: it stays paused, and play works. `top` shows no thread of Ond's busy meanwhile. If music doesn't return until Ond is relaunched, the server made a new socket that the sandbox can't see: say so in the report.
+- [ ] Play, pause, skip and seek for a few minutes with other apps busy, then read Ond's log: no run of `snd_pcm_avail_delay … I/O error (5)`, at most an underrun said once with a count.
 - [ ] With wired and Bluetooth headsets, the play/pause button toggles and next/previous change songs, with the phone locked and unlocked.
 - [ ] Set idle suspend to its shortest delay, play a queue of several songs and lock the screen. Playback goes on well past the delay and from song to song, also where the next isn't gapless (a different sample rate, or a slow server).
 - [ ] Still locked: pause from the lock screen, and the phone suspends on schedule. Wake it, press play on the lock screen without unlocking, and it stays up past the delay again. Repeat the suspend check after the queue ends, after signing out and after quitting. `gdbus call --session -d org.gnome.SessionManager -o /org/gnome/SessionManager -m org.gnome.SessionManager.IsInhibited 4` reports true only while playing (allow a couple of seconds).

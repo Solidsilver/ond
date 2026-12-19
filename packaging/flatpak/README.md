@@ -87,7 +87,7 @@ Both apps:
 |---|---|
 | `--socket=wayland`, `--socket=fallback-x11`, `--device=dri` | The window, and GPU rendering through wgpu (Vulkan where the driver has it, GLES otherwise) |
 | `--share=ipc` | X11 shared memory under the fallback |
-| `--socket=pulseaudio` | The runtime's ALSA pulse plugin routes playback to PulseAudio or pipewire-pulse |
+| `--socket=pulseaudio` | The runtime's ALSA pulse plugin routes playback to PulseAudio or pipewire-pulse, and Ond asks the same server which output that is |
 | `--share=network` | The music or audiobook server |
 | `--talk-name=org.freedesktop.secrets` | Passwords and sign-in tokens in the secret service (GNOME Keyring on Phosh) |
 | `--own-name=org.mpris.MediaPlayer2.ond` (or `.rede`) | MPRIS: the lock screen's and quick settings' media controls, and headset buttons |
