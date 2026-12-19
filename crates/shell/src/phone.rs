@@ -203,7 +203,7 @@ fn grab_id() -> Id {
 
 /// The window fills the screen (a phone's shell maximizes every window):
 /// its bar can't move it, so a pull down there is the Player's.
-fn fills_screen(ctx: &Context) -> bool {
+pub fn fills_screen(ctx: &Context) -> bool {
     ctx.input(|i| i.viewport().maximized.unwrap_or(false) || i.viewport().fullscreen.unwrap_or(false))
 }
 
@@ -362,6 +362,71 @@ impl Strip {
             add(ui);
         });
     }
+}
+
+/// The bar along the top of something that covers the whole window
+/// (Settings): one button at the left, named `label`, and the `title` after
+/// it. It moves the window and keeps clear of the window's buttons, as
+/// [`top_bar`] does. True when the button was pressed.
+pub fn cover_bar(ui: &mut Ui, (icon, glyph): (Icon, f32), label: &str, title: &str) -> bool {
+    use crate::csd::{Side, reserved};
+    let t = Tokens::of(ui);
+    let whole = ui.max_rect();
+    window_drag(ui, whole);
+    let mut row = whole.shrink2(vec2(4.0, 0.0));
+    row.max.x -= reserved(ui.ctx(), Side::Right);
+    row.min.x = if crate::chrome::folded(ui.ctx()) {
+        whole.left() + crate::chrome::lights_w(ui.ctx())
+    } else {
+        (whole.left() + reserved(ui.ctx(), Side::Left)).max(row.left())
+    };
+    let build = UiBuilder::new().max_rect(row).layout(Layout::left_to_right(Align::Center));
+    ui.scope_builder(build, |ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        let pressed = icons::sized_button(ui, icon, label, vec2(TOUCH, TOUCH), glyph, Some(t.text)).clicked();
+        let room = (ui.available_width() - TOUCH).max(0.0);
+        let galley = kit::elide(ui, title, FontId::new(16.0, semibold()), t.text, room);
+        let (slot, resp) = ui.allocate_exact_size(vec2(room, TOUCH), Sense::hover());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, title));
+        ui.painter().galley(pos2(slot.left() + 4.0, slot.center().y - galley.size().y / 2.0), galley, t.text);
+        pressed
+    })
+    .inner
+}
+
+/// A [`place_row`]'s height.
+pub const PLACE_ROW_H: f32 = 60.0;
+
+/// A row that leads somewhere, in a short list of places: its icon, its name
+/// over what it holds (`sub`, left out when empty), and a chevron. `rule`
+/// draws a line above it, for every row after the first.
+pub fn place_row(ui: &mut Ui, icon: Icon, label: &str, sub: &str, rule: bool) -> Response {
+    let t = Tokens::of(ui);
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), PLACE_ROW_H), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    if rule {
+        ui.painter().hline(rect.x_range(), rect.top(), egui::Stroke::new(1.0, t.hairline));
+    }
+    if resp.hovered() || resp.is_pointer_button_down_on() {
+        ui.painter().rect_filled(rect.shrink2(vec2(-6.0, 2.0)), 8.0, t.selected);
+    }
+    let glyph = Rect::from_center_size(pos2(rect.left() + 12.0, rect.center().y), vec2(20.0, 20.0));
+    icons::paint(ui.painter(), glyph, icon, t.muted);
+    let chevron = Rect::from_center_size(pos2(rect.right() - 8.0, rect.center().y), vec2(14.0, 14.0));
+    icons::paint(ui.painter(), chevron, Icon::ChevronRight, t.muted);
+    let left = glyph.right() + 16.0;
+    let room = (chevron.left() - 8.0 - left).max(0.0);
+    let name = kit::elide(ui, label, FontId::proportional(15.0), t.text, room);
+    if sub.is_empty() {
+        ui.painter().galley(pos2(left, rect.center().y - name.size().y / 2.0), name, t.text);
+        return resp;
+    }
+    let sub = kit::elide(ui, sub, FontId::proportional(12.0), t.muted, room);
+    let top = rect.center().y - (name.size().y + 3.0 + sub.size().y) / 2.0;
+    let name_h = name.size().y;
+    ui.painter().galley(pos2(left, top), name, t.text);
+    ui.painter().galley(pos2(left, top + name_h + 3.0), sub, t.muted);
+    resp
 }
 
 /// The Player `shown` of the way up over the page in `body`, drawn by `add`

@@ -41,7 +41,7 @@ use crate::settings::Place;
 use egui::{Align, FontId, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use shell::icons::{self, Icon};
 use shell::kit;
-use shell::theme::{Tokens, semibold};
+use shell::theme::Tokens;
 
 /// Settings' tabs, in the order they're listed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -124,8 +124,7 @@ pub enum SettingsAction {
     Back,
 }
 
-/// The compact Settings' rows: a tab in the list, a place in the Tab bar.
-const MENU_ROW_H: f32 = 60.0;
+/// A place's row in the compact Settings' Tab bar.
 const PLACE_ROW_H: f32 = 52.0;
 /// The Theme choice's width in the compact layout: room for its three
 /// names at a thumb's size.
@@ -497,58 +496,18 @@ impl ViewCtx<'_> {
     /// moves the window and keeps clear of the window's buttons, as the
     /// phone bar does.
     fn phone_settings_bar(&mut self, ui: &mut Ui, title: &str, menu: bool) {
-        let t = Tokens::of(ui);
-        let whole = ui.max_rect();
-        super::phone::window_drag(ui, whole);
-        use shell::csd::{Side, reserved};
-        let mut row = whole.shrink2(vec2(4.0, 0.0));
-        row.max.x -= reserved(ui.ctx(), Side::Right);
-        row.min.x = if shell::chrome::folded(ui.ctx()) {
-            whole.left() + shell::chrome::lights_w(ui.ctx())
-        } else {
-            (whole.left() + reserved(ui.ctx(), Side::Left)).max(row.left())
-        };
-        ui.scope_builder(UiBuilder::new().max_rect(row).layout(Layout::left_to_right(Align::Center)), |ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            let (icon, label) = if menu { (Icon::Close, "Close Settings") } else { (Icon::ChevronLeft, "Back to Settings") };
-            if icons::sized_button(ui, icon, label, vec2(TOUCH, TOUCH), if menu { 12.0 } else { 16.0 }, Some(t.text)).clicked() {
-                self.actions.push(Action::Settings(SettingsAction::Back));
-            }
-            let room = (ui.available_width() - TOUCH).max(0.0);
-            let galley = crate::widgets::elide(ui, title, FontId::new(16.0, semibold()), t.text, room);
-            let (slot, resp) = ui.allocate_exact_size(vec2(room, TOUCH), Sense::hover());
-            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, title));
-            ui.painter().galley(pos2(slot.left() + 4.0, slot.center().y - galley.size().y / 2.0), galley, t.text);
-        });
+        let (icon, label) = if menu { ((Icon::Close, 12.0), "Close Settings") } else { ((Icon::ChevronLeft, 16.0), "Back to Settings") };
+        if shell::phone::cover_bar(ui, icon, label, title) {
+            self.actions.push(Action::Settings(SettingsAction::Back));
+        }
     }
 
     /// Each tab as a row: its icon, its name over what it holds, and a
     /// chevron. A tap opens it.
     fn settings_menu(&mut self, ui: &mut Ui) {
-        let t = Tokens::of(ui);
         ui.spacing_mut().item_spacing.y = 0.0;
         for (i, tab) in Tab::ALL.into_iter().enumerate() {
-            let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), MENU_ROW_H), Sense::click());
-            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tab.label()));
-            if i > 0 {
-                ui.painter().hline(rect.x_range(), rect.top(), egui::Stroke::new(1.0, t.hairline));
-            }
-            if resp.hovered() || resp.is_pointer_button_down_on() {
-                ui.painter().rect_filled(rect.shrink2(vec2(-6.0, 2.0)), 8.0, t.selected);
-            }
-            let icon = Rect::from_center_size(pos2(rect.left() + 12.0, rect.center().y), vec2(20.0, 20.0));
-            icons::paint(ui.painter(), icon, tab.icon(), t.muted);
-            let chevron = Rect::from_center_size(pos2(rect.right() - 8.0, rect.center().y), vec2(14.0, 14.0));
-            icons::paint(ui.painter(), chevron, Icon::ChevronRight, t.muted);
-            let left = icon.right() + 16.0;
-            let room = (chevron.left() - 8.0 - left).max(0.0);
-            let name = crate::widgets::elide(ui, tab.label(), FontId::proportional(15.0), t.text, room);
-            let sub = crate::widgets::elide(ui, tab.summary(), FontId::proportional(12.0), t.muted, room);
-            let top = rect.center().y - (name.size().y + 3.0 + sub.size().y) / 2.0;
-            let name_h = name.size().y;
-            ui.painter().galley(pos2(left, top), name, t.text);
-            ui.painter().galley(pos2(left, top + name_h + 3.0), sub, t.muted);
-            if resp.clicked() {
+            if shell::phone::place_row(ui, tab.icon(), tab.label(), tab.summary(), i > 0).clicked() {
                 self.actions.push(Action::Settings(SettingsAction::Show(tab)));
             }
         }
