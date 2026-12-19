@@ -130,7 +130,7 @@ pub mod tap;
 
 pub use channels::ChannelChange;
 pub use crossbeam_channel::Receiver as EventReceiver;
-pub use device::{DeviceEvent, DeviceInfo, DeviceKind, DeviceVolume};
+pub use device::{DeviceEvent, DeviceInfo, DeviceKind, DeviceVolume, PlayingOn};
 pub(crate) use output::RingCtl;
 pub use output::{OutputBackend, OutputError, RingInput, StreamFormat};
 pub use replaygain::{GainConfig, GainMode, ReplayGain};
@@ -329,6 +329,11 @@ pub enum Event {
     /// bit-perfect mode); `None` when there's none to set. Sent when it
     /// changes, whoever changed it.
     DeviceVolume(Option<DeviceVolume>),
+    /// Which output the music comes out of, or with nothing playing would:
+    /// the sound server's word for it on Linux, the device in use elsewhere.
+    /// `None` when that can't be known. Sent when it changes, also when the
+    /// system moved the music by itself.
+    PlayingOn(Option<PlayingOn>),
     /// Playback reached the end of the last queued track.
     Ended {
         track_id: String,
@@ -566,6 +571,8 @@ const REOPEN_DRAIN_WAIT: Duration = Duration::from_millis(250);
 const IDLE_TICK: Duration = Duration::from_millis(250);
 /// How often the device's own volume is checked for changes made elsewhere.
 const DEVICE_VOLUME_EVERY: Duration = Duration::from_millis(500);
+/// How often the output in use is looked at (the backend knows it already).
+const PLAYING_ON_EVERY: Duration = Duration::from_millis(200);
 
 /// The next wait after a quiet one: back to `TICK` while playing or loading,
 /// otherwise doubling up to `IDLE_TICK`, so a stopped engine barely wakes.
@@ -657,6 +664,7 @@ pub fn spawn(config: EngineConfig, backend: Box<dyn OutputBackend>, cache: Optio
                 lost: None,
                 restarting: false,
                 device_volume: (None, Instant::now()),
+                playing_on: (None, Instant::now()),
                 recovery: None,
             }
             .run(cmd_rx);
@@ -772,6 +780,8 @@ struct Engine {
     restarting: bool,
     /// The device volume last reported, and when it was last looked at.
     device_volume: (Option<DeviceVolume>, Instant),
+    /// The output last reported, and when it was last looked at.
+    playing_on: (Option<PlayingOn>, Instant),
     /// The stream died lately.
     recovery: Option<Recovery>,
 }
@@ -793,6 +803,7 @@ impl Engine {
             self.poll_fetch();
             self.poll_devices();
             self.poll_device_volume(false);
+            self.poll_playing_on();
         }
         self.stop();
         if let Some(cache) = &self.cache {
@@ -1286,6 +1297,25 @@ impl Engine {
         if volume != self.device_volume.0 {
             self.device_volume.0 = volume;
             let _ = self.events.send(Event::DeviceVolume(volume));
+        }
+    }
+
+    /// Reports where the music comes out, when that has changed.
+    fn poll_playing_on(&mut self) {
+        if self.playing_on.1.elapsed() < PLAYING_ON_EVERY {
+            return;
+        }
+        self.playing_on.1 = Instant::now();
+        // On Linux the devices are sound cards, and which of them the server
+        // plays on is a guess. Elsewhere the device in use is what's heard.
+        let in_use = || {
+            let uid = self.current_device.as_ref().filter(|_| !cfg!(target_os = "linux"))?;
+            self.known.iter().find(|d| &d.uid == uid).map(|d| PlayingOn { name: d.name.clone(), kind: d.kind })
+        };
+        let on = self.backend.playing_on().or_else(in_use);
+        if on != self.playing_on.0 {
+            self.playing_on.0 = on.clone();
+            let _ = self.events.send(Event::PlayingOn(on));
         }
     }
 

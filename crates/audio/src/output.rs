@@ -7,7 +7,7 @@
 //! choice and exclusive hardware access in bit-perfect mode, and plays
 //! through the sound server with cpal otherwise. See [`crate::default_backend`].
 
-use crate::device::{DeviceEvent, DeviceInfo};
+use crate::device::{DeviceEvent, DeviceInfo, PlayingOn};
 use crate::dither::{Tpdf, Treatment, needs_dither};
 use crate::health::Health;
 use crate::signal::{DeviceCaps, RateRange};
@@ -523,6 +523,12 @@ pub trait OutputBackend: Send {
     /// when the default has moved while a stream stays on its device.
     fn target_device(&mut self) -> Option<DeviceInfo> {
         self.current_device()
+    }
+    /// The output the music comes out of, or would, when something other than
+    /// the device list knows: a sound server moves streams between its outputs
+    /// on its own. `None` when it can't be known. Asked a few times a second.
+    fn playing_on(&mut self) -> Option<PlayingOn> {
+        None
     }
     /// Picks a device by UID; `None` follows the system default. Takes effect at the next `open`.
     fn select_device(&mut self, uid: Option<&str>) -> Result<(), OutputError> {
