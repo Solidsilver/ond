@@ -33,7 +33,8 @@ mod window;
 /// The smallest window the desktop layout draws in, where the library window
 /// stacks the book cover above its description. Narrower, the full window
 /// draws the compact layout (`app::phone`).
-pub(crate) const MIN_SIZE: [f32; 2] = [640.0, 420.0];
+#[cfg(test)]
+pub(crate) const MIN_SIZE: [f32; 2] = shell::phone::DESKTOP_MIN;
 /// Leave room for the on-screen keyboard during sign-in and search.
 pub(crate) const COMPACT_MIN: [f32; 2] = [360.0, 294.0];
 

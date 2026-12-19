@@ -21,7 +21,7 @@ Things that need real hardware or a real server are listed in [TESTING.md](TESTI
 |---|---|
 | `apps/ond` (package `ond-player`, binary `Ond`) | UI, queue, sync, settings, each platform's integration |
 | `apps/rede` (package `rede`, binary `Rede`) | Audiobook player: Audiobookshelf sign-in, library sync, cover grid and book pages |
-| `crates/shell` | What the apps share on screen: theme, colors, icons, the window, its title bar (`chrome`, `csd`), the widget kit (`kit`: text, buttons, controls, rows, menus, sheets, toasts), and the machinery under the cover-art cache (`art`: the size buckets, the load queue, the LRU set, the disk cache, the decode) |
+| `crates/shell` | What the apps share on screen: theme, colors, icons, the window, its title bar (`chrome`, `csd`), the widget kit (`kit`: text, buttons, controls, rows, menus, sheets, toasts), the frame round a page at a phone's size (`phone`: the bars, the strip, the Player's slide), and the machinery under the cover-art cache (`art`: the size buckets, the load queue, the LRU set, the disk cache, the decode) |
 | `crates/subsonic` | OpenSubsonic API client |
 | `crates/library` | Local mirror in redb with hand-written indexes and migrations |
 | `crates/streamcache` | Download cache playback can read and seek while it fills |
