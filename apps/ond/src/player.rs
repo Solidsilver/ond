@@ -286,7 +286,8 @@ impl Player {
             | audio::Event::ModeChanged { .. }
             | audio::Event::DeviceLost { .. }
             | audio::Event::DeviceReturned { .. }
-            | audio::Event::DeviceVolume(_) => {}
+            | audio::Event::DeviceVolume(_)
+            | audio::Event::PlayingOn(_) => {}
         }
     }
 

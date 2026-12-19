@@ -7,8 +7,9 @@
 //! choice and exclusive hardware access in bit-perfect mode, and plays
 //! through the sound server with cpal otherwise. See [`crate::default_backend`].
 
-use crate::device::{DeviceEvent, DeviceInfo};
+use crate::device::{DeviceEvent, DeviceInfo, PlayingOn};
 use crate::dither::{Tpdf, Treatment, needs_dither};
+use crate::health::Health;
 use crate::signal::{DeviceCaps, RateRange};
 use crate::{PlaybackMode, Status};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -523,6 +524,12 @@ pub trait OutputBackend: Send {
     fn target_device(&mut self) -> Option<DeviceInfo> {
         self.current_device()
     }
+    /// The output the music comes out of, or would, when something other than
+    /// the device list knows: a sound server moves streams between its outputs
+    /// on its own. `None` when it can't be known. Asked a few times a second.
+    fn playing_on(&mut self) -> Option<PlayingOn> {
+        None
+    }
     /// Picks a device by UID; `None` follows the system default. Takes effect at the next `open`.
     fn select_device(&mut self, uid: Option<&str>) -> Result<(), OutputError> {
         match uid {
@@ -567,6 +574,12 @@ pub trait OutputBackend: Send {
     fn device_caps(&mut self) -> Option<DeviceCaps>;
     /// Opens the device for `format` and starts draining `input`. Replaces any open stream.
     fn open(&mut self, format: StreamFormat, input: RingInput, status: Arc<Status>) -> Result<(), OutputError>;
+    /// The open stream has died and won't play again (the sound server went
+    /// away, say): the engine closes it and opens another. Asked on every
+    /// turn of the engine while a stream is open.
+    fn stream_lost(&mut self) -> bool {
+        false
+    }
     /// True once the input is done and every sample has been handed to the device.
     fn drained(&self) -> bool;
     /// Stops the stream. When this returns, the callback will not run again.
@@ -589,6 +602,8 @@ pub(crate) struct CpalBackend {
     /// stream ending under us isn't reported as an error.
     ctl: Option<(Sender<()>, JoinHandle<()>, Arc<AtomicBool>)>,
     drained: Arc<AtomicBool>,
+    /// The open stream's.
+    health: Arc<Health>,
     /// An ALSA card to play through instead of the default output: the
     /// output the sound server (PipeWire) has for it, when there is one.
     card: Option<u32>,
@@ -599,7 +614,7 @@ pub(crate) struct CpalBackend {
 
 impl Default for CpalBackend {
     fn default() -> Self {
-        Self { name: "cpal".into(), ctl: None, drained: Arc::new(AtomicBool::new(false)), card: None, card_returning: None }
+        Self { name: "cpal".into(), ctl: None, drained: Arc::new(AtomicBool::new(false)), health: Arc::default(), card: None, card_returning: None }
     }
 }
 
@@ -684,6 +699,8 @@ impl OutputBackend for CpalBackend {
         self.close();
         self.drained = Arc::new(AtomicBool::new(false));
         let drained = self.drained.clone();
+        self.health = Arc::default();
+        let health = self.health.clone();
         let (ctl_tx, ctl_rx) = bounded::<()>(1);
         let (ready_tx, ready_rx) = bounded(1);
         let closing = Arc::new(AtomicBool::new(false));
@@ -695,7 +712,7 @@ impl OutputBackend for CpalBackend {
         let (card, returning) = (self.card, self.card_returning);
         let handle = thread::Builder::new()
             .name("audio-output".into())
-            .spawn(move || match start_stream(format, input, status, drained, card, returning, closing_in) {
+            .spawn(move || match start_stream(format, input, status, drained, card, returning, Watch { closing: closing_in, health }) {
                 Ok((stream, device)) => {
                     let _ = ready_tx.send(Ok(device));
                     let _ = ctl_rx.recv();
@@ -723,6 +740,11 @@ impl OutputBackend for CpalBackend {
         Ok(())
     }
 
+    fn stream_lost(&mut self) -> bool {
+        self.health.sum_up(false);
+        self.ctl.is_some() && self.health.dead()
+    }
+
     fn drained(&self) -> bool {
         self.drained.load(Ordering::Acquire)
     }
@@ -734,8 +756,16 @@ impl OutputBackend for CpalBackend {
             // Dropping the stream stops the device callback; joining makes that a
             // guarantee for the caller (no stale callback after close returns).
             let _ = handle.join();
+            self.health.sum_up(true);
         }
     }
+}
+
+/// What a stream's callbacks share with the backend besides the audio.
+struct Watch {
+    /// We're closing it: its errors from here on are no news.
+    closing: Arc<AtomicBool>,
+    health: Arc<Health>,
 }
 
 fn start_stream(
@@ -745,7 +775,7 @@ fn start_stream(
     drained: Arc<AtomicBool>,
     card: Option<u32>,
     returning: Option<Instant>,
-    closing: Arc<AtomicBool>,
+    watch: Watch,
 ) -> Result<(cpal::Stream, String), OutputError> {
     let dev_err = |e: cpal::Error| OutputError::Device(e.to_string());
     let device = output_device(card, returning).ok_or(OutputError::NoDevice)?;
@@ -770,10 +800,10 @@ fn start_stream(
     // 16- and 24-bit integer formats get TPDF dither when samples are off their
     // grid; 32-bit integers are finer than the f32 samples themselves.
     let stream = match sample_format {
-        SampleFormat::F32 => build::<f32>(&device, config, input, status, drained, None, closing),
-        SampleFormat::I32 => build::<i32>(&device, config, input, status, drained, None, closing),
-        SampleFormat::I24 => build::<cpal::I24>(&device, config, input, status, drained, Some(24), closing),
-        SampleFormat::I16 => build::<i16>(&device, config, input, status, drained, Some(16), closing),
+        SampleFormat::F32 => build::<f32>(&device, config, input, status, drained, None, watch),
+        SampleFormat::I32 => build::<i32>(&device, config, input, status, drained, None, watch),
+        SampleFormat::I24 => build::<cpal::I24>(&device, config, input, status, drained, Some(24), watch),
+        SampleFormat::I16 => build::<i16>(&device, config, input, status, drained, Some(16), watch),
         other => return Err(OutputError::Device(format!("unsupported sample format {other}"))),
     }
     .map_err(dev_err)?;
@@ -788,7 +818,7 @@ fn build<T>(
     status: Arc<Status>,
     drained: Arc<AtomicBool>,
     device_bits: Option<u32>,
-    closing: Arc<AtomicBool>,
+    watch: Watch,
 ) -> Result<cpal::Stream, cpal::Error>
 where
     T: SizedSample + FromSample<f32>,
@@ -798,7 +828,10 @@ where
     // Allocated here, never in the callback.
     let mut scratch = vec![0.0f32; SCRATCH_FRAMES * channels];
     let mut dither = Tpdf::default();
+    let Watch { closing, health } = watch;
+    let fed = health.clone();
     let callback = move |out: &mut [T], _: &cpal::OutputCallbackInfo| {
+        fed.fed();
         if fill_converted(&mut input, out, &mut scratch, channels, rate, &status, device_bits, &mut dither) {
             drained.store(true, Ordering::Release);
         }
@@ -808,7 +841,12 @@ where
         if closing.load(Ordering::Acquire) {
             tracing::debug!("output stream, closing: {e}");
         } else {
-            tracing::warn!("output stream: {e}");
+            // This is the thread that runs the stream, and it would go round
+            // again at once (see `health`). It has no audio to give now.
+            let rest = health.failed(&e, Instant::now());
+            if !rest.is_zero() {
+                thread::sleep(rest);
+            }
         }
     };
     device.build_output_stream(config, callback, on_error, None)

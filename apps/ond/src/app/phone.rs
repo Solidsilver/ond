@@ -55,6 +55,10 @@ const COVER_MIN: f32 = 140.0;
 /// and the widest they grow.
 const WIDE_MIN_H: f32 = 252.0;
 const WIDE_CONTROLS_W: f32 = 400.0;
+/// The line that names the output, over the tabs. The cover gives way to it
+/// in a window too short for both.
+const OUTPUT_H: f32 = 22.0;
+const OUTPUT_ICON: f32 = 14.0;
 /// The song over the queue and the lyrics.
 const HEADER_H: f32 = 64.0;
 const HEADER_ART: f32 = 48.0;
@@ -512,7 +516,7 @@ impl ViewCtx<'_> {
         let Some(track) = player.queue.current.as_ref().map(|c| &c.track) else { return 0.0 };
         let (wide, tab) = (self.ui.phone.frame.wide, self.ui.phone.tab);
         let min_h = match tab {
-            _ if wide => WIDE_MIN_H,
+            _ if wide => WIDE_MIN_H + self.output_extra(),
             PlayerTab::Playing => COVER_MIN + BELOW_COVER_H + self.wave_extra(),
             _ => HEADER_H + PANE_MIN_H + TOUCH,
         };
@@ -531,14 +535,16 @@ impl ViewCtx<'_> {
         let full = ui.max_rect();
         let foot = Rect::from_min_max(pos2(full.left(), full.bottom() - TOUCH), full.max);
         if tab == PlayerTab::Playing {
-            let side = full.width().min(full.height() - BELOW_COVER_H - self.wave_extra()).floor();
+            let below = BELOW_COVER_H + self.wave_extra() + self.output_extra();
+            let side = full.width().min(full.height() - below).floor();
             // What's left over sits above the cover and between the parts.
-            let spare = (full.height() - side - BELOW_COVER_H - self.wave_extra()).max(0.0);
+            let spare = (full.height() - side - below).max(0.0);
             ui.add_space((spare * 0.3).min(48.0).round());
             let (row, _) = ui.allocate_exact_size(vec2(full.width(), side), Sense::hover());
             self.phone_cover(ui, Rect::from_center_size(row.center(), vec2(side, side)), track);
             ui.add_space(12.0);
             self.phone_controls(ui, track, (spare * 0.15).min(20.0).round());
+            self.phone_output(ui, foot);
         } else {
             let (head, _) = ui.allocate_exact_size(vec2(full.width(), HEADER_H), Sense::hover());
             self.player_header(ui, head, track);
@@ -566,8 +572,9 @@ impl ViewCtx<'_> {
         let controls = Rect::from_min_size(pos2(pane.right() + gap, full.top()), vec2(w, full.height()));
         let foot = Rect::from_min_max(pos2(controls.left(), controls.bottom() - TOUCH), controls.max);
         ui.scope_builder(UiBuilder::new().id_salt("phone-controls").max_rect(controls).layout(Layout::top_down(Align::Min)), |ui| {
-            ui.add_space(((controls.height() - WIDE_MIN_H - self.wave_extra()) / 2.0).max(0.0).floor());
+            ui.add_space(((controls.height() - WIDE_MIN_H - self.wave_extra() - self.output_extra()) / 2.0).max(0.0).floor());
             self.phone_controls(ui, track, 0.0);
+            self.phone_output(ui, foot);
         });
         self.player_tabs(ui, foot);
     }
@@ -585,6 +592,32 @@ impl ViewCtx<'_> {
     /// The room the waveform adds to the seek bar.
     fn wave_extra(&self) -> f32 {
         if self.ui.prefs.waveform { super::now_playing_view::WAVE_EXTRA } else { 0.0 }
+    }
+
+    /// The room the output's name takes, when it's known.
+    fn output_extra(&self) -> f32 {
+        if self.output.playing_on().is_some() { OUTPUT_H } else { 0.0 }
+    }
+
+    /// Where the music comes out, between the transport and the tabs at
+    /// `foot`: earbuds left in another room take it without a sound here.
+    /// Only said, not chosen; nothing when it isn't known.
+    fn phone_output(&mut self, ui: &mut Ui, foot: Rect) {
+        let Some(on) = self.output.playing_on() else { return };
+        const GAP: f32 = 6.0;
+        let t = Tokens::of(ui);
+        let room = Rect::from_min_max(pos2(foot.left(), ui.cursor().top()), pos2(foot.right(), foot.top()));
+        let name = elide(ui, &on.name, FontId::proportional(12.5), t.muted, room.width() - OUTPUT_ICON - GAP);
+        let line = Rect::from_center_size(room.center(), vec2(OUTPUT_ICON + GAP + name.size().x, OUTPUT_H));
+        icons::paint(
+            ui.painter(),
+            Rect::from_center_size(pos2(line.left() + OUTPUT_ICON / 2.0, line.center().y), vec2(OUTPUT_ICON, OUTPUT_ICON)),
+            crate::output::kind_icon(Some(on.kind)),
+            t.muted,
+        );
+        ui.painter().galley(pos2(line.left() + OUTPUT_ICON + GAP, line.center().y - name.size().y / 2.0), name, t.muted);
+        let said = format!("Playing on {}", on.name);
+        ui.interact(line, ui.scope_id().with("phone-output"), Sense::hover()).widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &said));
     }
 
     /// Title and heart, artist and album, the seek bar and the transport,

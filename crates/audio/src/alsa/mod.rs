@@ -20,10 +20,11 @@
 mod cards;
 mod hw;
 mod mixer;
+mod pulse;
 mod pwdefault;
 mod reserve;
 
-use crate::device::{DeviceEvent, DeviceInfo};
+use crate::device::{DeviceEvent, DeviceInfo, PlayingOn};
 use crate::output::{CpalBackend, OutputBackend, OutputError, RingInput, StreamFormat, alsa_card_of};
 use crate::signal::DeviceCaps;
 use crate::{PlaybackMode, Status};
@@ -60,6 +61,8 @@ enum Out {
 
 pub struct AlsaBackend {
     shared: CpalBackend,
+    /// Knows which output the sound server plays us on.
+    server: pulse::Watcher,
     name: String,
     /// The user's choice, by UID. `None` follows the system default.
     selected: Option<String>,
@@ -94,6 +97,7 @@ impl AlsaBackend {
         let default = Self::find_default(&pcms);
         Self {
             shared: CpalBackend::default(),
+            server: pulse::Watcher::start(),
             name: "ALSA".into(),
             selected: None,
             mode: PlaybackMode::Normal,
@@ -293,6 +297,14 @@ impl OutputBackend for AlsaBackend {
         Some(self.info(&pcm, self.default))
     }
 
+    /// The card we hold is out of the sound server's hands; otherwise it says.
+    fn playing_on(&mut self) -> Option<PlayingOn> {
+        match self.exclusive_pcm() {
+            Some(pcm) => Some(PlayingOn { name: pcm.name, kind: pcm.kind }),
+            None => self.server.playing_on(),
+        }
+    }
+
     /// A UID that isn't plugged in is kept: playback uses the default until it appears.
     fn select_device(&mut self, uid: Option<&str>) -> Result<(), OutputError> {
         self.close();
@@ -435,10 +447,15 @@ impl OutputBackend for AlsaBackend {
         } else if !bit_perfect {
             self.release_claim();
         }
+        self.server.look_again();
         self.shared.route_to_card(self.shared_card());
         self.shared.open(format, input, status)?;
         self.out = Some(Out::Shared);
         Ok(())
+    }
+
+    fn stream_lost(&mut self) -> bool {
+        matches!(self.out, Some(Out::Shared)) && self.shared.stream_lost()
     }
 
     fn drained(&self) -> bool {

@@ -28,6 +28,15 @@ pub struct DeviceInfo {
     pub is_default: bool,
 }
 
+/// Where the music comes out, as the sound system says: for telling the user,
+/// not for choosing (see [`crate::Event::PlayingOn`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlayingOn {
+    /// "Technics EAH-AZ100", "Speaker".
+    pub name: String,
+    pub kind: DeviceKind,
+}
+
 /// A device's own volume control, in the device: changing it doesn't touch
 /// the samples Ond sends. Reported while Ond holds the device in bit-perfect
 /// mode, when the device has one Ond may set.
