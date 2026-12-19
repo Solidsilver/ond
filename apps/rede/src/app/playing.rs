@@ -10,6 +10,19 @@ use std::time::{Duration, Instant, SystemTime};
 /// How long a resume waits for the server before playing from the local
 /// position. A lossy connection must not hold the play press.
 const RESUME_WAIT: Duration = Duration::from_millis(2_500);
+/// A chapter tap that moves the loaded book further than this, or to
+/// another book, offers Undo: on a phone, a stray tap while scrolling the
+/// chapters would otherwise cost the listener their place. A nudge to the
+/// chapter just begun costs nothing worth undoing.
+const JUMP_UNDO_SECS: f64 = 30.0;
+
+/// A chapter jump belongs to the current playback generation. An open
+/// can take longer than the toast lasts, so hold it until the book loads.
+pub(super) struct ChapterJump {
+    back: accounts::ItemKey,
+    time: f64,
+    message: String,
+}
 
 impl RedeApp {
     fn ensure_engine(&mut self) -> Result<(), Failure> {
@@ -47,12 +60,64 @@ impl RedeApp {
             return;
         };
         self.playback_control(Control::Stop);
+        self.clear_chapter_jump();
         self.player.book = None;
         self.playback_generation += 1;
         self.opening = true;
         self.resume_pending = false;
         self.resume_deadline = None;
         listening.send(Request::Open { generation: self.playback_generation, key, at });
+    }
+
+    pub(super) fn play_chapter(&mut self, id: String, time: f64, chapter: String) {
+        if self.player.active && self.player.book.as_ref().is_some_and(|b| b.key.item == id) {
+            self.seek_chapter(time, chapter);
+            if self.player.paused {
+                // The listener just chose where to start. A resume pull
+                // could put them straight back at the old position.
+                self.resume_pending = false;
+                self.resume_deadline = None;
+                self.apply_playback_control(Control::Toggle);
+            }
+            return;
+        }
+        let jump = self.chapter_jump(&id, time, chapter);
+        let before = self.playback_generation;
+        self.play_book(id, Some(time));
+        if self.playback_generation != before {
+            self.chapter_jump = jump;
+        }
+    }
+
+    pub(super) fn seek_chapter(&mut self, time: f64, chapter: String) {
+        // A row can still be on screen when the last file ends. Seeking
+        // through its closed session would report the book unfinished.
+        let Some(book) = self.player.book.as_ref().filter(|_| self.player.active) else { return };
+        let time = book.timeline.clamp(time);
+        let jump = self.chapter_jump(&book.key.item, time, chapter);
+        self.playback_control(Control::Seek(time));
+        self.clear_chapter_jump();
+        self.chapter_jump = jump;
+        self.offer_jump_back();
+    }
+
+    fn chapter_jump(&self, id: &str, time: f64, chapter: String) -> Option<ChapterJump> {
+        let book = self.player.book.as_ref().filter(|_| self.player.active)?;
+        let (back, time) = undo_place(&book.key, self.player.position, id, time)?;
+        Some(ChapterJump { back, time, message: format!("Jumped to {}", chapter.trim()) })
+    }
+
+    pub(super) fn clear_chapter_jump(&mut self) {
+        if let Some(jump) = self.chapter_jump.take() {
+            self.ui.toasts.remove(&jump.message);
+        }
+    }
+
+    fn offer_jump_back(&mut self) {
+        if let Some(jump) = &self.chapter_jump {
+            self.ui.toasts.note(jump.message.clone(), "Undo", Action::JumpToBookmark { item: jump.back.clone(), time: jump.time });
+            self.ctx.request_repaint();
+        }
     }
 
     /// The worker that keeps the progress log, the pull and the server session.
@@ -163,14 +228,29 @@ impl RedeApp {
             listening.send(Request::Resume { generation: self.playback_generation });
             return;
         }
-        // A seek during the pull is the listener's choice and must not cancel
-        // the play press: ResumeReady still starts the book. Any other control
-        // (a second play press included) takes over at once.
-        if !matches!(control, Control::Seek(_)) {
+        // A seek or a speed change during the pull is the listener's choice
+        // and must not cancel the play press: ResumeReady still starts the
+        // book. Any other control (a second play press included) takes over.
+        if !matches!(control, Control::Seek(_) | Control::Speed(_)) {
             self.resume_pending = false;
             self.resume_deadline = None;
         }
         self.apply_playback_control(control);
+    }
+
+    /// A command from the system's media controls.
+    #[cfg(unix)]
+    pub(super) fn remote(&mut self, remote: shell::now_playing::Remote) {
+        use shell::now_playing::Remote;
+        // The book is still paused while a play waits on the resume pull, so
+        // a pause has nothing to toggle; it must still win over that play.
+        if matches!(remote, Remote::Pause | Remote::Stop) {
+            self.resume_pending = false;
+            self.resume_deadline = None;
+        }
+        if let Some(control) = crate::now_playing::control(remote, &self.player, self.shown.playback.skip_back, self.shown.playback.skip_forward) {
+            self.playback_control(control);
+        }
     }
 
     fn apply_playback_control(&mut self, control: Control) {
@@ -205,7 +285,8 @@ impl RedeApp {
     }
 
     fn playback_notes(&mut self, notes: Vec<Note>) {
-        #[cfg(target_os = "macos")]
+        self.keep_awake();
+        #[cfg(unix)]
         if self.now_playing.update(&self.player, self.engine.as_ref().map_or(audio::PlayState::Stopped, |e| e.status.state()), Instant::now())
             && let (Some(book), Some(source)) = (&self.player.book, &self.session.source)
             && let Some(cover) = &book.item.summary.cover
@@ -244,17 +325,24 @@ impl RedeApp {
                 match result {
                     Ok(opened) => {
                         if let Err(error) = self.ensure_engine() {
+                            self.clear_chapter_jump();
                             self.show_failure(error);
                             return;
                         }
                         let result = self.player.load(*opened, self.shown.playback.speed, self.engine.as_ref().unwrap(), Instant::now());
                         if let Err(error) = result {
+                            self.clear_chapter_jump();
                             self.show_error(error);
+                        } else {
+                            self.offer_jump_back();
                         }
                         self.remove_stopped_downloads();
                         self.send_activity();
                     }
-                    Err(error) => self.show_failure(error),
+                    Err(error) => {
+                        self.clear_chapter_jump();
+                        self.show_failure(error);
+                    }
                 }
             }
             Event::Refreshed { generation, result } if generation == self.playback_generation => match result {
@@ -292,7 +380,7 @@ impl RedeApp {
             Event::ResumeReady { generation } if generation == self.playback_generation && self.resume_pending => {
                 self.resume_pending = false;
                 self.resume_deadline = None;
-                if self.player.paused {
+                if self.player.active && self.player.paused {
                     self.apply_playback_control(Control::Toggle);
                 }
             }
@@ -332,7 +420,7 @@ impl RedeApp {
             if now >= deadline {
                 self.resume_pending = false;
                 self.resume_deadline = None;
-                if self.player.paused {
+                if self.player.active && self.player.paused {
                     self.apply_playback_control(Control::Toggle);
                 }
             } else {
@@ -378,6 +466,15 @@ impl RedeApp {
         }
     }
 
+    /// Holds off suspend while a book is playing, and only then. Tests never
+    /// ask the system: they have no session bus to ask.
+    pub(super) fn keep_awake(&mut self) {
+        let playing = self.player.book.is_some() && self.player.active && !self.player.paused;
+        if cfg!(not(test)) {
+            self.awake.hold(playing);
+        }
+    }
+
     pub(super) fn finish_playback(&mut self) {
         self.playback_control(Control::Stop);
         if let Some(engine) = self.engine.take() {
@@ -392,9 +489,88 @@ impl RedeApp {
     }
 }
 
+/// Where Undo takes a jump to `time` in book `to` back to, from the loaded
+/// book `loaded` at `position`: there, when the jump leaves the book or
+/// moves it more than [`JUMP_UNDO_SECS`].
+fn undo_place(loaded: &accounts::ItemKey, position: f64, to: &str, time: f64) -> Option<(accounts::ItemKey, f64)> {
+    (loaded.item != to || (time - position).abs() > JUMP_UNDO_SECS).then(|| (loaded.clone(), position))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn undo_goes_back_after_a_long_jump_or_another_book_but_not_a_nudge() {
+        let book = accounts::ItemKey::new(accounts::AccountId::new(), "book-0");
+        assert_eq!(undo_place(&book, 14_200.0, "book-0", 27_200.0), Some((book.clone(), 14_200.0)));
+        assert_eq!(undo_place(&book, 14_200.0, "book-0", 14_200.0 - JUMP_UNDO_SECS), None, "back to the chapter just begun");
+        assert_eq!(undo_place(&book, 14_200.0, "book-1", 14_200.0), Some((book.clone(), 14_200.0)), "another book, wherever it starts");
+    }
+
+    #[test]
+    fn a_failed_chapter_open_never_announces_a_jump() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = super::super::fixture::app(&egui::Context::default(), dir.path(), 2);
+        super::super::fixture::playing(&mut app, true);
+        let (worker, mut requests) = crate::listening::Listening::capture();
+        app.listening = Some(worker);
+        app.apply(Action::PlayBookAt { id: "book-1".into(), time: 3400.0, chapter: "Second".into() });
+        let open = std::iter::from_fn(|| requests.try_recv().ok()).find(|r| matches!(r, Request::Open { .. })).unwrap();
+        let Request::Open { generation, key, at } = open else { unreachable!() };
+        assert_eq!((key.item.as_str(), at), ("book-1", Some(3400.0)));
+        assert!(app.ui.toasts.texts().is_empty());
+        app.playback_event(Event::Opened { generation, result: Err(Failure::Local("No files".into())) });
+        assert!(app.ui.toasts.texts().is_empty());
+    }
+
+    #[test]
+    fn a_finished_book_ignores_a_late_chapter_tap_but_explicit_undo_reopens_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = super::super::fixture::app(&egui::Context::default(), dir.path(), 1);
+        super::super::fixture::playing(&mut app, true);
+        let (worker, mut requests) = crate::listening::Listening::capture();
+        app.listening = Some(worker);
+        let item = app.player.book.as_ref().unwrap().key.clone();
+        app.player.active = false;
+        app.player.position = 40_920.0;
+        app.apply(Action::SeekChapter { time: 0.0, chapter: "First".into() });
+        assert!(app.ui.toasts.texts().is_empty());
+        assert!(requests.try_recv().is_err());
+        app.apply(Action::JumpToBookmark { item: item.clone(), time: 14_200.0 });
+        assert!(std::iter::from_fn(|| requests.try_recv().ok()).any(|r| matches!(r, Request::Open { key, at: Some(14_200.0), .. } if key == item)));
+    }
+
+    #[test]
+    fn a_chapter_choice_supersedes_an_earlier_resume_and_its_pull() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = super::super::fixture::app(&egui::Context::default(), dir.path(), 1);
+        super::super::fixture::playing(&mut app, true);
+        let (worker, mut requests) = crate::listening::Listening::capture();
+        app.listening = Some(worker);
+        app.playback_control(Control::Toggle);
+        assert!(app.resume_pending);
+        app.apply(Action::PlayBookAt { id: "book-0".into(), time: 3400.0, chapter: "Second".into() });
+        assert!(!app.resume_pending);
+        assert_eq!(std::iter::from_fn(|| requests.try_recv().ok()).filter(|r| matches!(r, Request::Resume { .. })).count(), 1);
+        // A paused seek has already reported its position when an earlier
+        // pull comes back. Even its separate reconciliation must lose.
+        let item = app.player.book.as_ref().unwrap().key.clone();
+        let progress = |secs, stamp| sources::Progress {
+            item: item.clone(),
+            position: sources::Position::from_secs(secs),
+            finished: false,
+            at: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(stamp)),
+        };
+        app.player.position = 3400.0;
+        app.positions.insert(item.item.clone(), progress(3400.0, 3));
+        app.playback_event(Event::Reconciled(crate::listening::Reconciled { previous: progress(14_200.0, 1), current: progress(18_000.0, 2) }));
+        assert_eq!(app.player.position, 3400.0);
+        assert!(app.reconciliation.is_none());
+        assert_eq!(app.ui.toasts.button("Jumped to Second"), Some("Undo"));
+        let _ = app.teardown_session();
+        assert!(app.ui.toasts.texts().is_empty());
+    }
 
     #[test]
     fn finishing_a_loaded_book_keeps_its_files_until_the_player_stops() {
@@ -463,8 +639,30 @@ mod tests {
         app.resume_pending = true;
         app.playback_control(Control::Seek(60.0));
         assert!(app.resume_pending, "the seek must not drop the play that is waiting on the pull");
+        app.playback_control(Control::Speed(1.5));
+        assert!(app.resume_pending, "nor may a speed change, which a phone's controls can send");
         app.playback_control(Control::Stop);
         assert!(!app.resume_pending, "stopping cancels it");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_remote_pause_or_stop_cancels_a_play_waiting_on_the_resume_pull() {
+        use shell::now_playing::Remote;
+        for remote in [Remote::Pause, Remote::Stop] {
+            let dir = tempfile::tempdir().unwrap();
+            let ctx = egui::Context::default();
+            let mut app = super::super::fixture::app(&ctx, dir.path(), 1);
+            super::super::fixture::playing(&mut app, true);
+            // Play was pressed and is waiting on the server.
+            app.resume_pending = true;
+            app.resume_deadline = Some(Instant::now() - Duration::from_millis(1));
+            app.remote(remote);
+            assert!(!app.resume_pending, "{remote:?} cancels the pending play");
+            app.playback_tick(&ctx);
+            app.playback_event(Event::ResumeReady { generation: app.playback_generation });
+            assert!(app.player.paused && app.player.active, "{remote:?} keeps the book paused at its place");
+        }
     }
 
     #[test]

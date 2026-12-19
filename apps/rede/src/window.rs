@@ -24,7 +24,7 @@ impl Mode {
     }
     pub fn min_size(self) -> [f32; 2] {
         match self {
-            Self::Full => crate::MIN_SIZE,
+            Self::Full => crate::COMPACT_MIN,
             Self::Player => [380.0, 660.0],
             Self::Mini => [240.0, 240.0],
         }
@@ -118,5 +118,15 @@ mod tests {
         let full = windows.switch(windows.player(), None).unwrap();
         assert_eq!((full.size, full.pos), (seen.size, seen.pos));
         assert_eq!(windows.player(), Mode::Player);
+    }
+
+    #[test]
+    fn the_full_window_narrows_to_a_phones_width_and_keeps_its_default() {
+        let mut windows = Windows::default();
+        assert_eq!(windows.plan().size, Mode::Full.size());
+        windows.remember(Geometry { pos: None, size: [360.0, 740.0], maximized: false });
+        assert_eq!(windows.plan().size, [360.0, 740.0]);
+        windows.remember(Geometry { pos: None, size: [200.0, 250.0], maximized: false });
+        assert_eq!(windows.plan().size, crate::COMPACT_MIN);
     }
 }

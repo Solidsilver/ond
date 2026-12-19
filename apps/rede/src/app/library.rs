@@ -36,6 +36,10 @@ use std::sync::Arc;
 /// The narrowest a cover may be drawn; the grid fits as many columns as the
 /// width allows.
 const TILE_MIN: f32 = 172.0;
+/// Where even two of those don't fit (a phone, about 360 points across), a
+/// cover may be this narrow instead, so the grid keeps two columns rather
+/// than one cover the width of the screen. Every desktop window is wider.
+const PHONE_TILE_MIN: f32 = 136.0;
 const GAP_X: f32 = 20.0;
 const GAP_Y: f32 = 24.0;
 /// A cover's corners, as Ond rounds an album's.
@@ -460,7 +464,8 @@ pub fn authors_line(book: &ItemSummary) -> String {
 
 /// Columns and tile width that fill `width`.
 pub fn grid_metrics(width: f32) -> (usize, f32) {
-    let cols = (((width + GAP_X) / (TILE_MIN + GAP_X)).floor() as usize).max(1);
+    let min = if width < 2.0 * TILE_MIN + GAP_X { PHONE_TILE_MIN } else { TILE_MIN };
+    let cols = (((width + GAP_X) / (min + GAP_X)).floor() as usize).max(1);
     let tile = ((width - GAP_X * (cols - 1) as f32) / cols as f32).max(80.0);
     (cols, tile)
 }
@@ -468,13 +473,14 @@ pub fn grid_metrics(width: f32) -> (usize, f32) {
 impl ViewCtx<'_> {
     pub(super) fn library_page(&mut self, ui: &mut Ui) {
         if self.books.len() == 0 {
-            shell::kit::page_heading(ui, "Books", None);
-            ui.add_space(12.0);
+            if !self.phone.compact {
+                shell::kit::page_heading(ui, "Books", None);
+                ui.add_space(12.0);
+            }
             self.no_books(ui);
             return;
         }
-        let loaded = if self.filter == LibraryFilter::All { None } else { self.loaded_stage() };
-        let ids = self.books.shown(self.sort, self.filter, self.positions, loaded, self.downloads, self.effective_library);
+        let ids = self.visible_books();
         self.library_heading(ui, ids.len());
         if self.narrowed_library_empty(ui) {
             return;
@@ -487,18 +493,36 @@ impl ViewCtx<'_> {
         self.book_grid(ui, &ids, (self.sort, self.filter));
     }
 
+    /// The header count and the grid share the same memoized list.
+    pub(super) fn visible_books(&mut self) -> Arc<Vec<usize>> {
+        let loaded = if self.filter == LibraryFilter::All { None } else { self.loaded_stage() };
+        self.books.shown(self.sort, self.filter, self.positions, loaded, self.downloads, self.effective_library)
+    }
+
+    fn library_menus(&mut self, ui: &mut Ui, sort_text: &str) {
+        ui.horizontal(|ui| {
+            self.filter_button(ui);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.sort_button(ui, sort_text));
+        });
+    }
+
     /// "Books", how many are shown, the filter, and the order's menu at the
     /// right end. Where they don't all fit on one line the count goes first,
     /// and then the filter moves to a line of its own under the heading.
     fn library_heading(&mut self, ui: &mut Ui, count: usize) {
         let t = Tokens::of(ui);
+        let sort_text = format!("Sort: {}", self.sort.label());
+        if self.phone.compact {
+            self.library_menus(ui, &sort_text);
+            ui.add_space(8.0);
+            return;
+        }
         let width = |ui: &Ui, text: &str, font: FontId| ui.painter().layout_no_wrap(text.to_owned(), font, t.text).size().x;
         let count_text = match count {
             0 => None,
             1 => Some("1 book".to_owned()),
             n => Some(format!("{n} books")),
         };
-        let sort_text = format!("Sort: {}", self.sort.label());
         let spacing = ui.spacing().item_spacing.x;
         let title_w = width(ui, "Books", FontId::new(24.0, shell::theme::semibold()));
         let count_w = count_text.as_deref().map_or(0.0, |c| spacing + width(ui, c, FontId::proportional(13.0)));
@@ -519,6 +543,21 @@ impl ViewCtx<'_> {
         };
         let mut filter = self.filter;
         let mut changed = false;
+        if pill_w > room {
+            // Too narrow even for the pill alone (a phone): the heading and
+            // count on one line, and the filter and the order as two quiet
+            // menus on the next.
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("Books").font(FontId::new(24.0, shell::theme::semibold())).color(t.text));
+                if let Some(count) = count_text {
+                    ui.label(egui::RichText::new(count).size(13.0).color(t.muted));
+                }
+            });
+            ui.add_space(4.0);
+            self.library_menus(ui, &sort_text);
+            ui.add_space(12.0);
+            return;
+        }
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new("Books").font(FontId::new(24.0, shell::theme::semibold())).color(t.text));
             if let Some(count) = count_text.filter(|_| show_count) {
@@ -540,11 +579,25 @@ impl ViewCtx<'_> {
         ui.add_space(12.0);
     }
 
+    /// "Show: All" and a chevron, opening the filters with the current one
+    /// checked: the pill, where there's no room for it.
+    fn filter_button(&mut self, ui: &mut Ui) {
+        let t = Tokens::of(ui);
+        let resp = self.picker(ui, &format!("Show: {}", self.filter.label()), t.muted);
+        shell::kit::popover_at(&resp, SORT_MENU_W, egui::RectAlign::BOTTOM_START, |ui| {
+            for filter in LibraryFilter::ALL {
+                if shell::kit::check_row(ui, filter.label(), filter == self.filter) && filter != self.filter {
+                    self.actions.push(Action::Prefs(PrefsAction::Filter(filter)));
+                }
+            }
+        });
+    }
+
     /// "Sort: Title" and a chevron, quiet at the heading's right end, opening
     /// the orders with the current one checked.
     fn sort_button(&mut self, ui: &mut Ui, text: &str) {
         let t = Tokens::of(ui);
-        let resp = shell::kit::menu_label(ui, text, t.muted);
+        let resp = self.picker(ui, text, t.muted);
         shell::kit::popover_at(&resp, SORT_MENU_W, egui::RectAlign::BOTTOM_END, |ui| {
             for sort in LibrarySort::ALL {
                 if shell::kit::check_row(ui, sort.label(), sort == self.sort) && sort != self.sort {
@@ -552,6 +605,12 @@ impl ViewCtx<'_> {
                 }
             }
         });
+    }
+
+    /// The filter's or the order's menu label: a thumb's height in the
+    /// compact layout.
+    fn picker(&self, ui: &mut Ui, text: &str, color: egui::Color32) -> egui::Response {
+        if self.phone.compact { shell::kit::menu_label_sized(ui, text, color, super::phone::TOUCH) } else { shell::kit::menu_label(ui, text, color) }
     }
 
     /// A library chosen with no books says so, and offers all of them. True
@@ -902,5 +961,54 @@ mod tests {
         let (cols, tile) = grid_metrics(900.0);
         assert_eq!(cols, 4);
         assert!((tile * cols as f32 + GAP_X * (cols - 1) as f32 - 900.0).abs() < 0.01);
+    }
+
+    /// The library page alone in a phone-sized window, with the page's
+    /// usual margins.
+    fn phone(dir: &std::path::Path) -> egui_kittest::Harness<'static, Option<super::super::RedeApp>> {
+        let mut h = egui_kittest::Harness::builder().with_size(vec2(360.0, 640.0)).build_ui_state(
+            |ui, app: &mut Option<super::super::RedeApp>| {
+                let Some(app) = app else { return };
+                super::super::fixture::whole_window(ui, |ui| {
+                    let page = ui.max_rect().shrink2(vec2(16.0, 12.0));
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(page), |ui| app.view().library_page(ui));
+                });
+            },
+            None,
+        );
+        let ctx = h.ctx.clone();
+        *h.state_mut() = Some(super::super::fixture::app(&ctx, dir, 6));
+        h
+    }
+
+    #[test]
+    fn a_phone_wide_library_trades_the_filter_pill_for_a_menu_that_fits() {
+        use egui_kittest::kittest::Queryable;
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = phone(dir.path());
+        h.run_steps(3);
+        assert!(h.query_by_label("In progress").is_none(), "no pill wider than the screen");
+        for label in ["Show: All", "Sort: Title"] {
+            let r = h.get_by_label(label).rect();
+            assert!(r.left() >= 16.0 && r.right() <= 344.0, "{label} sits inside the page: {r:?}");
+        }
+        h.get_by_label("Show: All").click();
+        h.run_steps(2);
+        h.get_by_label("In progress").click();
+        h.run_steps(2);
+        let app = h.state_mut().as_mut().unwrap();
+        assert!(app.actions.iter().any(|a| matches!(a, Action::Prefs(PrefsAction::Filter(LibraryFilter::InProgress)))));
+    }
+
+    #[test]
+    fn a_phone_wide_grid_keeps_two_columns_and_a_desktop_one_keeps_its_covers() {
+        // 360 points less the page's margins.
+        let (cols, tile) = grid_metrics(328.0);
+        assert_eq!(cols, 2, "two covers across a phone");
+        assert!(tile >= PHONE_TILE_MIN && (tile * 2.0 + GAP_X - 328.0).abs() < 0.01);
+        for width in [2.0 * TILE_MIN + GAP_X, 500.0, 640.0] {
+            let (cols, tile) = grid_metrics(width);
+            assert!(tile >= TILE_MIN, "{width}: {cols} columns of {tile}");
+        }
     }
 }

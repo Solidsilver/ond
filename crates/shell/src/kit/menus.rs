@@ -4,7 +4,10 @@
 //! [`check_row`] (one of a set of choices, checked when it's the one, or
 //! [`nested_check_row`], one nested under the row above it with a count at
 //! its end), [`info_row`] (a fact) and [`switch_row`] (a setting that's on or
-//! off); and the [`menu_label`] and [`menu_heading`] that open a menu.
+//! off; [`switch_row_sized`] at a thumb's height); and the [`menu_label`]
+//! (or [`menu_label_sized`]) and [`menu_heading`] that open a menu. The
+//! command and choice rows are a thumb's height in a pass the app draws
+//! for a touch screen ([`super::set_touch`]), wherever the menu is opened.
 
 use super::controls::switch;
 use super::focus_ring;
@@ -15,9 +18,9 @@ use egui::{Color32, FontId, Rect, Response, Sense, Ui, vec2};
 /// and the menu closes.
 pub fn menu_row(ui: &mut Ui, label: &str) -> bool {
     let t = Tokens::of(ui);
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), menu_row_h(ui)), Sense::click());
     if ui.is_rect_visible(rect) {
-        if resp.hovered() {
+        if lit(ui, &resp) {
             ui.painter().rect_filled(rect, 5.0, t.hover);
         }
         focus_ring(ui, &resp, rect.shrink(2.0), 3.0);
@@ -49,9 +52,9 @@ pub fn nested_check_row(ui: &mut Ui, label: &str, count: Option<&str>, checked: 
 
 fn check_row_with(ui: &mut Ui, label: &str, checked: bool, indent: f32, count: Option<&str>) -> bool {
     let t = Tokens::of(ui);
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), menu_row_h(ui)), Sense::click());
     if ui.is_rect_visible(rect) {
-        if resp.hovered() {
+        if lit(ui, &resp) {
             ui.painter().rect_filled(rect, 5.0, t.hover);
         }
         focus_ring(ui, &resp, rect.shrink(2.0), 3.0);
@@ -84,6 +87,21 @@ fn check_row_with(ui: &mut Ui, label: &str, checked: bool, indent: f32, count: O
     false
 }
 
+/// A [`menu_row`]'s and a [`check_row`]'s height on the desktop.
+pub const MENU_ROW_H: f32 = 24.0;
+
+/// A menu row's height this pass: the desktop's, or a thumb's while the
+/// app draws for a touch screen ([`super::set_touch`]).
+fn menu_row_h(ui: &Ui) -> f32 {
+    if super::touch(ui.ctx()) { super::TOUCH_TARGET } else { MENU_ROW_H }
+}
+
+/// Whether a menu row is lit: hovered, or on a touch screen (where nothing
+/// hovers) held down.
+fn lit(ui: &Ui, resp: &Response) -> bool {
+    resp.hovered() || (super::touch(ui.ctx()) && resp.is_pointer_button_down_on())
+}
+
 /// The room a [`check_row`] keeps at its left for the check.
 const CHECK_GUTTER: f32 = 20.0;
 
@@ -110,10 +128,22 @@ pub fn popover_at<R>(anchor: &Response, width: f32, align: egui::RectAlign, body
         .show(|ui| {
             ui.set_width(width);
             ui.spacing_mut().item_spacing.y = 0.0;
-            ui.add_space(6.0);
-            let out = body(ui);
-            ui.add_space(4.0);
-            out
+            let content = |ui: &mut Ui| {
+                ui.add_space(6.0);
+                let out = body(ui);
+                ui.add_space(4.0);
+                out
+            };
+            if super::touch(ui.ctx()) {
+                // Thumb-sized rows can run past the foot of a phone on its side.
+                let height = ui.ctx().content_rect().height() - egui::Frame::menu(ui.style()).total_margin().sum().y;
+                // The popup initially guesses a smaller height. Let it
+                // grow to its contents before imposing the screen limit.
+                ui.set_max_height(height.max(1.0));
+                egui::ScrollArea::vertical().show(ui, content).inner
+            } else {
+                content(ui)
+            }
         })
         .map(|r| r.inner)
 }
@@ -171,8 +201,20 @@ pub fn info_row(ui: &mut Ui, label: &str, value: &str, color: egui::Color32) {
 /// A row in a popover with `label` at the left and a [`switch`] at the right,
 /// both inset as the popover's rows are, the whole row a target. True when it changed.
 pub fn switch_row(ui: &mut Ui, label: &str, on: &mut bool) -> bool {
+    switch_row_sized(ui, label, on, SWITCH_ROW_H)
+}
+
+/// A [`switch_row`]'s height.
+pub const SWITCH_ROW_H: f32 = 30.0;
+
+/// [`switch_row`] `height` tall, lit while pressed: a thumb's, on a touch
+/// screen.
+pub fn switch_row_sized(ui: &mut Ui, label: &str, on: &mut bool, height: f32) -> bool {
     let t = Tokens::of(ui);
-    let (rect, row) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
+    let (rect, row) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+    if row.is_pointer_button_down_on() {
+        ui.painter().rect_filled(rect, 5.0, t.hover);
+    }
     let rect = rect.shrink2(vec2(POPOVER_PAD, 0.0));
     ui.painter().text(rect.left_center(), egui::Align2::LEFT_CENTER, label, FontId::proportional(13.0), t.text);
     let mut sw = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::Center)));
@@ -221,11 +263,17 @@ const HEADING_CHEVRON_ROOM: f32 = 18.0;
 /// A quiet button that opens a menu: its text and a small chevron, hugging
 /// its content.
 pub fn menu_label(ui: &mut Ui, text: &str, color: Color32) -> Response {
+    menu_label_sized(ui, text, color, 24.0)
+}
+
+/// [`menu_label`] `height` tall, lit while pressed: a thumb's, on a touch
+/// screen. The text and chevron stay their size.
+pub fn menu_label_sized(ui: &mut Ui, text: &str, color: Color32, height: f32) -> Response {
     let t = Tokens::of(ui);
     let galley = ui.painter().layout_no_wrap(text.to_owned(), FontId::proportional(12.0), color);
-    let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 26.0, 24.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 26.0, height), Sense::click());
     if ui.is_rect_visible(rect) {
-        if resp.hovered() {
+        if resp.hovered() || resp.is_pointer_button_down_on() {
             ui.painter().rect_filled(rect, 6.0, t.hover);
         }
         ui.painter().galley(egui::pos2(rect.left() + 8.0, rect.center().y - galley.size().y / 2.0), galley, color);
@@ -276,6 +324,39 @@ mod tests {
         h.get_by_label("Kids").click();
         h.run();
         assert_eq!(h.state().1, Some(1));
+    }
+
+    #[test]
+    fn menu_rows_are_a_thumbs_height_in_a_touch_pass_and_the_desktops_otherwise() {
+        use egui_kittest::kittest::Queryable;
+        for touch in [false, true] {
+            let mut h = themed((), move |ui, _| {
+                if touch {
+                    crate::kit::set_touch(ui.ctx());
+                }
+                menu_row(ui, "Start over");
+                check_row(ui, "Title", true);
+                nested_check_row(ui, "Kids", Some("3"), false, 18.0);
+            });
+            h.run();
+            let want = if touch { crate::kit::TOUCH_TARGET } else { MENU_ROW_H };
+            for label in ["Start over", "Title", "Kids"] {
+                assert_eq!(h.get_by_label(label).rect().height(), want, "{label}, touch {touch}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_touch_pass_lasts_the_one_pass() {
+        let mut h = themed(Vec::new(), |ui, seen: &mut Vec<bool>| {
+            if seen.is_empty() {
+                crate::kit::set_touch(ui.ctx());
+            }
+            seen.push(crate::kit::touch(ui.ctx()));
+        });
+        h.run_steps(2);
+        let seen = &h.state().1;
+        assert!(seen.first() == Some(&true) && seen.last() == Some(&false), "{seen:?}");
     }
 
     #[test]

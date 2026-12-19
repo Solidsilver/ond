@@ -239,17 +239,23 @@ impl ViewCtx<'_> {
         let page = AlbumHeader { album, tracks, facts: &facts, analysing };
         super::layout::into_gutter(ui, |ui| {
             egui::ScrollArea::vertical().id_salt(("album", id)).auto_shrink(false).content_margin(super::layout::gutter()).show(ui, |ui| {
-                self.album_header(ui, &t, &page);
-                ui.add_space(24.0);
-                if tracks.is_empty() {
-                    crate::widgets::empty_state(ui, Icon::Note, "Loading tracks…", "");
-                    return;
-                }
+                // Header, track list and Album details share one column width
+                // so the right edge aligns across the whole page on wide windows.
+                let col_w = ui.available_width().min(shell::kit::LIST_W);
+                ui.allocate_ui_with_layout(vec2(col_w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                    ui.set_max_width(col_w);
+                    self.album_header(ui, &t, &page);
+                    ui.add_space(24.0);
+                    if tracks.is_empty() {
+                        crate::widgets::empty_state(ui, Icon::Note, "Loading tracks…", "");
+                        return;
+                    }
 
-                self.track_list(ui, tracks, &facts.source, ListOpts { numbers: true, artist: false, playlist: None });
-                ui.add_space(16.0);
-                self.album_details(ui, tracks, &facts, analysing > 0);
-                ui.add_space(24.0);
+                    self.track_list(ui, tracks, &facts.source, ListOpts { numbers: true, artist: false, playlist: None });
+                    ui.add_space(16.0);
+                    self.album_details(ui, tracks, &facts, analysing > 0);
+                    ui.add_space(24.0);
+                });
             })
         });
     }

@@ -34,7 +34,23 @@ pub struct Bar {
 
 /// Whether the title bar is ours to draw in (macOS, not in full screen).
 pub fn folded(ctx: &egui::Context) -> bool {
+    #[cfg(feature = "preview")]
+    if ctx.data(|d| d.get_temp::<bool>(unfolded_id())).unwrap_or(false) {
+        return false;
+    }
     cfg!(target_os = "macos") && !ctx.input(|i| i.viewport().fullscreen.unwrap_or(false))
+}
+
+/// Lets the UI snapshots draw a Linux window that isn't full screen when
+/// they're taken on a Mac: no title bar folded in, so no gap for the lights.
+#[cfg(feature = "preview")]
+pub fn preview_unfolded(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(unfolded_id(), on));
+}
+
+#[cfg(feature = "preview")]
+fn unfolded_id() -> egui::Id {
+    egui::Id::unique("chrome-preview-unfolded")
 }
 
 /// How long the window's size must hold still before a resize counts as over.

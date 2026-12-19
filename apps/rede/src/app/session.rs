@@ -194,7 +194,7 @@ impl RedeApp {
         let bridge = self.sign_in_bridge();
         let Some(form) = self.login.as_mut().filter(|f| !f.busy && f.status.is_some() && f.server.trim() == f.checked_server) else { return };
         if !crate::openid::SUPPORTED {
-            form.error = Some("Browser sign-in is only available on macOS for now. Use an Audiobookshelf password on Linux.".into());
+            form.error = Some(crate::openid::UNSUPPORTED.into());
             return;
         }
         form.busy = true;
@@ -239,8 +239,15 @@ impl RedeApp {
                     self.openid_redirect(url);
                 }
             }
-            #[cfg(any(target_os = "macos", test))]
-            AccountMsg::Redirect(url) => self.openid_redirect(url),
+            #[cfg(any(target_os = "macos", target_os = "linux", test))]
+            AccountMsg::Redirect(url) => {
+                // A link handed over by a second launch (see `openid::linux`)
+                // brings the window forward, as Launch Services does on macOS.
+                if cfg!(target_os = "linux") && self.openid.pending.is_some() {
+                    self.ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                }
+                self.openid_redirect(url)
+            }
             AccountMsg::OpenIdAuthenticated { session, account, client, login, warning } => {
                 if session != self.bridge.session() {
                     self.bridge.discard_login(client);
@@ -350,11 +357,13 @@ impl RedeApp {
         self.playback_control(crate::player::Control::Stop);
         self.playback_generation += 1;
         self.opening = false;
+        self.clear_chapter_jump();
         let finished = self.listening.take().map(crate::listening::Listening::finish);
         if let Some(engine) = self.engine.take() {
             engine.shutdown(Duration::from_secs(2));
         }
         self.player = crate::player::Player::default();
+        self.keep_awake();
         self.positions.clear();
         self.bookmarks = super::bookmarks::State::default();
         self.reconciliation = None;
@@ -614,7 +623,7 @@ impl RedeApp {
                 if crate::openid::SUPPORTED {
                     "This server offers no sign-in method Rede supports. Ask its admin to turn on passwords or OpenID."
                 } else {
-                    "Browser sign-in is only available on macOS for now. Ask your admin to enable an Audiobookshelf password for this account."
+                    "Browser sign-in isn't available on Windows yet. Ask your admin to enable an Audiobookshelf password for this account."
                 },
             );
         }
@@ -633,7 +642,7 @@ impl RedeApp {
         if form.busy {
             ui.add_space(16.0);
             ui.vertical_centered(|ui| {
-                if crate::widgets::link(ui, "Cancel", egui::FontId::proportional(12.0), t.accent).clicked() {
+                if link(ui, "Cancel", t.accent).clicked() {
                     action = Some(Action::CancelSignIn);
                 }
             });
@@ -687,12 +696,17 @@ fn waiting_ui(ui: &mut egui::Ui, t: &Tokens, pending: &crate::openid::Pending, e
         let body = format!("Signing in to {host}. When you're done, your browser brings you back here.");
         ui.add(egui::Label::new(egui::RichText::new(body).size(12.0).color(t.muted)).wrap());
         ui.add_space(20.0);
-        if shell::kit::secondary(ui, "Cancel").clicked() {
+        let cancel = if shell::kit::touch(ui.ctx()) {
+            shell::kit::secondary_sized(ui, "Cancel", egui::vec2(0.0, shell::kit::TOUCH_TARGET))
+        } else {
+            shell::kit::secondary(ui, "Cancel")
+        };
+        if cancel.clicked() {
             action = Some(Action::CancelSignIn);
         }
         if !exchanging {
-            ui.add_space(12.0);
-            if crate::widgets::link(ui, "Open the browser again", egui::FontId::proportional(12.0), t.accent).clicked() {
+            ui.add_space(if shell::kit::touch(ui.ctx()) { 4.0 } else { 12.0 });
+            if link(ui, "Open the browser again", t.accent).clicked() {
                 action = Some(Action::ReopenBrowser);
             }
         }
@@ -702,6 +716,16 @@ fn waiting_ui(ui: &mut egui::Ui, t: &Tokens, pending: &crate::openid::Pending, e
         kit::notice(ui, "Rede's link isn't allowed on this server", crate::openid::FALLBACK);
     }
     action
+}
+
+/// One of the sign-in's links, in a thumb's target on a phone.
+fn link(ui: &mut egui::Ui, text: &str, color: egui::Color32) -> egui::Response {
+    let font = egui::FontId::proportional(12.0);
+    if shell::kit::touch(ui.ctx()) {
+        shell::kit::link_sized(ui, text, font, color, shell::kit::TOUCH_TARGET)
+    } else {
+        crate::widgets::link(ui, text, font, color)
+    }
 }
 
 /// What the sign-in is waiting on.

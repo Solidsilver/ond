@@ -65,6 +65,9 @@ pub struct UiState {
     pub panel: super::panel::PanelState,
     /// Settings' tab, kept while the page is away.
     pub settings: super::settings_page::Tab,
+    /// In the compact layout, Settings shows its list of tabs rather than
+    /// the one in `settings`.
+    pub settings_menu: bool,
     /// Confirmations and offers over the foot of the window: a bookmark
     /// made or deleted, a position picked up from another device.
     pub toasts: shell::kit::Toasts<super::Action>,

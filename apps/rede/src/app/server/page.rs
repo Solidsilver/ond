@@ -23,15 +23,19 @@ impl ViewCtx<'_> {
         let t = Tokens::of(ui);
         let server = self.server;
         ui.horizontal(|ui| {
-            kit::page_heading(ui, server.label(), None);
-            // The pill is one piece, so a right-to-left layout keeps its
-            // segments in reading order.
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let mut picked = section;
-                if kit::choice(ui, &Section::ALL, &mut picked, None, |s| s.label().into()) {
-                    self.actions.push(Action::Go(Route::Server(picked)));
-                }
-            });
+            if !self.phone.compact {
+                kit::page_heading(ui, server.label(), None);
+            }
+            if Section::ALL.len() > 1 {
+                // The pill is one piece, so a right-to-left layout keeps its
+                // segments in reading order.
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let mut picked = section;
+                    if kit::choice(ui, &Section::ALL, &mut picked, None, |s| s.label().into()) {
+                        self.actions.push(Action::Go(Route::Server(picked)));
+                    }
+                });
+            }
         });
         let Some(admin) = server.admin.clone() else {
             kit::empty_state(

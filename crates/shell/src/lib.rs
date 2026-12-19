@@ -14,6 +14,7 @@ pub mod clock;
 pub mod colors;
 pub mod csd;
 pub mod icons;
+pub mod inhibit;
 pub mod keys;
 pub mod kit;
 pub mod now_playing;

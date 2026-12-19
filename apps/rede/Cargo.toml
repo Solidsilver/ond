@@ -20,7 +20,7 @@ streamcache = { version = "0.7.0-beta.5", path = "../../crates/streamcache" }
 anyhow = "1.0.104"
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 directories = "6.0.0"
-eframe = { version = "0.37.0", default-features = false, features = ["wgpu", "default_fonts", "system_fonts", "accesskit", "clipboard", "links"] }
+eframe = { version = "0.37.0", default-features = false, features = ["wgpu", "wayland", "default_fonts", "system_fonts", "accesskit", "clipboard", "links"] }
 egui = "0.37.0"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 keyring = "4.2.0"
@@ -49,6 +49,10 @@ testkit = { path = "../../crates/testkit" }
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = { version = "0.1.34", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+# getuid, to check that the folder sign-in links pass through is the user's own.
+libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.5"

@@ -168,6 +168,34 @@ fn a_long_pause_rewinds_on_resume_and_short_pauses_do_not() {
 }
 
 #[test]
+fn a_seek_during_a_long_pause_resumes_at_the_chosen_chapter() {
+    let engine = Fake::default();
+    let mut player = Player::default();
+    let now = Instant::now();
+    player.load(opened(true), 1.0, &engine, now).unwrap();
+    let mut notes = Vec::new();
+    player.control(Control::Toggle, 5.0, &engine, now, &mut notes);
+    let later = now + Duration::from_secs(600);
+    player.control(Control::Seek(40.0), 5.0, &engine, later, &mut notes);
+    player.control(Control::Toggle, 5.0, &engine, later, &mut notes);
+    assert_eq!(player.position, 40.0);
+    assert!(!player.paused);
+}
+
+#[test]
+fn following_another_device_keeps_the_long_pause_rewind() {
+    let engine = Fake::default();
+    let mut player = Player::default();
+    let now = Instant::now();
+    player.load(opened(true), 1.0, &engine, now).unwrap();
+    let mut notes = Vec::new();
+    player.control(Control::Toggle, 5.0, &engine, now, &mut notes);
+    player.follow_position(40.0, &engine);
+    player.control(Control::Toggle, 5.0, &engine, now + Duration::from_secs(600), &mut notes);
+    assert_eq!(player.position, 35.0);
+}
+
+#[test]
 fn reports_count_wall_time_and_exclude_pause_and_buffering() {
     let engine = Fake::default();
     let mut player = Player::default();
@@ -222,6 +250,29 @@ fn the_last_file_finishes_the_book_and_closes_the_session() {
     player.event(&ended, &engine, now, &mut notes);
     assert!(!player.active);
     assert!(matches!(&notes[0], Note::Report { update, close: true } if update.finished && update.position.secs() == 100.0));
+}
+
+#[test]
+fn a_media_key_after_the_book_finishes_neither_seeks_nor_unfinishes_it() {
+    use shell::now_playing::Remote;
+    let engine = Fake::default();
+    let mut player = Player::default();
+    let now = Instant::now();
+    player.load(opened(true), 1.0, &engine, now).unwrap();
+    let file = &player.book.as_ref().unwrap().files[0];
+    let ended = Event::Ended { track_id: file.id.clone(), token: file.token };
+    let mut notes = Vec::new();
+    player.event(&ended, &engine, now, &mut notes);
+    assert!(matches!(&notes[..], [Note::Report { update, close: true }] if update.finished));
+    let sent = engine.sent.borrow().len();
+    for remote in [Remote::Previous, Remote::Next, Remote::SkipBy(-30.0), Remote::Seek(10.0)] {
+        if let Some(control) = crate::now_playing::control(remote, &player, 15, 30) {
+            player.control(control, 5.0, &engine, now, &mut notes);
+        }
+    }
+    assert_eq!(notes.len(), 1, "nothing reports the book unfinished");
+    assert_eq!(engine.sent.borrow().len(), sent, "nothing reaches the engine");
+    assert_eq!((player.position, player.active), (100.0, false));
 }
 
 #[test]

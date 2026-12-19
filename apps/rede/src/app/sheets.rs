@@ -2,7 +2,9 @@
 //! shortcuts (⌘/), with its title and a × at the top; Settings (⌘,), the
 //! kit's window with Rede's tabs (see `settings_page`); and the questions
 //! before signing out, before removing an account, and before removing
-//! every download. Esc or a click outside closes each.
+//! every download. Esc or a click outside closes each. In the compact
+//! layout Settings fills the window instead (see `settings_page`), and a
+//! question asked from it shows over it.
 
 use super::settings_page::Tab;
 use super::view_ctx::ViewCtx;
@@ -31,6 +33,13 @@ pub enum Sheet {
     RemoveSource(accounts::AccountId),
 }
 
+impl Sheet {
+    /// A question asked from Settings, which goes back there.
+    pub fn is_from_settings(self) -> bool {
+        matches!(self, Sheet::SignOut { from_settings: true } | Sheet::RemoveDownloads | Sheet::SignOutOf(_) | Sheet::RemoveSource(_))
+    }
+}
+
 /// A group of shortcuts: its name, and each row's description and keys.
 type Group = (&'static str, &'static [(&'static str, &'static [&'static str])]);
 
@@ -47,6 +56,7 @@ const SHORTCUTS: [Group; 4] = [
             ("Slower", &["["]),
             ("Faster", &["]"]),
             ("Volume up, volume down", &["⌘↑", "⌘↓"]),
+            ("Mute / unmute", &["M"]),
         ],
     ),
     ("Chapters", &[("Previous chapter", &["⇧←"]), ("Next chapter", &["⇧→"]), ("Show / hide chapters", &["⌥⌘U"]), ("Add bookmark", &["⌘B"])]),
@@ -64,10 +74,11 @@ const SHORTCUTS: [Group; 4] = [
         "Navigation",
         &[
             ("Back, forward", &["⌘[", "⌘]"]),
+            ("Places (Home – Stats)", &["⌘1", "⌘5"]),
             ("Search", &["⌘K", "⌘F", "/"]),
             ("Collapse / expand sidebar", &["⌥⌘S"]),
             ("Settings", &["⌘,"]),
-            ("Keyboard shortcuts", &["⌘/"]),
+            ("Keyboard shortcuts", &["⌘/", "?"]),
             ("Close a sheet or menu", &["esc"]),
         ],
     ),
@@ -79,6 +90,9 @@ impl RedeApp {
         let Some(sheet) = self.sheet else { return };
         if sheet == Sheet::Settings {
             return self.settings_window(ctx);
+        }
+        if self.phone.compact && sheet.is_from_settings() {
+            self.phone_settings(ctx, false);
         }
         let modal = egui::Modal::new(egui::Id::unique("sheet").with(sheet)).frame(kit::sheet_frame(ctx)).show(ctx, |ui| {
             let mut view = self.view();
@@ -101,8 +115,12 @@ impl RedeApp {
 }
 
 impl RedeApp {
-    /// Settings in the kit's window, Ond's, on the tab last shown.
+    /// Settings in the kit's window, Ond's, on the tab last shown; in the
+    /// compact layout, the whole window.
     fn settings_window(&mut self, ctx: &egui::Context) {
+        if self.phone.compact {
+            return self.phone_settings(ctx, true);
+        }
         let labels = Tab::ALL.map(Tab::label);
         let at = Tab::ALL.iter().position(|tab| *tab == self.ui.settings).unwrap_or(0);
         let window = kit::settings_window(ctx, super::BAR_H, &labels, at, "rede-settings", |ui, i| self.view().settings_tab(ui, Tab::ALL[i]));
@@ -184,6 +202,6 @@ impl ViewCtx<'_> {
     /// in a narrow window (the Player). True when its × was clicked.
     fn shortcuts_sheet(&mut self, ui: &mut Ui) -> bool {
         let groups: Vec<kit::ShortcutGroup<'_>> = SHORTCUTS.iter().map(|(name, rows)| kit::ShortcutGroup { name, rows: rows.to_vec() }).collect();
-        kit::shortcuts_sheet(ui, &groups, 1..=2, true)
+        kit::shortcuts_sheet(ui, &groups, 1..=2)
     }
 }

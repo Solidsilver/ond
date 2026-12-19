@@ -80,6 +80,13 @@ struct Envelope {
     id: Option<shelf::ProgressId>,
 }
 impl Listening {
+    /// Capture requests without opening a server session or audio output.
+    #[cfg(test)]
+    pub fn capture() -> (Self, mpsc::UnboundedReceiver<Request>) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        (Self(tx), rx)
+    }
+
     pub fn send(&self, request: Request) {
         let _ = self.0.send(request);
     }

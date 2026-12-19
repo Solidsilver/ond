@@ -117,7 +117,7 @@ impl ViewCtx<'_> {
 
         let footer_h = 40.0;
         let list_h = (ui.available_height() - footer_h).max(60.0);
-        egui::ScrollArea::vertical().id_salt("queue").max_height(list_h).auto_shrink([false, false]).show_viewport(ui, |ui, viewport| {
+        let out = egui::ScrollArea::vertical().id_salt("queue").max_height(list_h).auto_shrink([false, false]).show_viewport(ui, |ui, viewport| {
             ui.spacing_mut().item_spacing.y = 0.0;
             if history {
                 self.history(ui, viewport);
@@ -125,6 +125,11 @@ impl ViewCtx<'_> {
                 self.up_next(ui, viewport, now, remaining);
             }
         });
+        if lyrics_tab {
+            shell::kit::fade_below_into(ui, &out, t.panel);
+        } else if !self.ui.prefs.backdrop {
+            shell::kit::fade_below_into(ui, &out, t.bg);
+        }
         self.queue_keys(ui);
 
         // Footer: what happens when the queue runs out.

@@ -122,9 +122,30 @@ pub fn preview(ctx: &Context, on: bool) {
     store(ctx, State { preview: on, ..state(ctx) });
 }
 
-/// Whether we draw the controls now (not in full screen, where there are none).
+/// Whether we draw the controls now: not in full screen, where there are
+/// none, nor maximized in a frame that asked for [`hide_when_maximized`].
 pub fn active(ctx: &Context) -> bool {
-    state(ctx).drawn && !ctx.input(|i| i.viewport().fullscreen.unwrap_or(false))
+    let (maximized, fullscreen) = ctx.input(|i| (i.viewport().maximized.unwrap_or(false), i.viewport().fullscreen.unwrap_or(false)));
+    state(ctx).drawn && !fullscreen && !(maximized && hidden_when_maximized(ctx))
+}
+
+/// This frame, a maximized window draws no buttons and keeps no room for
+/// them, as in full screen. A phone's shell (Phosh) maximizes every window
+/// and closes apps from its own overview, so a layout made for a phone has
+/// no use for them; a floating window keeps them. Lasts the one pass: call
+/// it each frame, before the bar asks [`reserved`].
+pub fn hide_when_maximized(ctx: &Context) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(hide_id(), pass));
+}
+
+fn hidden_when_maximized(ctx: &Context) -> bool {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data(|d| d.get_temp::<u64>(hide_id())) == Some(pass)
+}
+
+fn hide_id() -> Id {
+    Id::unique("csd-hide-when-maximized")
 }
 
 /// The room the buttons take on `side` of the bar, 0 when we draw none there.
@@ -364,5 +385,31 @@ mod tests {
         assert_eq!(Layout::parse("close,minimize,maximize:"), Layout { left: vec![Button::Close, Button::Minimize, Button::Maximize], right: vec![] });
         assert_eq!(Layout::parse("icon:spacer,close"), Layout { left: vec![], right: vec![Button::Close] });
         assert_eq!(Layout::parse("close"), Layout { left: vec![], right: vec![Button::Close] });
+    }
+
+    #[test]
+    fn a_maximized_window_hides_its_buttons_only_in_a_frame_that_asks() {
+        let ctx = Context::default();
+        preview(&ctx, true);
+        set_window(&ctx, true, true);
+        let room = |ctx: &Context| reserved(ctx, Side::Left) + reserved(ctx, Side::Right);
+        let frame = |maximized: bool, ask: bool| {
+            let mut input = egui::RawInput::default();
+            input.viewports.entry(egui::ViewportId::ROOT).or_default().maximized = Some(maximized);
+            let mut seen = None;
+            let mut out = ctx.run_pass(input, |ctx| {
+                if ask {
+                    hide_when_maximized(ctx);
+                }
+                seen = Some((active(ctx), room(ctx)));
+            });
+            out.textures_delta.clear();
+            seen.expect("the pass ran")
+        };
+        let (on, shown) = frame(true, false);
+        assert!(on && shown > 0.0, "a maximized desktop window keeps its buttons");
+        assert_eq!(frame(true, true), (false, 0.0));
+        assert_eq!(frame(true, false), (true, shown), "the request lasts one frame");
+        assert_eq!(frame(false, true), (true, shown), "a floating window keeps its buttons");
     }
 }

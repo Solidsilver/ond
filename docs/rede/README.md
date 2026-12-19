@@ -39,13 +39,13 @@ Start Rede from your app menu, or run `~/.local/bin/rede`. To remove it, run `./
 
 The bundles need glibc 2.39 or newer (Ubuntu 24.04, Fedora 40, Debian 13), PipeWire's library (`libpipewire-0.3`), and a working graphics driver. Tokens are stored in a Secret Service keyring such as GNOME Keyring or KWallet; it must be running and unlocked.
 
-**Linux beta limitations:** sign in with an Audiobookshelf username and password. Browser/OpenID sign-in and system media controls (MPRIS/media keys) are not supported on Linux yet. Rede's own controls and keyboard shortcuts work while its window has focus.
+The published Linux beta 7 supports password sign-in. Linux builds from this checkout also support OpenID. System media controls (MPRIS/media keys) are still unavailable on Linux.
 
 ## Connect
 
-Enter your Audiobookshelf server address, then sign in. Audiobookshelf 2.26 or newer is required; 2.36 or newer is recommended. Password sign-in works on both platforms; macOS also supports browser/OpenID sign-in.
+Enter your Audiobookshelf server address, then sign in. Audiobookshelf 2.26 or newer is required. We recommend 2.36 or newer.
 
-For OpenID, allow `rede://oauth` in your server's mobile redirect URIs. Rede can fall back to `audiobookshelf://oauth`, but macOS may ask which app should open that shared scheme. Launch the installed app bundle, not `cargo run`, to receive browser redirects.
+For OpenID, allow `rede://oauth` in your server's mobile redirect URIs. Start the installed app so the browser can return to it. On Linux, install the Flatpak or run the Linux bundle's installer to register the link. Only macOS also accepts the shared `audiobookshelf://oauth` fallback.
 
 You can sign in to more than one account and switch between them from the foot of the sidebar; one is shown at a time. Local audiobook folders, podcasts, Windows bundles and a merged multi-account library are not part of this beta. Output follows your system's selected device; choose another device in system settings. Rede checks for updates once a day and can install them itself; see Settings › About.
 
@@ -72,7 +72,7 @@ Rede keeps its data separate from Ond:
 | Caches | `~/Library/Caches/dev.solidsilver.rede/` | `~/.cache/rede/` |
 | Logs | `~/Library/Logs/Rede/rede.log` | `~/.local/state/rede/logs/rede.log` |
 
-Downloads use the folder shown in Settings › Downloads.
+Downloads use the folder shown in Settings › Downloads. If streaming already cached a complete audio file, Rede can save it for offline listening immediately. On the same filesystem, the download and the cache can share one copy. Clearing the stream cache leaves the download available.
 
 Report problems at [GitHub Issues](https://github.com/Solidsilver/ond/issues), with the Rede version, OS and architecture, Audiobookshelf version, and steps to reproduce. For playback problems, include the audio format and whether the book has one file or several. Never post passwords, tokens or browser redirect URLs; review logs before sharing them.
 

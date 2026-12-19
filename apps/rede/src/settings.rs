@@ -82,6 +82,123 @@ impl LibraryFilter {
     }
 }
 
+/// A place the compact layout's tab bar can hold, in the order the sidebar
+/// lists them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Place {
+    Home,
+    Library,
+    Series,
+    Downloads,
+    Stats,
+}
+
+impl Place {
+    pub const ALL: [Place; 5] = [Place::Home, Place::Library, Place::Series, Place::Downloads, Place::Stats];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Place::Home => "Home",
+            Place::Library => "Library",
+            Place::Series => "Series",
+            Place::Downloads => "Downloads",
+            Place::Stats => "Stats",
+        }
+    }
+}
+
+/// One place in the tab bar, and whether it shows there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct PhoneTab {
+    pub place: Place,
+    pub shown: bool,
+}
+
+/// The compact layout's tab bar: every [`Place`] once, in the order the tabs
+/// go, each shown or hidden, and always at least one shown. Saved as a list
+/// of `{place, shown}`; an entry this build can't read (a newer Rede's place)
+/// is dropped, a place the list lacks goes at the end shown, and a repeat
+/// keeps its first entry, so any list reads as a whole tab bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PhoneTabs([PhoneTab; 5]);
+
+impl Default for PhoneTabs {
+    fn default() -> Self {
+        Self(Place::ALL.map(|place| PhoneTab { place, shown: true }))
+    }
+}
+
+impl PhoneTabs {
+    /// The tab bar `tabs` describe, made whole as the saved list is.
+    pub fn new(tabs: impl IntoIterator<Item = PhoneTab>) -> Self {
+        let mut out = Vec::with_capacity(Place::ALL.len());
+        for tab in tabs {
+            if !out.iter().any(|t: &PhoneTab| t.place == tab.place) {
+                out.push(tab);
+            }
+        }
+        for place in Place::ALL {
+            if !out.iter().any(|t| t.place == place) {
+                out.push(PhoneTab { place, shown: true });
+            }
+        }
+        if !out.iter().any(|t| t.shown) {
+            out[0].shown = true;
+        }
+        Self(out.try_into().expect("every place once"))
+    }
+
+    /// Every place, in order, shown or not.
+    pub fn all(&self) -> &[PhoneTab; 5] {
+        &self.0
+    }
+
+    /// The places the tab bar shows, in order.
+    pub fn shown(&self) -> impl Iterator<Item = Place> + '_ {
+        self.0.iter().filter(|t| t.shown).map(|t| t.place)
+    }
+
+    pub fn is_shown(&self, place: Place) -> bool {
+        self.0.iter().any(|t| t.place == place && t.shown)
+    }
+
+    /// `place` shown or hidden. Hiding the last one shown changes nothing.
+    pub fn with_shown(self, place: Place, shown: bool) -> Self {
+        let tabs = self.0.map(|t| if t.place == place { PhoneTab { shown, ..t } } else { t });
+        if tabs.iter().any(|t| t.shown) { Self(tabs) } else { self }
+    }
+
+    /// `place` moved `by` steps along the bar (negative is toward the start),
+    /// stopping at either end.
+    pub fn moved(self, place: Place, by: isize) -> Self {
+        let mut tabs = self.0;
+        let Some(at) = tabs.iter().position(|t| t.place == place) else { return self };
+        let to = at.saturating_add_signed(by).min(tabs.len() - 1);
+        let tab = tabs[at];
+        if to > at {
+            tabs.copy_within(at + 1..=to, at);
+        } else {
+            tabs.copy_within(to..at, to + 1);
+        }
+        tabs[to] = tab;
+        Self(tabs)
+    }
+}
+
+impl Serialize for PhoneTabs {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(s)
+    }
+}
+
+impl<'de> Deserialize<'de> for PhoneTabs {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let entries = Vec::<serde_json::Value>::deserialize(d)?;
+        Ok(Self::new(entries.into_iter().filter_map(|e| serde_json::from_value(e).ok())))
+    }
+}
+
 /// A library the account had at its last sync, remembered so the shelf can be
 /// read at the next start before the server answers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -206,6 +323,8 @@ pub struct Settings {
     pub scope: Scope,
     #[serde(default)]
     pub theme: shell::theme::ThemePref,
+    #[serde(default, deserialize_with = "shell::theme::lenient_accent")]
+    pub accent: shell::theme::Accent,
     /// How large the interface is drawn, in percent (one of
     /// [`shell::zoom::STEPS`]; any other number reads as the nearest).
     #[serde(default = "shell::zoom::default_percent", deserialize_with = "shell::zoom::lenient")]
@@ -228,6 +347,9 @@ pub struct Settings {
     /// shows the places and the account by name.
     #[serde(default)]
     pub sidebar_collapsed: bool,
+    /// The compact layout's tabs: their order, and which show.
+    #[serde(default)]
+    pub phone_tabs: PhoneTabs,
 }
 
 impl Default for Settings {
@@ -239,6 +361,7 @@ impl Default for Settings {
             accounts: Vec::new(),
             scope: Scope::default(),
             theme: Default::default(),
+            accent: Default::default(),
             zoom: shell::zoom::DEFAULT,
             sort: Default::default(),
             filter: Default::default(),
@@ -247,6 +370,7 @@ impl Default for Settings {
             window: Default::default(),
             show_panel: false,
             sidebar_collapsed: false,
+            phone_tabs: PhoneTabs::default(),
         }
     }
 }
@@ -535,6 +659,54 @@ impl Paths {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tab_bar_keeps_its_order_and_hidden_places_through_a_save() {
+        let tabs = PhoneTabs::default().moved(Place::Stats, -4).with_shown(Place::Series, false);
+        let order: Vec<Place> = tabs.all().iter().map(|t| t.place).collect();
+        assert_eq!(order, [Place::Stats, Place::Home, Place::Library, Place::Series, Place::Downloads]);
+        assert_eq!(tabs.shown().collect::<Vec<_>>(), [Place::Stats, Place::Home, Place::Library, Place::Downloads]);
+        let saved = Settings { phone_tabs: tabs, ..Settings::default() };
+        let back = Settings::from_json(&serde_json::to_vec(&saved).unwrap()).unwrap();
+        assert_eq!(back.phone_tabs, tabs);
+        assert_eq!(Settings::from_json(b"{}").unwrap().phone_tabs, PhoneTabs::default(), "an older file shows every tab");
+    }
+
+    #[test]
+    fn a_tab_list_from_another_build_reads_as_a_whole_tab_bar() {
+        let json = br#"{"phone_tabs":[{"place":"podcasts","shown":true},{"place":"stats","shown":false},{"place":"home","shown":false},
+            {"place":"stats","shown":true},"junk"]}"#;
+        let tabs = Settings::from_json(json).unwrap().phone_tabs;
+        let order: Vec<Place> = tabs.all().iter().map(|t| t.place).collect();
+        assert_eq!(
+            order,
+            [Place::Stats, Place::Home, Place::Library, Place::Series, Place::Downloads],
+            "unknown and repeated entries drop, missing ones follow"
+        );
+        assert!(!tabs.is_shown(Place::Stats) && !tabs.is_shown(Place::Home) && tabs.is_shown(Place::Library));
+        let none = Settings::from_json(br#"{"phone_tabs":[{"place":"home","shown":false}],"sort":"author"}"#).unwrap();
+        assert!(none.phone_tabs.shown().count() >= 1);
+        assert_eq!(none.sort, LibrarySort::Author);
+        assert_eq!(
+            Settings::from_json(br#"{"phone_tabs":"wide","sort":"author"}"#).unwrap().phone_tabs,
+            PhoneTabs::default(),
+            "a list that isn't one is the default"
+        );
+    }
+
+    #[test]
+    fn the_last_tab_shown_cant_be_hidden_and_moves_stop_at_the_ends() {
+        let mut tabs = PhoneTabs::default();
+        for place in Place::ALL {
+            tabs = tabs.with_shown(place, false);
+        }
+        assert_eq!(tabs.shown().collect::<Vec<_>>(), [Place::Stats], "the last one shown stays");
+        let tabs = PhoneTabs::default();
+        assert_eq!(tabs.moved(Place::Home, -1), tabs);
+        assert_eq!(tabs.moved(Place::Stats, 3), tabs);
+        assert_eq!(tabs.moved(Place::Home, 1).all()[1].place, Place::Home);
+        assert_eq!(tabs.moved(Place::Downloads, 99).all()[4].place, Place::Downloads);
+    }
 
     #[test]
     fn update_preferences_round_trip_betas_and_unknown_channels_follow_the_build() {

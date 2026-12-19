@@ -40,12 +40,19 @@ const CARDS_AT_LEAST: usize = 4;
 const RECENT_ROWS: usize = 2;
 /// The resume button's side.
 const PLAY: f32 = 32.0;
+/// Between Continue listening and Recently added. A phone's single column
+/// already ends its last card with [`CARD_GAP`], and a desktop's gap there
+/// reads as a hole on a screen that shows two cards' worth.
+const SECTION_GAP: f32 = 32.0;
+const PHONE_SECTION_GAP: f32 = 8.0;
 
 impl ViewCtx<'_> {
     pub(super) fn home_page(&mut self, ui: &mut Ui) {
         let t = Tokens::of(ui);
-        shell::kit::page_heading(ui, "Home", None);
-        ui.add_space(12.0);
+        if !self.phone.compact {
+            shell::kit::page_heading(ui, "Home", None);
+            ui.add_space(12.0);
+        }
         if self.books.len() == 0 {
             self.no_books(ui);
             return;
@@ -65,7 +72,7 @@ impl ViewCtx<'_> {
             if recent.is_empty() {
                 return;
             }
-            ui.add_space(32.0);
+            ui.add_space(if self.phone.compact { PHONE_SECTION_GAP } else { SECTION_GAP });
             section_heading(ui, &t, "Recently added", None);
             let (cols, tile) = grid_metrics(ui.available_width());
             for row in recent.chunks(cols).take(RECENT_ROWS) {

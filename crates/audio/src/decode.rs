@@ -518,13 +518,18 @@ impl Ctx {
             let (cancel, seek, probed) = (self.cancel.clone(), self.seek_pending.clone(), probed.clone());
             Arc::new(move || cancel.load(Ordering::Relaxed) || (probed.load(Ordering::Relaxed) && seek.load(Ordering::Relaxed)))
         };
-        let mss = MediaSourceStream::new(
-            open_source(src, self.cache.as_ref(), abort).map_err(|(kind, message)| {
-                self.error_kind = kind;
-                message
-            })?,
-            Default::default(),
-        );
+        let source = open_source(src, self.cache.as_ref(), abort).map_err(|(kind, message)| {
+            self.error_kind = kind;
+            message
+        })?;
+        let source = mp4::mend(source).map_err(|e| {
+            let e = SymError::IoError(e);
+            if stream_unavailable(src, &e) {
+                self.error_kind = crate::ErrorKind::Unavailable;
+            }
+            format!("read: {e}")
+        })?;
+        let mss = MediaSourceStream::new(source, Default::default());
 
         let mut hint = Hint::new();
         if let Some(ext) = &src.suffix {
@@ -542,7 +547,23 @@ impl Ctx {
         let track_id = track.id;
         let total_frames = track.num_frames;
         let time_base = track.time_base;
-        let params = track.codec_params.as_ref().and_then(|p| p.audio()).ok_or("track has no audio codec parameters")?.clone();
+        let mut params = track.codec_params.as_ref().and_then(|p| p.audio()).ok_or("track has no audio codec parameters")?.clone();
+        let declared_rate = params.sample_rate;
+        let total_frames = match he_aac_core(&params) {
+            Some(core) => {
+                tracing::info!("{}: HE-AAC, playing its {} Hz AAC-LC core", src.id, core.rate);
+                params.extra_data = Some(core.config);
+                params.sample_rate = Some(core.rate);
+                params.channels = core.channels.or(params.channels);
+                // Counted at the rate the container declared, which is SBR's doubled one.
+                total_frames.map(|f| declared_rate.filter(|r| *r > 0).map_or(f, |r| f * core.rate as u64 / r as u64))
+            }
+            None => total_frames,
+        };
+        if let Some(config) = lone_core_coder_flag(&params) {
+            tracing::info!("{}: AAC config says it depends on a core coder it doesn't name; ignoring that", src.id);
+            params.extra_data = Some(config);
+        }
         // `gapless` makes decoders that support it (MP3, Vorbis) drop encoder delay and padding.
         let mut opts = AudioDecoderOptions::default();
         opts.gapless = true;
@@ -1415,6 +1436,144 @@ fn codecs() -> &'static symphonia::core::codecs::registry::CodecRegistry {
     });
     &CODECS
 }
+
+/// The AAC-LC core of an HE-AAC stream.
+struct AacCore {
+    config: Box<[u8]>,
+    rate: u32,
+    channels: Option<Channels>,
+}
+
+/// An AAC config that declares SBR (HE-AAC, object type 5) or SBR with
+/// parametric stereo (HE-AAC v2, type 29), rewritten as the plain AAC-LC
+/// config of the core every such stream carries.
+///
+/// Symphonia decodes AAC-LC only and refuses a config that names SBR. It
+/// already plays the core when SBR is signalled the implicit way, in the
+/// stream rather than the config, so this makes the explicit way match: the
+/// band above half the core rate (about 11 kHz for most audiobooks) is lost,
+/// and a v2 stream plays as the mono it was coded in.
+fn he_aac_core(params: &symphonia::core::codecs::audio::AudioCodecParameters) -> Option<AacCore> {
+    use symphonia::core::audio::layouts::{CHANNEL_LAYOUT_MONO, CHANNEL_LAYOUT_STEREO};
+    use symphonia::core::codecs::audio::well_known::CODEC_ID_AAC;
+    if params.codec != CODEC_ID_AAC {
+        return None;
+    }
+    let asc = params.extra_data.as_deref()?;
+    let mut bits = Bits { buf: asc, pos: 0 };
+    let object = |b: &mut Bits| b.take(5).and_then(|t| if t == 31 { b.take(6).map(|x| 32 + x) } else { Some(t) });
+    let rate = |b: &mut Bits| -> Option<(u32, u32)> {
+        let index = b.take(4)?;
+        let hz = match index {
+            15 => b.take(24)?,
+            i => *[96_000, 88_200, 64_000, 48_000, 44_100, 32_000, 24_000, 22_050, 16_000, 12_000, 11_025, 8_000, 7_350].get(i as usize)?,
+        };
+        Some((index, hz))
+    };
+    if !matches!(object(&mut bits)?, 5 | 29) {
+        return None;
+    }
+    let (index, core_rate) = rate(&mut bits)?;
+    let channel_config = bits.take(4)?;
+    rate(&mut bits)?;
+    if object(&mut bits)? != 2 {
+        return None;
+    }
+    let mut out = Writer::default();
+    out.put(2, 5);
+    out.put(index, 4);
+    if index == 15 {
+        out.put(core_rate, 24);
+    }
+    out.put(channel_config, 4);
+    // The core's own GASpecificConfig and anything after it carry over as they are.
+    while let Some(bit) = bits.take(1) {
+        out.put(bit, 1);
+    }
+    let channels = match channel_config {
+        1 => Some(CHANNEL_LAYOUT_MONO),
+        2 => Some(CHANNEL_LAYOUT_STEREO),
+        _ => None,
+    };
+    Some(AacCore { config: out.finish(), rate: core_rate, channels })
+}
+
+/// An AAC-LC config with its dependsOnCoreCoder flag set but too short for
+/// the 14-bit core coder delay that flag promises, rewritten with the flag
+/// clear.
+///
+/// Some encoders write `12 12` for 44.1 kHz stereo where `12 10` is meant.
+/// Symphonia reads on for the delay and fails the whole config ("unexpected
+/// end of bitstream"); other decoders shrug. AAC-LC has no core coder to
+/// depend on, so clearing the flag changes nothing about the audio.
+fn lone_core_coder_flag(params: &symphonia::core::codecs::audio::AudioCodecParameters) -> Option<Box<[u8]>> {
+    use symphonia::core::codecs::audio::well_known::CODEC_ID_AAC;
+    if params.codec != CODEC_ID_AAC {
+        return None;
+    }
+    let asc = params.extra_data.as_deref()?;
+    let mut bits = Bits { buf: asc, pos: 0 };
+    if bits.take(5)? != 2 {
+        return None;
+    }
+    if bits.take(4)? == 15 {
+        bits.take(24)?;
+    }
+    // The channel config, then GASpecificConfig's frameLengthFlag.
+    bits.take(5)?;
+    let flag_at = bits.pos;
+    if bits.take(1)? != 1 || asc.len() * 8 - bits.pos >= 14 {
+        return None;
+    }
+    let mut config = asc.to_vec();
+    config[flag_at / 8] &= !(0x80 >> (flag_at % 8));
+    Some(config.into_boxed_slice())
+}
+
+/// Big-endian bits out of a byte slice.
+struct Bits<'a> {
+    buf: &'a [u8],
+    pos: usize,
+}
+
+impl Bits<'_> {
+    fn take(&mut self, n: u32) -> Option<u32> {
+        let mut v = 0u32;
+        for _ in 0..n {
+            let byte = *self.buf.get(self.pos / 8)?;
+            v = v << 1 | (byte >> (7 - self.pos % 8) & 1) as u32;
+            self.pos += 1;
+        }
+        Some(v)
+    }
+}
+
+/// Big-endian bits into bytes, the last one padded with zeros.
+#[derive(Default)]
+struct Writer {
+    bytes: Vec<u8>,
+    len: usize,
+}
+
+impl Writer {
+    fn put(&mut self, v: u32, n: u32) {
+        for i in (0..n).rev() {
+            if self.len.is_multiple_of(8) {
+                self.bytes.push(0);
+            }
+            if v >> i & 1 == 1 {
+                *self.bytes.last_mut().unwrap() |= 0x80 >> (self.len % 8);
+            }
+            self.len += 1;
+        }
+    }
+
+    fn finish(self) -> Box<[u8]> {
+        self.bytes.into_boxed_slice()
+    }
+}
+
+mod mp4;
 
 #[cfg(test)]
 pub(crate) mod tests;

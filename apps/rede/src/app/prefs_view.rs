@@ -16,6 +16,8 @@ pub struct PrefsView {
     pub sort: LibrarySort,
     /// Which books the library shows.
     pub filter: LibraryFilter,
+    pub theme: shell::theme::ThemePref,
+    pub accent: shell::theme::Accent,
     /// How large the interface is drawn, in percent.
     pub zoom: u16,
     pub playback: crate::settings::PlaybackSettings,
@@ -24,6 +26,8 @@ pub struct PrefsView {
     pub show_panel: bool,
     /// The sidebar is folded to its rail.
     pub sidebar_collapsed: bool,
+    /// The compact layout's tabs, in order, each shown or hidden.
+    pub phone_tabs: crate::settings::PhoneTabs,
 }
 
 impl PrefsView {
@@ -36,11 +40,14 @@ impl PrefsView {
             scope: s.scope.clone(),
             sort: s.sort,
             filter: s.filter,
+            theme: s.theme,
+            accent: s.accent,
             zoom: s.zoom,
             playback: s.playback,
             downloads: s.downloads,
             show_panel: s.show_panel,
             sidebar_collapsed: s.sidebar_collapsed,
+            phone_tabs: s.phone_tabs,
         })
     }
 }
@@ -59,6 +66,8 @@ pub enum PrefsAction {
     DownloadLimit(Option<u64>),
     /// Which books the library shows.
     Filter(LibraryFilter),
+    Theme(shell::theme::ThemePref),
+    Accent(shell::theme::Accent),
     /// The interface's size, in percent.
     Zoom(u16),
     Playback(crate::settings::PlaybackSettings),
@@ -76,6 +85,8 @@ pub enum PrefsAction {
     ShowPanel(bool),
     /// The sidebar folded to its rail, or opened out again.
     CollapseSidebar(bool),
+    /// The compact layout's tab bar reordered, or a tab shown or hidden.
+    PhoneTabs(crate::settings::PhoneTabs),
 }
 
 #[cfg(test)]

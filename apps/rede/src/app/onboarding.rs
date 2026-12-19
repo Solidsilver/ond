@@ -49,15 +49,14 @@ impl RedeApp {
             return;
         }
         let t = Tokens::of(ui);
+        // A phone's sign-in has a thumb's targets, as the rest of its window does.
+        if super::phone::compact(ui.ctx().content_rect().size()) {
+            shell::kit::set_touch(ui.ctx());
+            shell::csd::hide_when_maximized(ui.ctx());
+        }
         egui::CentralPanel::default().frame(egui::Frame::new().fill(t.bg)).show(ui, |ui| {
             let strip = egui::Rect::from_min_size(ui.max_rect().min, egui::vec2(ui.max_rect().width(), super::BAR_H));
-            let bar = ui.interact(strip, ui.scope_id().with("login-titlebar"), egui::Sense::click_and_drag());
-            if bar.drag_started() {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
-            }
-            if bar.double_clicked() {
-                shell::chrome::title_double_click(ui.ctx());
-            }
+            super::phone::window_drag(ui, strip);
             let waiting = self.login.as_ref().is_some_and(|f| f.busy) || self.openid.pending.is_some();
             let (step, back) = match self.onboarding {
                 Some(step) => (step, true),
@@ -83,6 +82,7 @@ impl RedeApp {
                 .collect();
             let sheet = kit::Onboarding {
                 welcome: "Where are your books?",
+                subtitle: Some("Connect Rede to your Audiobookshelf server"),
                 kinds: &KINDS,
                 added: &added,
                 step,
@@ -172,6 +172,44 @@ impl RedeApp {
     pub(super) fn source_added(&mut self) {
         if self.onboarding.is_some() {
             self.onboarding = OnboardingStep::after_adding(ADD_ANOTHER);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::fixture::{signin, whole_window};
+    use egui_kittest::kittest::Queryable;
+
+    /// The sign-in screen in a phone's window, `height` tall: the full
+    /// screen, or what a keyboard leaves of it.
+    fn phone(dir: &std::path::Path, height: f32) -> egui_kittest::Harness<'static, Option<super::RedeApp>> {
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(360.0, height)).build_ui_state(
+            |ui, app: &mut Option<super::RedeApp>| {
+                if let Some(app) = app {
+                    whole_window(ui, |ui| app.login_ui(ui));
+                }
+            },
+            None,
+        );
+        let ctx = h.ctx.clone();
+        *h.state_mut() = Some(signin(&ctx, dir, true, false));
+        h
+    }
+
+    #[test]
+    fn the_sign_in_form_fits_a_phone_and_scrolls_to_sign_in_above_a_keyboard() {
+        for height in [640.0, 300.0] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut h = phone(dir.path(), height);
+            h.run_steps(3);
+            let server = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Server").rect();
+            assert!(server.left() >= 16.0 && server.right() <= 344.0, "{height}: the form keeps a margin: {server:?}");
+            let sign_in = h.get_by_label("Sign in");
+            sign_in.scroll_to_me();
+            h.run_steps(3);
+            let r = h.get_by_label("Sign in").rect();
+            assert!(r.left() >= 16.0 && r.right() <= 344.0 && r.top() >= 0.0 && r.bottom() <= height, "{height}: Sign in can be reached: {r:?}");
         }
     }
 }

@@ -43,6 +43,8 @@ pub struct ViewCtx<'a> {
     /// The store's snapshot, and the books being prepared or that failed.
     pub downloads: &'a crate::downloads::State,
     pub download_settings: crate::settings::DownloadSettings,
+    pub theme: shell::theme::ThemePref,
+    pub accent: shell::theme::Accent,
     /// The zoom, in percent.
     pub zoom: u16,
     pub opening: bool,
@@ -51,8 +53,12 @@ pub struct ViewCtx<'a> {
     /// The chapters column's tab, and whether to bring the chapter playing
     /// into view.
     pub panel: super::panel::PanelState,
+    /// The compact layout's state: whether it's drawn and its Player is up.
+    pub phone: super::phone::State,
     /// Settings' tab.
     pub settings: super::settings_page::Tab,
+    /// The compact layout's tabs, in order, each shown or hidden.
+    pub phone_tabs: crate::settings::PhoneTabs,
     pub positions: &'a super::progress::Positions,
     /// The listening the Stats place counts.
     pub stats: &'a mut crate::stats::State,
@@ -97,12 +103,16 @@ impl RedeApp {
             playback: self.shown.playback,
             downloads: &self.downloads,
             download_settings: self.shown.downloads,
+            theme: self.shown.theme,
+            accent: self.shown.accent,
             zoom: self.shown.zoom,
             opening: self.opening,
             mode: self.mode,
             player: &self.player,
             panel: self.ui.panel,
+            phone: self.phone,
             settings: self.ui.settings,
+            phone_tabs: self.shown.phone_tabs,
             positions: &self.positions,
             stats: &mut self.stats,
             art: &mut self.art,

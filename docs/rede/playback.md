@@ -169,6 +169,44 @@ remain on the decoder thread. The callback only consumes bounded sample,
 marker and segment queues and publishes atomics; it adds no locks, allocation,
 channels or logging.
 
+## HE-AAC
+
+Symphonia decodes AAC-LC only, and refuses a config that declares SBR
+(HE-AAC, object type 5) or parametric stereo (HE-AAC v2, type 29). Long
+audiobooks are often HE-AAC. Every such stream carries a complete AAC-LC core
+at half the output rate, so `decode::he_aac_core` rewrites the config as that
+core's and the book plays without the band SBR rebuilds: up to about 11 kHz
+for a 22.05 kHz core, and a v2 stream in the mono it was coded in. Symphonia
+already plays the core when SBR is signalled implicitly, inside the stream;
+this makes the explicit signalling match.
+
+That is a fallback, not full quality. Still to do:
+
+- **macOS: AudioToolbox.** The system decoder handles HE-AAC and v2 in full,
+  at no cost in size or licence. A decoder behind `cfg(target_os = "macos")`
+  takes SBR and PS configs; the core fallback stays for everything else.
+- **Linux and Windows: libfdk-aac, bundled.** No Flatpak runtime ships it
+  (Freedesktop's codecs-extra extension ships ffmpeg instead), so it would be
+  built from source with the app as a Symphonia decoder adapter, like the
+  libopus one. Its licence allows that alongside MIT/Apache but must ship with
+  the binary, and it grants no patent rights. faad2 is out: it is GPL.
+
+## Damaged MP4s
+
+Two faults in audiobooks that play elsewhere would stop Symphonia at open,
+and both are mended on the way in:
+
+- **An `mdat` shorter than its contents.** Some tools put chapter-title
+  samples after the audio and leave the `mdat` size counting only the audio.
+  Symphonia reads an atom header out of those bytes and gives up before the
+  `moov` ("missing moov atom"). `decode::mp4` walks the top-level atoms first
+  and, when the header after an `mdat` is junk and a `moov` follows within
+  64 KiB, makes the size field read as reaching it.
+- **A stray dependsOnCoreCoder flag.** An AAC-LC config of `12 12` for
+  `12 10` promises a 14-bit core coder delay that isn't there, and Symphonia
+  fails the config ("unexpected end of bitstream").
+  `decode::lone_core_coder_flag` clears the flag; AAC-LC has no core coder.
+
 ## Hidden windows
 
 The pinned eframe 0.37 separates `App::logic` from `App::ui`. Its

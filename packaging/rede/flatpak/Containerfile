@@ -1,0 +1,19 @@
+# Build environment for Rede's Linux binary and its Flatpak, on Debian stable.
+# Debian's own rustc is older than the workspace's rust-version, so the Rust
+# image (Debian trixie underneath) supplies the toolchain. trixie's glibc
+# (2.41) is no newer than the Freedesktop 25.08 runtime's, so the binary runs
+# inside the Flatpak unchanged.
+FROM docker.io/library/rust:1-slim-trixie
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      libasound2-dev libpipewire-0.3-dev libfontconfig-dev libxkbcommon-dev libwayland-dev \
+      clang cmake pkg-config make perl git ca-certificates \
+      flatpak appstream desktop-file-utils binutils fontconfig fonts-dejavu-core \
+ && rm -rf /var/lib/apt/lists/*
+
+# The runtime the bundle targets, installed per user so no system bus is needed.
+ARG FDO_BRANCH=25.08
+RUN flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo \
+ && flatpak --user install -y --noninteractive flathub \
+      org.freedesktop.Platform//${FDO_BRANCH} org.freedesktop.Sdk//${FDO_BRANCH}

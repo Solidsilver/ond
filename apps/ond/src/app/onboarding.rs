@@ -98,6 +98,7 @@ impl OndApp {
                 .collect();
             let sheet = kit::Onboarding {
                 welcome: "Where's your music?",
+                subtitle: None,
                 kinds: &KINDS,
                 added: &added,
                 step,

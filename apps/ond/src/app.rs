@@ -520,7 +520,7 @@ impl OndApp {
         let scratch_cache = streamcache::StreamCache::new(scratch_cfg, rt.handle().clone())?;
         let engine = audio::spawn(audio::EngineConfig::default(), backend, Some(cache));
         let output = Outputs::restore(&engine, prefs.clone());
-        engine.send(Command::SetVolume(saved.volume));
+        engine.send(Command::SetVolume(if saved.muted { 0.0 } else { saved.volume }));
         let scrobble = saved.scrobble;
         let post_remote = bridge.poster();
         let now_playing = now_playing::Session::start(now_playing::Config {
@@ -1104,6 +1104,8 @@ impl OndApp {
         // columns are as wide as the user dragged them.
         let mut columns = self.ui.prefs.columns;
         let plan = columns.plan(width);
+        let can_expand_sidebar = plan.left.is_some();
+        let left = if self.ui.prefs.sidebar_collapsed { None } else { plan.left };
         self.ui.queue_narrow = !plan.queue_docked;
         if !self.ui.queue_narrow {
             self.ui.queue_sheet = false;
@@ -1121,13 +1123,13 @@ impl OndApp {
                 .frame(egui::Frame::new().fill(t.sidebar).inner_margin(egui::Margin::symmetric(12, 0)))
                 .show(ui, |ui| self.view().diagnostics_bar(ui));
         }
-        let left_panel = match plan.left {
+        let left_panel = match left {
             None => {
                 egui::Panel::left("sidebar-rail")
                     .exact_size(sidebar::RAIL_W)
                     .resizable(false)
                     .frame(egui::Frame::new().fill(t.sidebar).inner_margin(egui::Margin { left: 4, right: 4, top: 14, bottom: 10 }))
-                    .show(ui, |ui| self.sidebar_rail(ui));
+                    .show(ui, |ui| self.sidebar_rail(ui, can_expand_sidebar));
                 None
             }
             Some(w) => Some(

@@ -211,6 +211,8 @@ pub enum OutputAction {
     DeviceMode(String, PlaybackMode),
     /// Software volume, 0..=1 (clamped).
     Volume(f32),
+    /// Toggle mute (the device's own in bit-perfect, or Ond's software mute).
+    ToggleMute,
     /// Bit-perfect on the device in use, or back to normal.
     ToggleBitPerfect,
     /// Play through this device (by UID), e.g. one that came back.
@@ -238,6 +240,7 @@ impl OndApp {
                 }
             }
             OutputAction::Volume(volume) => self.set_volume(volume),
+            OutputAction::ToggleMute => self.toggle_mute(),
             OutputAction::ToggleBitPerfect => {
                 let on = !self.bit_perfect;
                 let mode = if on { PlaybackMode::BitPerfect } else { PlaybackMode::Normal };
@@ -271,6 +274,9 @@ impl OndApp {
         }
         if let Some(level) = out.volume {
             self.actions.push(Action::Output(OutputAction::Volume(level)));
+        }
+        if out.toggle_mute {
+            self.actions.push(Action::Output(OutputAction::ToggleMute));
         }
     }
 
@@ -412,10 +418,29 @@ impl OndApp {
     }
 
     /// Sets the volume now; the preference is saved once the change settles.
+    /// Moving the volume while muted unmutes, matching macOS and Rede.
     fn set_volume(&mut self, volume: f32) {
         let volume = volume.clamp(0.0, 1.0);
         self.engine.send(Command::SetVolume(volume));
-        self.prefs.edit(|s| s.volume = volume);
+        self.prefs.edit(|s| {
+            s.volume = volume;
+            s.muted = false;
+        });
+    }
+
+    /// Mutes or unmutes: the device's own mute in bit-perfect, or Ond's
+    /// software mute (keeping the saved level to restore).
+    fn toggle_mute(&mut self) {
+        if self.bit_perfect {
+            if let Some(muted) = self.output.device_volume().and_then(|v| v.muted) {
+                self.output.set_device_mute(!muted, &self.engine);
+            }
+            return;
+        }
+        let now = self.prefs_now();
+        let muted = !now.muted;
+        self.engine.send(Command::SetVolume(if muted { 0.0 } else { now.volume }));
+        self.prefs.edit(|s| s.muted = muted);
     }
 }
 

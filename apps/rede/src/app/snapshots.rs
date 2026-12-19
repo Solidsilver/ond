@@ -7,6 +7,7 @@
 //! ```
 //!
 //! Set `OND_SNAPSHOT_DIR` to keep independent render runs in separate folders.
+//! Set `REDE_PHONE_ONLY=1` to render only the compact layout.
 //!
 //! The data is the fixture shelf (`app::fixture`): twelve books, generated
 //! covers in three shapes, missing art, titles, authors and chapters. No server, no keychain;
@@ -59,12 +60,39 @@ fn window(theme: egui::Theme) -> Harness<'static, Option<RedeApp>> {
         )
 }
 
+/// The window as a phone draws it: Linux, so no traffic lights and no gap
+/// kept for them, and fullscreen, so `chrome::folded` says no even when the
+/// pictures are taken on a Mac. Starts at a phone's size; the scenes resize it.
+fn phone_window(theme: egui::Theme) -> Harness<'static, Option<RedeApp>> {
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(360.0, 720.0))
+        .with_pixels_per_point(2.0)
+        .with_theme(theme)
+        .with_accessibility_check(false)
+        .allow_missing_glyphs()
+        .with_os(egui::os::OperatingSystem::Nix)
+        .build_ui_state(
+            |ui, app: &mut Option<RedeApp>| {
+                let Some(app) = app else { return };
+                whole_window(ui, |ui| if app.signing_in() { app.login_ui(ui) } else { app.main_ui(ui) });
+                shell::csd::overlay(ui.ctx(), Some(super::BAR_H));
+            },
+            None,
+        );
+    h.input_mut().viewports.entry(egui::ViewportId::ROOT).or_default().fullscreen = Some(true);
+    h.run_steps(1);
+    h
+}
+
 fn scenes(h: &mut Harness<'_, Option<RedeApp>>, s: &Shooter) {
     let ctx = h.ctx.clone();
-    /// Draws one scene: a fresh app, and the picture.
+    /// Draws one scene: a fresh app, cleared scroll offsets, and the picture.
     fn scene(h: &mut Harness<'_, Option<RedeApp>>, s: &Shooter, name: &str, build: impl FnOnce() -> RedeApp) {
         // The last app lets go of its shelf before the next one opens it.
         *h.state_mut() = None;
+        // Clear persisted ScrollArea offsets so narrow scenes don't inherit
+        // a scroll position from an earlier scene with the same id_salt.
+        h.ctx.data_mut(|d| d.remove_by_type::<egui::scroll_area::State>());
         *h.state_mut() = Some(build());
         s.shoot(h, name);
     }
@@ -186,7 +214,7 @@ fn scenes(h: &mut Harness<'_, Option<RedeApp>>, s: &Shooter) {
         app.go(book_route(0));
         app
     });
-    for (n, name) in [(1, "book-square"), (2, "book-landscape"), (3, "book-missing-art")] {
+    for (n, name) in [(1, "book-square"), (2, "book-landscape"), (4, "book-portrait"), (3, "book-missing-art")] {
         scene(h, s, name, || {
             let mut app = app(&ctx, dir.path(), BOOKS.len());
             app.go(book_route(n));
@@ -1112,7 +1140,236 @@ fn scenes(h: &mut Harness<'_, Option<RedeApp>>, s: &Shooter) {
     });
     h.set_size(egui::vec2(FULL[0], FULL[1]));
     library_scenes(h, s);
-    // Dropping the app (and its runtime) before the next theme.
+    // Dropping the app (and its runtime) before the phone's window and the
+    // next theme.
+    *h.state_mut() = None;
+    phone_scenes(s);
+}
+
+/// The compact layout, at a phone's width: the places with the tabs and the
+/// now-playing strip, a book's page (finished, and playing, its chapters,
+/// and a chapter tap's Undo), the Player in the window (with its
+/// last-minute notice and the chapters sheet over it), and the same at the
+/// shortest window Rede opens and on a phone turned on its side; then the
+/// window buttons on a maximized and a floating window; the sleep timer's
+/// menu (idle and running), the speed's and a failed download's, opened
+/// with a tap; and last, a swipe back and a pull down on the Player under
+/// way. In its own window ([`phone_window`]), drawn
+/// as a phone draws it rather than as a Mac does.
+fn phone_scenes(s: &Shooter) {
+    let mut h = phone_window(if s.theme == "dark" { egui::Theme::Dark } else { egui::Theme::Light });
+    let h = &mut h;
+    let ctx = h.ctx.clone();
+    let dir = tempfile::tempdir().unwrap();
+    let scene = |h: &mut Harness<'_, Option<RedeApp>>, name: &str, build: &dyn Fn() -> RedeApp| {
+        *h.state_mut() = None;
+        h.ctx.data_mut(|d| d.remove_by_type::<egui::scroll_area::State>());
+        *h.state_mut() = Some(build());
+        s.shoot(h, name);
+    };
+    let at = |route: Route, loaded: bool| {
+        let mut app = app(&ctx, dir.path(), BOOKS.len());
+        in_progress(&mut app);
+        if loaded {
+            playing(&mut app, true);
+        }
+        app.go(route);
+        app
+    };
+    let player = |timer: Option<Sleep>, chapters: bool| {
+        let mut app = at(Route::Library, true);
+        if let Some(timer) = timer {
+            sleep(&mut app, timer);
+        }
+        app.phone.player_open = true;
+        app.ui.panel.sheet = chapters;
+        app
+    };
+    for (size, suffix) in [([360.0, 720.0], ""), (crate::COMPACT_MIN, "-short")] {
+        h.set_size(egui::vec2(size[0], size[1]));
+        scene(h, &format!("phone-library{suffix}"), &|| at(Route::Library, false));
+        scene(h, &format!("phone-library-playing{suffix}"), &|| at(Route::Library, true));
+        scene(h, &format!("phone-player{suffix}"), &|| player(None, false));
+        scene(h, &format!("phone-player-chapters{suffix}"), &|| player(None, true));
+    }
+    // On its side: the tabs and the strip on one bar, and the Player with
+    // the cover (or the chapters) beside its controls.
+    for (size, suffix) in [([720.0, 330.0], ""), ([760.0, 300.0], "-short")] {
+        h.set_size(egui::vec2(size[0], size[1]));
+        scene(h, &format!("phone-landscape-library-playing{suffix}"), &|| at(Route::Library, true));
+        scene(h, &format!("phone-landscape-player{suffix}"), &|| player(None, false));
+        scene(h, &format!("phone-landscape-player-chapters{suffix}"), &|| player(None, true));
+    }
+    h.set_size(egui::vec2(720.0, 330.0));
+    scene(h, "phone-landscape-player-notice", &|| player(Some(Sleep::Ending), false));
+    // Our own window buttons (Linux): none on a maximized phone window, as
+    // Phosh has it, and the desktop's on a narrow floating one.
+    h.set_size(egui::vec2(360.0, 720.0));
+    shell::csd::preview(&ctx, true);
+    shell::csd::set_window(&ctx, true, true);
+    shell::chrome::preview_unfolded(&ctx, true);
+    for (maximized, name) in [(true, "phone-maximized"), (false, "phone-floating")] {
+        let viewport = h.input_mut().viewports.entry(egui::ViewportId::ROOT).or_default();
+        viewport.fullscreen = Some(false);
+        viewport.maximized = Some(maximized);
+        scene(h, name, &|| at(Route::Library, true));
+        scene(h, &format!("{name}-settings"), &|| {
+            let mut app = at(Route::Home, true);
+            app.apply(Action::Settings(super::settings_page::SettingsAction::Menu));
+            app
+        });
+    }
+    shell::csd::preview(&ctx, false);
+    shell::csd::set_window(&ctx, false, false);
+    shell::chrome::preview_unfolded(&ctx, false);
+    let viewport = h.input_mut().viewports.entry(egui::ViewportId::ROOT).or_default();
+    viewport.fullscreen = Some(true);
+    viewport.maximized = None;
+    scene(h, "phone-home", &|| at(Route::Home, true));
+    scene(h, "phone-series", &|| at(Route::AllSeries, true));
+    scene(h, "phone-series-detail", &|| at(Route::Series("Hainish".into()), false));
+    scene(h, "phone-downloads", &|| {
+        let mut app = at(Route::Downloads, false);
+        downloaded(&mut app);
+        app
+    });
+    scene(h, "phone-stats", &|| {
+        let mut app = at(Route::Stats, false);
+        listening_history(&mut app);
+        app
+    });
+    scene(h, "phone-book", &|| {
+        let mut app = at(Route::Library, true);
+        app.go(book_route(1));
+        app
+    });
+    // The book playing: Resume across the column, and its chapters at a
+    // thumb's height; then a tap on a later chapter, with Undo.
+    scene(h, "phone-book-playing", &|| {
+        let mut app = at(Route::Library, true);
+        app.go(book_route(0));
+        app
+    });
+    *h.state_mut() = None;
+    h.ctx.data_mut(|d| d.remove_by_type::<egui::scroll_area::State>());
+    *h.state_mut() = Some(at(book_route(0), true));
+    h.run_steps(3);
+    h.get_by_label_contains("Chapter 9 · starts").scroll_to_me();
+    s.shoot(h, "phone-book-chapters");
+    scene(h, "phone-book-jumped", &|| {
+        let mut app = at(Route::Library, true);
+        app.go(book_route(0));
+        app.apply(Action::PlayBookAt { id: "book-0".into(), time: 27_200.0, chapter: "Chapter 9".into() });
+        app
+    });
+    scene(h, "phone-player-sleep", &|| player(Some(Sleep::Running), false));
+    scene(h, "phone-player-notice", &|| player(Some(Sleep::Ending), false));
+    scene(h, "phone-player-bookmark", &|| {
+        let mut app = player(None, false);
+        app.bookmarked("Chapter 5", 14_200.0);
+        app
+    });
+    // A tap on a pill or a row's … opens its menu at a thumb's size: the
+    // sleep timer's lengths, and a failed download's reason in full.
+    let opened = |h: &mut Harness<'_, Option<RedeApp>>, name: &str, build: &dyn Fn() -> RedeApp, tap: &dyn Fn(&Harness<'_, Option<RedeApp>>) -> egui::Pos2| {
+        *h.state_mut() = None;
+        h.ctx.data_mut(|d| d.remove_by_type::<egui::scroll_area::State>());
+        // The last scene's menu stays shut.
+        egui::Popup::close_all(&h.ctx);
+        *h.state_mut() = Some(build());
+        h.run_steps(3);
+        let at = tap(h);
+        h.event(egui::Event::PointerMoved(at));
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
+        }
+        // A finger lifts away: nothing is left hovered.
+        h.event(egui::Event::PointerGone);
+        h.run_steps(3);
+        s.shoot(h, name);
+    };
+    opened(h, "phone-player-sleep-menu", &|| player(None, false), &|h| h.get_by_label("Sleep timer").rect().center());
+    let failed = || {
+        let mut app = at(Route::Downloads, false);
+        downloaded(&mut app);
+        app
+    };
+    opened(h, "phone-downloads-failed-menu", &failed, &|h| {
+        let row = h.get_by_label_contains("Can't reach the server.").rect();
+        h.query_all_by_label_contains("More for ").map(|n| n.rect()).find(|r| row.y_range().contains(r.center().y)).expect("the failed row's …").center()
+    });
+    scene(h, "phone-settings", &|| {
+        let mut app = at(Route::Home, true);
+        app.apply(Action::Settings(super::settings_page::SettingsAction::Menu));
+        app
+    });
+    for tab in super::settings_page::Tab::ALL {
+        scene(h, &format!("phone-settings-{}", tab.label().to_lowercase()), &|| {
+            let mut app = at(Route::Home, true);
+            app.apply(Action::OpenSettings(tab));
+            app
+        });
+    }
+    h.set_size(egui::vec2(crate::COMPACT_MIN[0], crate::COMPACT_MIN[1]));
+    scene(h, "phone-settings-short", &|| {
+        let mut app = at(Route::Home, true);
+        app.apply(Action::Settings(super::settings_page::SettingsAction::Menu));
+        app
+    });
+    scene(h, "phone-settings-appearance-short", &|| {
+        let mut app = at(Route::Home, true);
+        app.apply(Action::OpenSettings(super::settings_page::Tab::Appearance));
+        app
+    });
+    h.set_size(egui::vec2(360.0, 720.0));
+    // Search fills the window, and keeps to the half the on-screen keyboard
+    // leaves it.
+    scene(h, "phone-palette", &|| palette(&ctx, dir.path(), ""));
+    scene(h, "phone-palette-query", &|| palette(&ctx, dir.path(), "le guin"));
+    h.set_size(egui::vec2(360.0, 380.0));
+    scene(h, "phone-palette-keyboard", &|| palette(&ctx, dir.path(), "le guin"));
+    // Last, so the scenes before keep their pictures (a caret blinks on time).
+    h.set_size(egui::vec2(360.0, 720.0));
+    opened(h, "phone-player-sleep-running-menu", &|| player(Some(Sleep::Running), false), &|h| h.get_by_label_contains("Sleep timer, ").rect().center());
+    opened(h, "phone-player-speed-menu", &|| player(None, false), &|h| h.get_by_label_contains("Playback speed, ").rect().center());
+    // A swipe back under way: the chevron half in, and lit where letting go
+    // goes back.
+    for (name, travel) in [("phone-swipe-back-half", shell::kit::BACK_TRAVEL / 2.0), ("phone-swipe-back-ready", shell::kit::BACK_TRAVEL + 8.0)] {
+        *h.state_mut() = None;
+        h.ctx.data_mut(|d| d.remove_by_type::<egui::scroll_area::State>());
+        *h.state_mut() = Some({
+            let mut app = at(Route::Library, true);
+            app.go(book_route(1));
+            app
+        });
+        h.run_steps(3);
+        let (from, to) = (egui::pos2(4.0, 400.0), egui::pos2(4.0 + travel, 404.0));
+        h.event(egui::Event::PointerMoved(from));
+        h.event(egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
+        h.run_steps(1);
+        h.event(egui::Event::PointerMoved(to));
+        s.shoot(h, name);
+        // Let go short of the page's edge, so nothing goes back.
+        h.event(egui::Event::PointerMoved(from));
+        h.event(egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() });
+        h.event(egui::Event::PointerGone);
+        h.run_steps(2);
+    }
+    // The Player pulled half way down from its cover, the page showing
+    // above it.
+    *h.state_mut() = None;
+    h.ctx.data_mut(|d| d.remove_by_type::<egui::scroll_area::State>());
+    *h.state_mut() = Some(player(None, false));
+    h.run_steps(3);
+    let (from, to) = (egui::pos2(180.0, 200.0), egui::pos2(180.0, 420.0));
+    h.event(egui::Event::PointerMoved(from));
+    h.event(egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
+    h.run_steps(1);
+    h.event(egui::Event::PointerMoved(to));
+    s.shoot(h, "phone-player-pulled");
+    h.event(egui::Event::PointerButton { pos: to, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() });
+    h.event(egui::Event::PointerGone);
+    h.run_steps(2);
     *h.state_mut() = None;
 }
 
@@ -1221,8 +1478,12 @@ fn snapshots() {
     std::fs::create_dir_all(&out).unwrap();
     let out = out.canonicalize().unwrap();
     for (theme, name) in [(egui::Theme::Light, "light"), (egui::Theme::Dark, "dark")] {
-        let mut h = window(theme);
         println!("{name} pictures:");
-        scenes(&mut h, &Shooter { out: out.clone(), theme: name });
+        let shooter = Shooter { out: out.clone(), theme: name };
+        if std::env::var_os("REDE_PHONE_ONLY").is_some() {
+            phone_scenes(&shooter);
+        } else {
+            scenes(&mut window(theme), &shooter);
+        }
     }
 }

@@ -10,11 +10,16 @@
 //! and "Show all libraries" (listed last, under Libraries), and a search
 //! narrowed to one library says under its results how many more books match
 //! in the others; clicking that shows all of them, keeping the query.
+//!
+//! In the compact layout ([`super::phone`]) the palette is the whole window,
+//! the kit's touch layout: no keys shown, and a close button for Escape.
+//! It covers the page entirely, so the page needn't be drawn under it
+//! ([`RedeApp::palette_covers_page`]).
 
 use super::nav::Route;
 use super::search::{BookIndex, Hit, Results};
 use super::view_ctx::ViewCtx;
-use super::{Action, library};
+use super::{Action, RedeApp, library};
 use egui::Rect;
 use shell::icons::Icon;
 use shell::kit::{self, PaletteRow, PaletteState};
@@ -99,6 +104,24 @@ const TEXT: kit::PaletteText = kit::PaletteText {
     no_matches: "No books match",
 };
 
+/// The compact layout's: a placeholder that fits a phone, and no keys.
+const TOUCH_TEXT: kit::PaletteText = kit::PaletteText { placeholder: "Search books, people and series", footer: "", no_matches: "No books match" };
+
+/// How the palette is laid out in a full window `size` big: the whole
+/// window wherever the compact layout is drawn.
+fn layout(size: egui::Vec2) -> kit::PaletteLayout {
+    if super::phone::compact(size) { kit::PaletteLayout::Full } else { kit::PaletteLayout::Sheet }
+}
+
+impl RedeApp {
+    /// The palette is up and fills the window, so nothing under it shows:
+    /// the compact layout can skip drawing its page (and the page's covers,
+    /// as the on-screen keyboard resizes the window) while it's open.
+    pub(super) fn palette_covers_page(&self) -> bool {
+        self.ui.palette.is_some() && self.mode == crate::window::Mode::Full && self.phone.compact
+    }
+}
+
 impl ViewCtx<'_> {
     pub(super) fn palette_ui(&mut self, ctx: &egui::Context) {
         if self.palette.is_none() {
@@ -134,7 +157,9 @@ impl ViewCtx<'_> {
                 state.selected = first.unwrap_or(0);
             }
         }
-        let out = kit::palette(ctx, "rede-palette", &TEXT, state, &mut rows);
+        let layout = layout(ctx.content_rect().size());
+        let text = if layout == kit::PaletteLayout::Full { &TOUCH_TEXT } else { &TEXT };
+        let out = kit::palette_in(ctx, "rede-palette", text, state, &mut rows, layout);
         if let Some((_, play)) = out.clicked {
             verb = Some(if play { Verb::Play } else { Verb::Open });
         }
@@ -277,5 +302,157 @@ impl kit::PaletteRows for Rows<'_> {
             }
             None => PaletteRow { title: String::new(), detail: String::new(), keys: BOOK_KEYS, dots: Vec::new() },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::fixture::*;
+    use super::*;
+    use egui::accesskit::Role;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+    use std::path::Path;
+
+    /// A phone-sized window, as small as Rede opens.
+    const PHONE: [f32; 2] = [360.0, 720.0];
+
+    /// A window `size` big with the fixture library in it.
+    fn window(dir: &Path, size: [f32; 2]) -> Harness<'static, Option<RedeApp>> {
+        let mut h = Harness::builder().with_size(egui::vec2(size[0], size[1])).with_os(egui::os::OperatingSystem::Mac).build_ui_state(
+            |ui, app: &mut Option<RedeApp>| {
+                if let Some(app) = app {
+                    whole_window(ui, |ui| app.main_ui(ui));
+                }
+            },
+            None,
+        );
+        let ctx = h.ctx.clone();
+        *h.state_mut() = Some(app(&ctx, dir, BOOKS.len()));
+        h.run_steps(3);
+        h
+    }
+
+    fn app_mut<'a>(h: &'a mut Harness<'static, Option<RedeApp>>) -> &'a mut RedeApp {
+        h.state_mut().as_mut().expect("the fixture app")
+    }
+
+    fn open(h: &mut Harness<'static, Option<RedeApp>>) {
+        app_mut(h).apply(Action::OpenPalette);
+        h.run_steps(3);
+    }
+
+    fn type_in(h: &mut Harness<'static, Option<RedeApp>>, text: &str) {
+        h.event(egui::Event::Text(text.into()));
+        h.run_steps(3);
+        assert_eq!(app_mut(h).ui.palette.as_ref().map(|p| p.state.query.as_str()), Some(text));
+    }
+
+    #[test]
+    fn the_palette_fills_a_phone_window_and_only_there() {
+        let min = egui::Vec2::from(crate::MIN_SIZE);
+        assert_eq!(layout(egui::Vec2::from(PHONE)), kit::PaletteLayout::Full);
+        assert_eq!(layout(min - egui::vec2(1.0, 0.0)), kit::PaletteLayout::Full);
+        assert_eq!(layout(egui::vec2(720.0, 330.0)), kit::PaletteLayout::Full, "a phone on its side");
+        assert_eq!(layout(min), kit::PaletteLayout::Sheet);
+        assert_eq!(layout(egui::Vec2::from(FULL)), kit::PaletteLayout::Sheet);
+    }
+
+    #[test]
+    fn a_phone_palette_has_a_close_button_a_thumb_can_hit_and_no_key_hints() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = window(dir.path(), PHONE);
+        open(&mut h);
+        assert!(app_mut(&mut h).palette_covers_page());
+        assert!(h.query_by_label("Close (esc)").is_none(), "no esc hint without a keyboard");
+        let close = h.get_by_role_and_label(Role::Button, "Close search").rect();
+        assert!(close.width() >= 44.0 && close.height() >= 44.0, "{close:?}");
+        assert!(close.right() <= PHONE[0] && close.top() >= 0.0, "{close:?}");
+        h.get_by_role_and_label(Role::Button, "Close search").click();
+        h.run_steps(3);
+        assert!(app_mut(&mut h).ui.palette.is_none(), "the close button closes it");
+        assert!(!app_mut(&mut h).palette_covers_page());
+    }
+
+    #[test]
+    fn a_phone_palettes_results_span_the_window_and_a_tap_opens_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = window(dir.path(), PHONE);
+        open(&mut h);
+        type_in(&mut h, "piranesi");
+        let row = h.get_by_role_and_label(Role::ListBoxOption, "Piranesi").rect();
+        assert!(row.height() >= 56.0, "rows are a thumb's height: {row:?}");
+        assert!(row.width() >= PHONE[0] - 1.0, "rows span the window: {row:?}");
+        h.get_by_role_and_label(Role::ListBoxOption, "Piranesi").click();
+        h.run_steps(3);
+        assert!(app_mut(&mut h).ui.palette.is_none());
+        assert_eq!(app_mut(&mut h).ui.nav.current(), &book_route(2));
+    }
+
+    #[test]
+    fn a_phone_palette_shows_on_its_first_frame_and_follows_the_keyboard_resizing_the_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = window(dir.path(), PHONE);
+        // The frame after it's asked for draws it, with nothing measured
+        // invisibly first.
+        app_mut(&mut h).apply(Action::OpenPalette);
+        h.step();
+        assert!(h.query_by_role_and_label(Role::Button, "Close search").is_some_and(|b| !b.rect().is_negative()));
+        type_in(&mut h, "le guin");
+        // The on-screen keyboard takes the bottom half: the field stays put,
+        // and the results end at the window's new foot, ready to scroll.
+        let top = h.get_by_role_and_label(Role::Button, "Close search").rect().top();
+        h.set_size(egui::vec2(PHONE[0], 360.0));
+        h.step();
+        assert_eq!(h.get_by_role_and_label(Role::Button, "Close search").rect().top(), top);
+        let rows: Vec<egui::Rect> = h.query_all_by_role(Role::ListBoxOption).map(|n| n.rect()).collect();
+        assert!(!rows.is_empty());
+        let clip = h.ctx.content_rect();
+        assert!(rows.iter().all(|r| r.width() >= PHONE[0] - 1.0), "{rows:?}");
+        assert_eq!(clip.height(), 360.0);
+        // And back when it goes.
+        h.set_size(egui::vec2(PHONE[0], PHONE[1]));
+        h.step();
+        assert_eq!(h.get_by_role_and_label(Role::Button, "Close search").rect().top(), top);
+        assert!(app_mut(&mut h).ui.palette.is_some());
+    }
+
+    #[test]
+    fn the_on_screen_keyboard_slides_in_under_a_phone_palette_without_being_restarted() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = window(dir.path(), PHONE);
+        open(&mut h);
+        // The keyboard resizes the window a little every frame as it comes.
+        // Each frame keeps text input on without interrupting it: an
+        // interruption turns it off and on, and the keyboard starts over.
+        for height in (380..=720).rev().step_by(20) {
+            h.set_size(egui::vec2(PHONE[0], height as f32));
+            h.step();
+            let ime = h.output().platform_output.ime.as_ref();
+            assert!(ime.is_some_and(|ime| !ime.should_interrupt_composition), "at {height}: {ime:?}");
+        }
+        assert!(app_mut(&mut h).palette_covers_page());
+    }
+
+    #[test]
+    fn escape_still_closes_a_phone_palette() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = window(dir.path(), PHONE);
+        open(&mut h);
+        h.key_press(egui::Key::Escape);
+        h.run_steps(3);
+        assert!(app_mut(&mut h).ui.palette.is_none());
+    }
+
+    #[test]
+    fn a_desktop_window_keeps_the_sheet_with_its_esc_hint() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = window(dir.path(), FULL);
+        open(&mut h);
+        assert!(!app_mut(&mut h).palette_covers_page());
+        assert!(h.query_by_label("Close search").is_none());
+        h.get_by_label("Close (esc)").click();
+        h.run_steps(3);
+        assert!(app_mut(&mut h).ui.palette.is_none());
     }
 }

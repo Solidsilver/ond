@@ -13,7 +13,6 @@
 use super::book::{CHAPTER_ROW_H, chapter_row};
 use super::view_ctx::ViewCtx;
 use super::{Action, PrefsAction, RedeApp};
-use crate::player::Control;
 use crate::widgets::elide;
 use egui::{FontId, Rect, RichText, Sense, Ui, vec2};
 use shell::icons::Icon;
@@ -27,6 +26,9 @@ pub const PANEL_W: f32 = 320.0;
 const CONTENT_MIN: f32 = 564.0;
 /// The Info tab's cover beside the title.
 const INFO_COVER: f32 = 56.0;
+/// A chapter's or bookmark's row at a phone's size: a thumb's target, where
+/// the desktop's is a pointer's.
+pub(super) const TOUCH_ROW_H: f32 = 48.0;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Tab {
@@ -135,8 +137,14 @@ impl RedeApp {
     }
 
     /// The column as a sheet over the right of the page (narrow windows).
+    /// The compact layout's Player draws it in its cover's place instead,
+    /// so the transport stays in reach beside it.
     pub(super) fn panel_sheet(&mut self, ctx: &egui::Context, content: Rect) {
         if !self.ui.panel.narrow || !self.ui.panel.sheet {
+            return;
+        }
+        if self.phone.player() {
+            self.ui.panel.reveal = false;
             return;
         }
         let t = Tokens::of_ctx(ctx);
@@ -168,6 +176,16 @@ impl RedeApp {
 }
 
 impl ViewCtx<'_> {
+    /// A row in the chapters and bookmarks lists, taller at a phone's size.
+    pub(super) fn row_h(&self) -> f32 {
+        if self.phone.compact { TOUCH_ROW_H } else { CHAPTER_ROW_H }
+    }
+
+    /// The compact layout's Player shows the column in its cover's place.
+    pub(super) fn chapters_inline(&self) -> bool {
+        self.phone.player() && self.panel.narrow && self.panel.sheet
+    }
+
     /// The switch, then the tab it's on.
     pub(super) fn panel(&mut self, ui: &mut Ui) {
         let t = Tokens::of(ui);
@@ -180,10 +198,34 @@ impl ViewCtx<'_> {
             let (_, book_left) = book.timeline.remaining(self.player.position, self.player.speed);
             ends_label(wall_now(), book_left, twenty_four_hour())
         });
+        // At a phone's size the switch spans the column at a thumb's height,
+        // and the end time goes under it, centred with it.
+        if self.phone.compact {
+            if shell::kit::choice_touch(ui, &Tab::ALL, &mut tab, ui.available_width(), |tab| tab.label().into()) {
+                self.actions.push(Action::Panel(PanelAction::Tab(tab)));
+            }
+            if let Some(left) = left {
+                ui.add_space(6.0);
+                ui.vertical_centered(|ui| ui.label(RichText::new(left).size(12.0).color(t.muted)).on_hover_text(ENDS_HINT));
+            }
+        } else {
+            self.switch_beside_end_time(ui, &t, &mut tab, left);
+        }
+        ui.add_space(8.0);
+        match tab {
+            Tab::Chapters => self.chapters_tab(ui, &t),
+            Tab::Bookmarks => self.bookmarks_tab(ui, &t),
+            Tab::Info => self.info_tab(ui, &t),
+        }
+    }
+
+    /// The desktop's switch at its labels' width, with the end time beside it
+    /// when there's room and under it when not.
+    fn switch_beside_end_time(&mut self, ui: &mut Ui, t: &Tokens, tab: &mut Tab, left: Option<String>) {
         let mut below = None;
         ui.horizontal(|ui| {
-            if crate::widgets::choice(ui, &Tab::ALL, &mut tab, |tab| tab.label().into()) {
-                self.actions.push(Action::Panel(PanelAction::Tab(tab)));
+            if crate::widgets::choice(ui, &Tab::ALL, tab, |tab| tab.label().into()) {
+                self.actions.push(Action::Panel(PanelAction::Tab(*tab)));
             }
             if let Some(left) = left {
                 let w = ui.painter().layout_no_wrap(left.clone(), FontId::proportional(11.0), t.muted).size().x;
@@ -204,12 +246,6 @@ impl ViewCtx<'_> {
                 ui.label(RichText::new(left).size(11.0).color(t.muted)).on_hover_text(ENDS_HINT);
             });
         }
-        ui.add_space(8.0);
-        match tab {
-            Tab::Chapters => self.chapters_tab(ui, &t),
-            Tab::Bookmarks => self.bookmarks_tab(ui, &t),
-            Tab::Info => self.info_tab(ui, &t),
-        }
     }
 
     /// The playing book's chapters, the one playing marked with how far into
@@ -226,6 +262,7 @@ impl ViewCtx<'_> {
             return;
         }
         let at = self.player.position;
+        let row_h = self.row_h();
         ui.spacing_mut().item_spacing.y = 0.0;
         let mut area = egui::ScrollArea::vertical().id_salt("panel-chapters").auto_shrink(false);
         if self.panel.reveal
@@ -233,18 +270,21 @@ impl ViewCtx<'_> {
         {
             // The chapter playing a third of the way down, so what comes
             // next is in view too.
-            let offset = current as f32 * CHAPTER_ROW_H - ui.available_height() / 3.0;
+            let offset = current as f32 * row_h - ui.available_height() / 3.0;
             area = area.vertical_scroll_offset(offset.max(0.0));
         }
-        area.show_rows(ui, CHAPTER_ROW_H, chapters.len(), |ui, rows| {
+        area.show_rows(ui, row_h, chapters.len(), |ui, rows| {
+            if !self.player.active {
+                ui.disable();
+            }
             for n in rows {
                 let chapter = &chapters[n];
-                let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), CHAPTER_ROW_H), Sense::click());
+                let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
                 let length = crate::fmt::clock((chapter.end - chapter.start).max(0.0));
                 let current = at >= chapter.start && at < chapter.end;
                 resp.widget_info(|| {
                     let state = if current { ", playing" } else { "" };
-                    egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{}, {length}{state}", chapter.title))
+                    egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), format!("{}, {length}{state}", chapter.title))
                 });
                 if resp.hovered() && !current {
                     ui.painter().rect_filled(row, 4.0, t.hover);
@@ -252,7 +292,7 @@ impl ViewCtx<'_> {
                 shell::kit::focus_ring(ui, &resp, row, 4.0);
                 chapter_row(ui, t, row, n, chapter, Some(at));
                 if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                    self.actions.push(Action::Playback(Control::Seek(chapter.start)));
+                    self.actions.push(Action::SeekChapter { time: chapter.start, chapter: chapter.title.clone() });
                 }
             }
         });

@@ -1,7 +1,9 @@
 //! Sheets over the window: the [`sheet_frame`] they're drawn in, the
 //! [`sheet_header`] with its ×, a [`confirm`] that asks before something
 //! that can't be taken back, and the one [`shortcuts_sheet`] both apps fill
-//! with their own keys (and the [`fade_below`] it scrolls with).
+//! with their own keys (and the [`fade_below`] it scrolls with). The × and
+//! a question's answers are a thumb's size in a pass the app draws for a
+//! touch screen ([`super::set_touch`]).
 
 use crate::icons::Icon;
 use crate::theme::{Tokens, semibold};
@@ -19,11 +21,13 @@ pub fn sheet_frame(ctx: &egui::Context) -> egui::Frame {
 pub fn sheet_header(ui: &mut Ui, title: &str) -> bool {
     let t = Tokens::of(ui);
     let mut close = false;
+    // A thumb's × on a touch screen; the heading's line grows to hold it.
+    let side = if super::touch(ui.ctx()) { super::TOUCH_TARGET } else { 24.0 };
     ui.horizontal(|ui| {
-        ui.set_height(24.0);
+        ui.set_height(side);
         ui.label(egui::RichText::new(title).font(FontId::new(15.0, semibold())).color(t.text));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            close = crate::icons::sized_button(ui, Icon::Close, &crate::keys::shown("Close (esc)"), vec2(24.0, 24.0), 10.0, Some(t.muted)).clicked();
+            close = crate::icons::sized_button(ui, Icon::Close, &crate::keys::shown("Close (esc)"), vec2(side, side), 10.0, Some(t.muted)).clicked();
         });
     });
     close
@@ -56,14 +60,25 @@ fn question(ui: &mut Ui, title: &str, body: &str, verb: &str, danger: bool) -> O
     ui.add_space(18.0);
     let enter = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
     let mut answer = None;
+    // The answers at a thumb's height on a touch screen, as wide as their words.
+    let size = super::touch(ui.ctx()).then_some(vec2(0.0, super::TOUCH_TARGET));
     ui.horizontal(|ui| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let yes = if danger { super::danger(ui, verb) } else { super::primary(ui, None, verb) };
+            let yes = match (danger, size) {
+                (true, None) => super::danger(ui, verb),
+                (true, Some(size)) => super::danger_sized(ui, verb, size),
+                (false, None) => super::primary(ui, None, verb),
+                (false, Some(size)) => super::primary_sized(ui, None, verb, size),
+            };
             if yes.clicked() || enter {
                 answer = Some(true);
             }
             ui.add_space(4.0);
-            if super::secondary(ui, "Cancel").clicked() {
+            let cancel = match size {
+                None => super::secondary(ui, "Cancel"),
+                Some(size) => super::secondary_sized(ui, "Cancel", size),
+            };
+            if cancel.clicked() {
                 answer = Some(false);
             }
         });
@@ -87,27 +102,16 @@ const SHORTCUT_ROW_H: f32 = 22.0;
 
 /// The keyboard shortcuts (⌘/): `groups` in balanced columns, as many as
 /// the window has room for within `columns`. It's sized to fit; only a
-/// really short window scrolls, with a soft fade at the bottom. With
-/// `close_button` its heading has a × (as [`sheet_header`]); without, a quiet
-/// "esc" says how to close it. True when the × was clicked.
-pub fn shortcuts_sheet(ui: &mut Ui, groups: &[ShortcutGroup<'_>], columns: std::ops::RangeInclusive<usize>, close_button: bool) -> bool {
+/// really short window scrolls, with a soft fade at the bottom. Its heading
+/// carries a clickable × (as [`sheet_header`]); true when it was clicked.
+pub fn shortcuts_sheet(ui: &mut Ui, groups: &[ShortcutGroup<'_>], columns: std::ops::RangeInclusive<usize>) -> bool {
     let t = Tokens::of(ui);
     let screen = ui.ctx().content_rect();
     let fits = |n: usize| screen.width() >= SHORTCUT_COL_W * n as f32 + SHORTCUT_GAP * (n - 1) as f32 + 120.0;
     let cols = columns.clone().rev().find(|&n| n > 0 && fits(n)).unwrap_or(*columns.start()).max(1);
     let width = SHORTCUT_COL_W * cols as f32 + SHORTCUT_GAP * (cols - 1) as f32;
     ui.set_width(width);
-    let mut close = false;
-    if close_button {
-        close = sheet_header(ui, "Keyboard shortcuts");
-    } else {
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Keyboard shortcuts").font(FontId::new(15.0, semibold())).color(t.text));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(egui::RichText::new("esc").size(11.0).color(t.muted));
-            });
-        });
-    }
+    let close = sheet_header(ui, "Keyboard shortcuts");
     ui.add_space(16.0);
     let split = balance(groups, cols);
     let column = |ui: &mut Ui, groups: &[&ShortcutGroup<'_>]| {
@@ -156,11 +160,16 @@ pub fn shortcuts_sheet(ui: &mut Ui, groups: &[ShortcutGroup<'_>], columns: std::
 /// When a scroll area has more below, its last rows fade into the sheet, so
 /// it's plain there's more.
 pub fn fade_below<R>(ui: &Ui, out: &egui::scroll_area::ScrollAreaOutput<R>) {
+    fade_below_into(ui, out, ui.visuals().window_fill);
+}
+
+/// Like [`fade_below`], fading into a specific surface color `bg` (such as a
+/// sidebar or panel background that differs from `window_fill`).
+pub fn fade_below_into<R>(ui: &Ui, out: &egui::scroll_area::ScrollAreaOutput<R>, bg: egui::Color32) {
     let inner = out.inner_rect;
     let hidden_below = out.content_size.y - (out.state.clamped_offset().y + inner.height());
     if hidden_below > 1.0 {
         let fade = egui::Rect::from_min_max(egui::pos2(inner.left(), inner.bottom() - 28.0), inner.max);
-        let bg = ui.visuals().window_fill;
         let mut mesh = egui::Mesh::default();
         mesh.colored_vertex(fade.left_top(), bg.gamma_multiply(0.0));
         mesh.colored_vertex(fade.right_top(), bg.gamma_multiply(0.0));

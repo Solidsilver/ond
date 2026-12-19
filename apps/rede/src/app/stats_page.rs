@@ -38,6 +38,11 @@ const MAX_W: f32 = 1320.0;
 /// Between cards, and between tiles.
 const GAP: f32 = 16.0;
 const TILE_MIN: f32 = 170.0;
+/// On a phone the four tiles go two by two: at 360 wide each is about 158,
+/// room for "370 hr" and "1 hr 25 min today", and the page's first screen
+/// shows the figures and the fun facts rather than four tall tiles.
+const PHONE_TILE_MIN: f32 = 140.0;
+const PHONE_GAP: f32 = 12.0;
 /// The calendar's cells: grown up to the largest to fill the card, and at
 /// the smallest, weeks are dropped instead (down to [`MIN_WEEKS`]).
 const CELL_MIN: f32 = 9.0;
@@ -64,7 +69,9 @@ const WEEKDAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Frid
 impl ViewCtx<'_> {
     pub(super) fn stats_page(&mut self, ui: &mut Ui) {
         if !self.stats.loaded {
-            kit::page_heading(ui, "Stats", None);
+            if !self.phone.compact {
+                kit::page_heading(ui, "Stats", None);
+            }
             if self.stats.loading {
                 let t = Tokens::of(ui);
                 ui.label(RichText::new("Counting your listening…").size(13.0).color(t.muted));
@@ -79,7 +86,13 @@ impl ViewCtx<'_> {
             (Coverage::ThisComputer, _) => Some("On this computer".into()),
             _ => None,
         };
-        kit::page_heading(ui, "Stats", sub);
+        if self.phone.compact {
+            if let Some(sub) = sub {
+                ui.label(RichText::new(sub).size(13.0).color(Tokens::of(ui).muted));
+            }
+        } else {
+            kit::page_heading(ui, "Stats", sub);
+        }
         self.coverage_note(ui, &stats);
         if stats.total <= 0.0 {
             kit::empty_state(ui, Icon::Chart, "No listening yet", "Play a book, and how much, when and what you listen to shows up here.");
@@ -87,7 +100,7 @@ impl ViewCtx<'_> {
         }
         egui::ScrollArea::vertical().id_salt("stats").auto_shrink(false).show(ui, |ui| {
             let width = ui.available_width().min(MAX_W);
-            tiles(ui, &stats, width);
+            tiles(ui, &stats, width, self.phone.compact);
             gap(ui);
             fun_facts(ui, &stats, width);
             gap(ui);
@@ -195,7 +208,7 @@ impl ViewCtx<'_> {
 }
 
 /// The four figures: time listened, the streak, books finished, this week.
-fn tiles(ui: &mut Ui, s: &Stats, width: f32) {
+fn tiles(ui: &mut Ui, s: &Stats, width: f32, phone: bool) {
     let days_nonstop = s.total / 86_400.0;
     let listened_note = if days_nonstop >= 1.0 {
         format!("{days_nonstop:.1} days nonstop")
@@ -214,13 +227,14 @@ fn tiles(ui: &mut Ui, s: &Stats, width: f32) {
         kit::Stat { label: "Finished", value: &finished, note: Some(&this_year), icon: Some(Icon::Check) },
         kit::Stat { label: "Last 7 days", value: &week, note: Some(&today), icon: Some(Icon::Clock) },
     ];
-    let (cols, w) = kit::tile_columns(width, TILE_MIN, GAP, stats.len());
+    let (min, between) = if phone { (PHONE_TILE_MIN, PHONE_GAP) } else { (TILE_MIN, GAP) };
+    let (cols, w) = kit::tile_columns(width, min, between, stats.len());
     for (i, row) in stats.chunks(cols).enumerate() {
         if i > 0 {
-            gap(ui);
+            ui.add_space((between - ui.spacing().item_spacing.y).max(0.0));
         }
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = GAP;
+            ui.spacing_mut().item_spacing.x = between;
             for stat in row {
                 kit::stat_tile(ui, w, stat);
             }
@@ -302,7 +316,8 @@ fn fun_facts(ui: &mut Ui, s: &Stats, width: f32) {
     });
 }
 
-/// The kind of listener the hours make, in a tinted pill, and why.
+/// The kind of listener the hours make, in a tinted pill, and why: beside
+/// it where the line fits, else under it, wrapped.
 fn persona(ui: &mut Ui, name: &str, why: &str, t: &Tokens) {
     let icon = match name {
         "Night owl" => Icon::Moon,
@@ -310,11 +325,12 @@ fn persona(ui: &mut Ui, name: &str, why: &str, t: &Tokens) {
         "Weekend binger" => Icon::Headphones,
         _ => Icon::Clock,
     };
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 10.0;
-        let label = ui.painter().layout_no_wrap(name.to_owned(), FontId::new(14.0, semibold()), t.accent);
-        let (icon_w, pad) = (14.0, vec2(12.0, 6.0));
-        let size = vec2(pad.x * 2.0 + icon_w + 6.0 + label.size().x, label.size().y + pad.y * 2.0);
+    let label = ui.painter().layout_no_wrap(name.to_owned(), FontId::new(14.0, semibold()), t.accent);
+    let (icon_w, pad, gap) = (14.0, vec2(12.0, 6.0), 10.0);
+    let size = vec2(pad.x * 2.0 + icon_w + 6.0 + label.size().x, label.size().y + pad.y * 2.0);
+    let why_w = ui.painter().layout_no_wrap(why.to_owned(), FontId::proportional(13.5), t.text).size().x;
+    let beside = size.x + gap + why_w <= ui.available_width();
+    let pill = |ui: &mut Ui| {
         let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
         let p = ui.painter();
         p.rect_filled(rect, rect.height() / 2.0, t.accent.gamma_multiply(0.16));
@@ -322,8 +338,20 @@ fn persona(ui: &mut Ui, name: &str, why: &str, t: &Tokens) {
         icons::paint(p, icon_rect, icon, t.accent);
         p.galley(pos2(icon_rect.right() + 6.0, rect.center().y - label.size().y / 2.0), label, t.accent);
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, name));
-        ui.label(RichText::new(why).size(13.5).color(t.text));
-    });
+    };
+    if beside {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            pill(ui);
+            ui.label(RichText::new(why).size(13.5).color(t.text));
+        });
+    } else {
+        ui.vertical(|ui| {
+            pill(ui);
+            ui.add_space(8.0 - ui.spacing().item_spacing.y);
+            ui.add(egui::Label::new(RichText::new(why).size(13.5).color(t.text)).wrap());
+        });
+    }
 }
 
 /// A fact's mark in a tinted disc, its words wrapped beside it.

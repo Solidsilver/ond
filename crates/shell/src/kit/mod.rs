@@ -5,34 +5,49 @@
 //! Everything is re-exported here, so callers write `kit::switch`.
 //!
 //! - [`text`]: [`elide`], [`elide_middle`], [`elide_job`], the quiet
-//!   [`link`] and [`link_line`] that underline on hover, a page's title
+//!   [`link`] and [`link_line`] that underline on hover ([`link_sized`] in
+//!   a thumb's target), a page's title
 //!   ([`page_heading`]), the muted
 //!   [`section`] label, [`key_cap`] (a combo drawn as a key), [`chip`] (a
 //!   finding in tinted text), and the one [`empty_state`].
 //! - [`buttons`]: the filled [`primary`], [`secondary`], [`danger`] (and
-//!   [`primary_unavailable`], [`secondary_danger`]), the [`quiet_button`],
+//!   [`primary_unavailable`], [`secondary_danger`]; [`primary_sized`] and
+//!   [`primary_unavailable_sized`] span a phone's column, and
+//!   [`secondary_sized`], [`secondary_danger_sized`] and [`danger_sized`]
+//!   are a thumb's height), the [`quiet_button`] (and
+//!   [`quiet_button_sized`]),
 //!   [`heart_button`] and [`hover_heart`], [`tile_button`] (round, on a
 //!   tile's art), [`chip_button`] (a small tinted chip, Rede's speed and
 //!   sleep timer),
 //!   and the [`focus_ring`] every self-painted control shows under Tab.
-//! - [`controls`]: the segmented pill ([`segmented`], [`segmented_wide`],
-//!   [`choice`]; [`icon_choice`] for icons), [`thin_slider`] (and [`thin_slider_marked`]; [`step_slider`] steps a
+//! - [`controls`]: the segmented pill ([`segmented`], [`segmented_wide`]
+//!   and [`segmented_wide_touch`],
+//!   [`choice`]; [`icon_choice`] for icons), [`thin_slider`] (and [`thin_slider_marked`], and
+//!   [`thin_slider_sized`] in a thumb's target; [`step_slider`] steps a
 //!   whole number on one, beside its [`readout`]), [`switch`]
-//!   (and [`switch_tinted`]), [`stepper`] and its [`step_button`], and
-//!   [`choice_chip`] (one of a grid of choices, lit when on) and
-//!   [`stepper_chip`] (one whose value is the user's own, stepped in place).
+//!   (and [`switch_tinted`], [`switch_sized`] in a thumb's target, and
+//!   [`paint_switch`] for a target of the caller's), [`stepper`] and its
+//!   [`step_button`], [`choice_chip`] (one of a grid of choices, lit when
+//!   on) and [`stepper_chip`] (one whose value is the user's own, stepped in
+//!   place), and the [`accent_swatches`]. Each has a form for a touch
+//!   screen: [`stepper_sized`], [`step_button_sized`], [`choice_chip_sized`],
+//!   [`stepper_chip_sized`] and [`accent_swatches_touch`].
 //! - [`form`]: a form's pieces, for signing in and a source's settings: a
 //!   [`TextField`] with its [`field_label`], [`field_error`] and
 //!   [`field_help`], the full-width [`form_button`] (the main way in, or a
 //!   quieter one, either able to say it's waiting), the [`or_divider`]
 //!   between two ways in, a [`notice`] to read, and a [`folder_list`] (the
 //!   folders a source reads, each with a ×, and Choose folder…).
+//! - [`gestures`]: [`back_swipe`], a swipe in from the left edge that
+//!   goes back, with a chevron that follows the finger ([`BACK_EDGE`] and
+//!   [`BACK_TRAVEL`] are where it starts and how far it goes).
 //! - [`logos`]: [`server_logo`], the bundled logo of the server a source
 //!   is on ([`ServerKind`]), in colour or one colour for the theme
 //!   ([`LogoStyle`]), and About's [`logo_credit`] for them.
 //! - [`rows`]: a [`group`] of [`setting`]s (or [`row_with`] and its
-//!   [`Head`]), hairlines between them ([`divider`]), [`managed`] to lock
-//!   one; [`kv_section`], [`kv_row`] and [`kv_text`] (a label and its value,
+//!   [`Head`], or [`row_sized`] for a taller control), hairlines between
+//!   them ([`divider`]), [`managed`] to lock one, and [`switch_setting`],
+//!   a row a touch screen flips whole ([`TOUCH_TARGET`] is a thumb's least); [`kv_section`], [`kv_row`] and [`kv_text`] (a label and its value,
 //!   the values lined up, as an info panel lists facts); [`row_fill`] (a list
 //!   row's selection or hover); [`LIST_W`], the widest a list of rows grows;
 //!   and [`sidebar_row`] (or [`sidebar_row_logo`], led by a server's logo).
@@ -40,8 +55,9 @@
 //!   [`padded`] to line a block up with its rows, [`popover_title`],
 //!   [`popover_rule`], [`menu_row`] (a command), [`check_row`] (one of a
 //!   set of choices) and [`nested_check_row`] (one under the row above it,
-//!   with a count), [`info_row`] (a fact), [`switch_row`], and [`menu_label`]
-//!   (a quiet button with a chevron that opens one) or [`menu_heading`] (a
+//!   with a count), [`info_row`] (a fact), [`switch_row`] (or
+//!   [`switch_row_sized`]), and [`menu_label`] (a quiet button with a
+//!   chevron that opens one; [`menu_label_sized`] at a thumb's height) or [`menu_heading`] (a
 //!   section heading that does).
 //! - [`sheets`]: [`sheet_frame`] (the frame a sheet over the window is drawn
 //!   in), [`sheet_header`] (its title, and a × that closes it), a question
@@ -94,7 +110,8 @@
 //!   [`level_legend`], and a [`share_bar`].
 //! - [`download`]: the [`DownloadMark`] painted by [`download_mark`] on
 //!   whatever is downloaded or on its way (a check in a ring, a filling
-//!   ring, a warning), and the [`download_button`] beside a page's Play.
+//!   ring, a warning), and the [`download_button`] beside a page's Play
+//!   ([`download_button_sized`] under a phone's).
 //! - [`nav`]: [`nav_row`], the row above a page's heading with back,
 //!   forward and the breadcrumb, which says what was clicked as a
 //!   [`NavClick`].
@@ -119,6 +136,7 @@ pub mod controls;
 pub mod covers;
 pub mod download;
 pub mod form;
+pub mod gestures;
 pub mod logos;
 pub mod menus;
 pub mod nav;
@@ -141,6 +159,7 @@ pub use controls::*;
 pub use covers::*;
 pub use download::*;
 pub use form::*;
+pub use gestures::*;
 pub use logos::*;
 pub use menus::*;
 pub use nav::*;
@@ -156,6 +175,28 @@ pub use tasks::*;
 pub use text::*;
 pub use toasts::Toasts;
 pub use updates::*;
+
+/// This pass draws for a touch screen: the kit's menu rows, a sheet's ×
+/// and its answers, a source's menu and the first-run sheet's Back take a
+/// thumb's size ([`TOUCH_TARGET`]) rather than the desktop's. The app says
+/// so each frame its compact layout draws, before anything that opens a
+/// menu; a menu deep inside the kit can't be handed a size. Lasts the one
+/// pass, as `csd::hide_when_maximized` does, so a window that grows back to
+/// the desktop's size draws the desktop's controls on its next frame.
+pub fn set_touch(ctx: &egui::Context) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(touch_id(), pass));
+}
+
+/// Whether this pass draws for a touch screen (see [`set_touch`]).
+pub fn touch(ctx: &egui::Context) -> bool {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data(|d| d.get_temp::<u64>(touch_id())) == Some(pass)
+}
+
+fn touch_id() -> egui::Id {
+    egui::Id::unique("kit-touch-pass")
+}
 
 /// A harness whose first frame installs the theme (its fonts arrive a
 /// frame later) and whose later frames draw `body`.

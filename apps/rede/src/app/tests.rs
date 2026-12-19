@@ -204,7 +204,7 @@ fn a_book_page_asks_for_its_details_once_and_keeps_them() {
 }
 
 #[test]
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn unsupported_browser_sign_in_leaves_the_password_form_available() {
     let dir = tempfile::tempdir().unwrap();
     let ctx = egui::Context::default();
@@ -215,7 +215,7 @@ fn unsupported_browser_sign_in_leaves_the_password_form_available() {
     assert!(!app.login.as_ref().unwrap().busy, "the password form remains available");
     assert!(app.openid.pending.is_none());
     app.apply(Action::OpenId);
-    assert!(app.login.as_ref().unwrap().error.as_deref().unwrap().contains("only available on macOS"));
+    assert!(app.login.as_ref().unwrap().error.as_deref().unwrap().contains("isn't available on Windows"));
     assert!(!app.login.as_ref().unwrap().busy);
 }
 

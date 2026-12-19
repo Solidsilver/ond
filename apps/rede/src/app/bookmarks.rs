@@ -13,7 +13,7 @@ use crate::listening::{Reconciled, Request};
 use accounts::ItemKey;
 use sources::{Bookmark, Position, ProgressUpdate};
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 #[derive(Default)]
 pub struct State {
@@ -133,7 +133,7 @@ impl RedeApp {
         if self.session.account.as_ref().is_none_or(|a| a.id != item.account) {
             return;
         }
-        if self.player.book.as_ref().is_some_and(|b| b.key == item) {
+        if self.player.active && self.player.book.as_ref().is_some_and(|b| b.key == item) {
             self.playback_control(crate::player::Control::Seek(time));
         } else {
             self.play_book(item.item, Some(time));
@@ -156,12 +156,16 @@ impl RedeApp {
     pub(super) fn reconciled(&mut self, reconciled: Reconciled) {
         // The state may have changed since the pull started. Never move audio
         // that resumed while the server was answering.
-        if self.player.book.as_ref().is_some_and(|b| b.key == reconciled.current.item) {
-            if self.player.active && !self.player.paused {
-                return;
-            }
-            self.move_to_reconciled(reconciled.current.position.secs());
+        let current = &reconciled.current;
+        if !self.player.active || !self.player.paused || self.player.book.as_ref().is_none_or(|b| b.key != current.item) {
+            return;
         }
+        // The journal may already have a seek or an Undo newer than the
+        // pull. Apply the same ordering as the Positions that follow it.
+        if self.positions.get(&current.item.item).is_some_and(|p| p.at > current.at) {
+            return;
+        }
+        self.move_to_reconciled(current.position.secs());
         self.reconciliation = Some(reconciled);
     }
     pub(super) fn move_to_reconciled(&mut self, position: f64) {
@@ -169,7 +173,7 @@ impl RedeApp {
             && let Some(engine) = &self.engine
         {
             // This is the accepted server snapshot, not new local listening.
-            self.player.control(crate::player::Control::Seek(position), 0.0, engine, Instant::now(), &mut Vec::new());
+            self.player.follow_position(position, engine);
         } else {
             self.player.position = position;
         }

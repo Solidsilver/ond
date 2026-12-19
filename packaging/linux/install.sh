@@ -31,7 +31,8 @@ else
   # often lacks ~/.local/bin.
   mkdir -p "$prefix/share/applications"
   exec_path="$(printf '%s' "$prefix/bin/$app" | sed 's/[\\`"$]/\\&/g; s/[\\&|]/\\&/g')"
-  sed "s|^Exec=$app$|Exec=\"$exec_path\"|" "$here/$id.desktop" > "$prefix/share/applications/$id.desktop"
+  # Keep URL field codes outside the quoted path for browser callbacks.
+  sed "s|^Exec=$app|Exec=\"$exec_path\"|" "$here/$id.desktop" > "$prefix/share/applications/$id.desktop"
   chmod 644 "$prefix/share/applications/$id.desktop"
   install -Dm644 "$here/$id.metainfo.xml" "$prefix/share/metainfo/$id.metainfo.xml"
   for icon in "$here"/icons/*/apps/$id.png; do

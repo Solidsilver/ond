@@ -283,12 +283,68 @@ pub(super) fn dot_color(ui: &Ui, color: SourceColor) -> Color32 {
     theme::source_color(color, ui.visuals().dark_mode)
 }
 
-/// The sidebar's foot: what's in scope, and a menu to change it. The menu
-/// lists each source (when there's more than one) and All sources, then Add
-/// source… and Manage sources… when the switcher offers them, then the
-/// app's own rows, which `rows` draws and whose answer comes back as
-/// [`SourcePick::App`]. Draws nothing without a source.
+/// Lets an app's switcher menu place `Add source…` and `Manage sources…` at
+/// its own spot (for instance above `Sign out…`) instead of at the menu's
+/// default end. Calling [`show`](Self::show) draws whichever of the two the
+/// switcher offered, preceded by a rule when requested.
+pub struct SourceMenuSlot {
+    add: bool,
+    manage: bool,
+    shown: bool,
+    picked: Option<SlotPick>,
+}
+
+#[derive(Clone, Copy)]
+enum SlotPick {
+    Add,
+    Manage,
+}
+
+impl SourceMenuSlot {
+    /// True when the switcher offered either `Add source…` or `Manage sources…`.
+    pub fn any(&self) -> bool {
+        self.add || self.manage
+    }
+
+    /// Draws `Add source…` and `Manage sources…` here, once.
+    pub fn show(&mut self, ui: &mut Ui) {
+        if self.shown || !self.any() {
+            return;
+        }
+        self.shown = true;
+        if self.add && menu_row(ui, "Add source…") {
+            self.picked = Some(SlotPick::Add);
+        }
+        if self.manage && menu_row(ui, "Manage sources…") {
+            self.picked = Some(SlotPick::Manage);
+        }
+    }
+
+    fn take<R>(&mut self) -> Option<SourcePick<R>> {
+        match self.picked.take()? {
+            SlotPick::Add => Some(SourcePick::Add),
+            SlotPick::Manage => Some(SourcePick::Manage),
+        }
+    }
+}
+
+/// The sidebar's foot: what's in scope, and a menu to change it. With
+/// several sources, the menu lists each source and All sources first, then
+/// Add/Manage, then the app's own rows. With one source, the app's own rows
+/// come first so the active source's details stay at the top, followed by
+/// Add/Manage. Draws nothing without a source.
 pub fn source_switcher<R>(ui: &mut Ui, switcher: &SourceSwitcher<'_>, place: SwitcherPlace, rows: impl FnOnce(&mut Ui) -> Option<R>) -> Option<SourcePick<R>> {
+    source_switcher_with_slot(ui, switcher, place, |ui, _| rows(ui))
+}
+
+/// As [`source_switcher`], passing a [`SourceMenuSlot`] so the app can place
+/// `Add source…` / `Manage sources…` inside its own menu (e.g. above Sign out…).
+pub fn source_switcher_with_slot<R>(
+    ui: &mut Ui,
+    switcher: &SourceSwitcher<'_>,
+    place: SwitcherPlace,
+    rows: impl FnOnce(&mut Ui, &mut SourceMenuSlot) -> Option<R>,
+) -> Option<SourcePick<R>> {
     if switcher.sources.is_empty() {
         return None;
     }
@@ -548,10 +604,19 @@ fn rail(ui: &mut Ui, switcher: &SourceSwitcher<'_>, shown: &Shown<'_, '_>) -> Re
     resp
 }
 
-/// The menu: the sources and All sources when there are several, Add and
-/// Manage when offered, then the app's rows.
-fn menu<R>(ui: &mut Ui, switcher: &SourceSwitcher<'_>, shown: &Shown<'_, '_>, rows: impl FnOnce(&mut Ui) -> Option<R>) -> Option<SourcePick<R>> {
+/// The menu: with several sources, the sources and All sources come first;
+/// with one source, the app's own rows come first so the active source's
+/// details stay at the top instead of under Add/Manage. If the app didn't
+/// place `Add source…` / `Manage sources…` through `slot`, they sit in their
+/// default spot (after the sources when several, or at the foot when single).
+fn menu<R>(
+    ui: &mut Ui,
+    switcher: &SourceSwitcher<'_>,
+    shown: &Shown<'_, '_>,
+    rows: impl FnOnce(&mut Ui, &mut SourceMenuSlot) -> Option<R>,
+) -> Option<SourcePick<R>> {
     let mut picked = None;
+    let mut slot = SourceMenuSlot { add: switcher.add, manage: switcher.manage, shown: false, picked: None };
     let several = !matches!(shown, Shown::Single(_));
     if several {
         let ground = ui.visuals().window_fill;
@@ -571,25 +636,20 @@ fn menu<R>(ui: &mut Ui, switcher: &SourceSwitcher<'_>, shown: &Shown<'_, '_>, ro
         if all_menu_row(ui, &colors, matches!(shown, Shown::All), ground) {
             picked = Some(SourcePick::All);
         }
-    }
-    if switcher.add || switcher.manage {
-        if several {
-            popover_rule(ui, 6.0);
-        }
-        if switcher.add && menu_row(ui, "Add source…") {
-            picked = Some(SourcePick::Add);
-        }
-        if switcher.manage && menu_row(ui, "Manage sources…") {
-            picked = Some(SourcePick::Manage);
-        }
-    }
-    if several || switcher.add || switcher.manage {
         popover_rule(ui, 6.0);
     }
-    if let Some(r) = rows(ui) {
+    let before = ui.cursor().top();
+    if let Some(r) = rows(ui, &mut slot) {
         picked = picked.or(Some(SourcePick::App(r)));
     }
-    picked
+    let app_drew = ui.cursor().top() > before + 0.5;
+    if !slot.shown && slot.any() {
+        if app_drew {
+            popover_rule(ui, 6.0);
+        }
+        slot.show(ui);
+    }
+    picked.or_else(|| slot.take())
 }
 
 /// What was clicked on a source's row in the menu.
