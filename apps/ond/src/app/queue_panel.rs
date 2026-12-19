@@ -5,7 +5,8 @@
 //! or its details instead (Up Next · History · Lyrics · Info).
 
 use super::QueueEdit;
-use super::track_row::{TrackRow, col, length};
+use super::queue_drag::{Landing, Lift, ListView, land};
+use super::track_row::{Lead, Tail, TrackRow, col, length};
 use super::view_ctx::ViewCtx;
 use super::{Action, Focus, QueueTab};
 use crate::icons::{self, Icon};
@@ -37,7 +38,7 @@ const UNTIL_INSET: f32 = 8.0;
 /// A line of Up Next, as laid out: a group's heading (and whether it's
 /// open), a track (its place in `upcoming`), the gap after a
 /// group, or how many tracks past `MAX_ROWS` aren't shown.
-enum Line<'q> {
+pub(super) enum Line<'q> {
     Group(Group<'q>, bool),
     Track(usize),
     Gap,
@@ -127,7 +128,14 @@ impl ViewCtx<'_> {
 
         let footer_h = if touch { shell::kit::TOUCH_TARGET + 16.0 } else { 40.0 };
         let list_h = (ui.available_height() - footer_h).max(60.0);
-        let scroll = egui::ScrollArea::vertical().id_salt("queue").max_height(list_h).auto_shrink([false, false]);
+        // A row carried by its handle follows the finger, and scrolls the
+        // list when it's held near an edge.
+        self.ui.queue_ui.lift = self.ui.queue_ui.lift.take().filter(|_| touch && !history).and_then(|l| l.follow(ui.ctx(), &self.player.queue));
+        let carried_to = self.ui.queue_ui.lift.as_mut().and_then(|l| l.scroll(ui.ctx()));
+        let mut scroll = egui::ScrollArea::vertical().id_salt("queue").max_height(list_h).auto_shrink([false, false]);
+        if let Some(offset) = carried_to {
+            scroll = scroll.vertical_scroll_offset(offset);
+        }
         let out = scroll.show_viewport(ui, |ui, viewport| {
             ui.spacing_mut().item_spacing.y = 0.0;
             if history {
@@ -136,6 +144,10 @@ impl ViewCtx<'_> {
                 self.up_next(ui, viewport, now, remaining);
             }
         });
+        if let Some(lift) = &mut self.ui.queue_ui.lift {
+            let max = (out.content_size.y - out.inner_rect.height()).max(0.0);
+            lift.drawn_in(ListView { offset: out.state.clamped_offset().y, max, rect: out.inner_rect });
+        }
         if lyrics_tab {
             shell::kit::fade_below_into(ui, &out, t.panel);
         } else if !self.ui.prefs.backdrop {
@@ -212,7 +224,8 @@ impl ViewCtx<'_> {
         let queue = &player.queue;
         let starts = start_offsets(remaining, &queue.upcoming);
         let split = queue.added_is_split();
-        let lines = self.up_next_lines(queue);
+        let carried = self.ui.queue_ui.lift.and_then(|l| Some((l, queue.position(l.uid)?)));
+        let lines = self.up_next_lines(queue, carried.map(|(_, from)| from));
         let more_h = |n: usize| ui.painter().layout_no_wrap(more_text(n), FontId::proportional(11.0), t.muted).size().y;
         let (group_h, row_h) = if shell::kit::touch(ui.ctx()) { (shell::kit::TOUCH_TARGET, shell::kit::TOUCH_ROW_H) } else { (GROUP_H, ROW_H) };
         let heights: Vec<f32> = lines
@@ -224,7 +237,21 @@ impl ViewCtx<'_> {
                 Line::More(n) => more_h(*n),
             })
             .collect();
-        super::virtual_list::visible_lines(ui, viewport, &heights, |ui, k| match &lines[k] {
+        let landing = carried.and_then(|(lift, from)| {
+            let home = lines.iter().position(|l| matches!(l, Line::Track(i) if *i == from))?;
+            let top = lift.top() - ui.max_rect().top();
+            Some((lift, from, land(&lines, &heights, home, from, &queue.upcoming[from].source, top)))
+        });
+        // Carried, its line is the gap it would land in, drawn empty until
+        // it's let go.
+        let place = |k: usize| landing.as_ref().map_or(k, |(.., l)| l.order[k]);
+        let gap = landing.as_ref().filter(|(lift, ..)| !lift.dropped).map(|(.., l)| l.at);
+        let heights: Vec<f32> = (0..lines.len()).map(|k| heights[place(k)]).collect();
+        super::virtual_list::visible_lines(ui, viewport, &heights, |ui, k| match &lines[place(k)] {
+            Line::Track(_) if gap == Some(k) => {
+                let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::hover());
+                ui.painter().rect_filled(rect.expand2(vec2(6.0, -2.0)), 8.0, t.hover);
+            }
             // Each line in its own id scope: which lines are laid out changes
             // as the list scrolls, and a drag or a menu must keep its row.
             Line::Group(g, open) => {
@@ -239,17 +266,46 @@ impl ViewCtx<'_> {
                 ui.label(egui::RichText::new(more_text(*n)).size(11.0).color(t.muted));
             }
         });
+        match landing {
+            Some((lift, from, Landing { to, .. })) if lift.dropped => {
+                if to != from {
+                    self.actions.push(Action::Queue(QueueEdit::Move(lift.uid, to)));
+                }
+            }
+            Some((lift, from, _)) => self.carried_row(ui, &lift, &queue.upcoming[from], from, row_h),
+            // Past the rows drawn: there's nowhere to carry it.
+            None if carried.is_some() => self.ui.queue_ui.lift = None,
+            // Nothing's carried, or it was picked up just now.
+            None => {}
+        }
+    }
+
+    /// The row a finger is carrying, over the others.
+    fn carried_row(&mut self, ui: &mut Ui, lift: &Lift, item: &Item, index: usize, row_h: f32) {
+        let t = Tokens::of(ui);
+        let list = ui.clip_rect();
+        let x = ui.max_rect().x_range();
+        let rect = Rect::from_min_size(pos2(x.min, lift.shown_top(list.y_range(), row_h)), vec2(x.span(), row_h));
+        let card = rect.expand2(vec2(6.0, 0.0));
+        let dark = ui.visuals().dark_mode;
+        let shadow = egui::Shadow { offset: [0, 4], blur: 16, spread: 0, color: egui::Color32::from_black_alpha(if dark { 130 } else { 50 }) };
+        ui.painter().add(shadow.as_shape(card, 10));
+        ui.painter().rect(card, 10.0, if dark { t.field } else { t.bg }, egui::Stroke::new(1.0, t.hairline), egui::StrokeKind::Inside);
+        let mut over = ui.new_child(egui::UiBuilder::new().id_salt("carried").max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
+        self.touch_queue_row(&mut over, item, Some(index));
     }
 
     /// Up Next as lines: each group's heading, then its tracks when it's
-    /// open and a gap; after `MAX_ROWS` tracks, how many more there are.
-    fn up_next_lines<'q>(&self, queue: &'q crate::queue::Queue) -> Vec<Line<'q>> {
+    /// open and a gap; after `MAX_ROWS` tracks, how many more there are. The
+    /// group the track at `carried` is in stays open while it's carried.
+    fn up_next_lines<'q>(&self, queue: &'q crate::queue::Queue, carried: Option<usize>) -> Vec<Line<'q>> {
         let mut lines = Vec::new();
         let mut drawn = 0;
         for (gi, g) in queue.groups().enumerate() {
             let foldable = g.len > FOLD_OVER && gi > 0;
             let open = *self.ui.queue_ui.open.get(&g.source.key()).unwrap_or(&!foldable);
             let range = g.start..g.start + g.len;
+            let open = open || carried.is_some_and(|i| range.contains(&i));
             lines.push(Line::Group(g, open));
             if !open {
                 continue;
@@ -422,11 +478,30 @@ impl ViewCtx<'_> {
         shell::kit::context_menu(resp, |ui| self.queue_menu(ui, item, index));
     }
 
-    /// One queue item for touch: a tap plays it, its More button has the menu.
+    /// One queue item for touch: a tap plays it, its More button has the
+    /// menu, and one up next has a handle that picks it up. Title and artist
+    /// keep the room: the handle takes the length's.
     fn touch_queue_row(&mut self, ui: &mut Ui, item: &Item, index: Option<usize>) {
         let dots = self.queue_dots(item);
-        let row = self.touch_song(ui, &item.track, super::track_row::Lead::Cover, false, &dots);
-        let more = shell::kit::row_more(ui, row.rect, item.uid, &format!("More for {}", item.track.title));
+        let movable = index.is_some() && self.player.queue.upcoming.len() > 1;
+        let row = self.touch_song_to(ui, &item.track, Lead::Cover, if movable { Tail::Grip } else { Tail::Length }, false, &dots);
+        let mut rest = row.rect;
+        if movable {
+            let id = egui::Id::unique(("queue-grip", item.uid));
+            let grip = shell::kit::row_grip(ui, row.rect, id, &format!("Drag to move {}", item.track.title));
+            rest.max.x -= shell::kit::TOUCH_TARGET;
+            // Picked up by the press itself. A press elsewhere can reach the
+            // handle after a cancelled touch, so it has to be on it.
+            let press = ui.input(|i| i.pointer.primary_pressed().then(|| i.pointer.interact_pos()).flatten());
+            if self.ui.queue_ui.lift.is_none()
+                && grip.is_pointer_button_down_on()
+                && let Some(at) = press.filter(|p| grip.rect.contains(*p))
+            {
+                self.ui.queue_ui.lift = Some(Lift::new(ui.ctx(), item.uid, at.y, row.rect.top()));
+                ui.ctx().request_repaint();
+            }
+        }
+        let more = shell::kit::row_more(ui, rest, item.uid, &format!("More for {}", item.track.title));
         shell::kit::menu(&more, |ui| self.queue_menu(ui, item, index));
         shell::kit::context_menu(&row.resp, |ui| self.queue_menu(ui, item, index));
         if row.resp.clicked() {
@@ -435,9 +510,18 @@ impl ViewCtx<'_> {
     }
 
     fn queue_menu(&mut self, ui: &mut Ui, item: &Item, index: Option<usize>) {
-        if index.is_some() {
+        if let Some(at) = index {
             if ui.button("Play now").clicked() {
                 self.actions.push(Action::Queue(QueueEdit::JumpTo(item.uid)));
+            }
+            // For whoever can't drag: the desktop has keys for these.
+            if shell::kit::touch(ui.ctx()) {
+                if at > 0 && ui.button("Move up").clicked() {
+                    self.actions.push(Action::Queue(QueueEdit::MoveBy(item.uid, -1)));
+                }
+                if at + 1 < self.player.queue.upcoming.len() && ui.button("Move down").clicked() {
+                    self.actions.push(Action::Queue(QueueEdit::MoveBy(item.uid, 1)));
+                }
             }
             if ui.button("Move to top").clicked() {
                 self.actions.push(Action::Queue(QueueEdit::Move(item.uid, 0)));
