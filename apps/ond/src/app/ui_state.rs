@@ -2,7 +2,7 @@
 //! place and its selections, sheets and panels, toasts, the colors as they
 //! ease, and the window's own bookkeeping.
 
-use super::{Overlay, Palette, PrefsView, WindowState, favorites_page, settings_page, songs, view_ctx, visualizer_view};
+use super::{Overlay, Palette, PrefsView, WindowState, favorites_page, phone, settings_page, songs, view_ctx, visualizer_view};
 use crate::nav::{Nav, Route};
 use crate::theme;
 use library::Track;
@@ -103,6 +103,8 @@ pub struct QueueUi {
 /// library data or playback state.
 pub struct UiState {
     pub nav: Nav,
+    /// The compact layout: whether it's drawn, and its Player.
+    pub phone: phone::PhoneUi,
     /// How Albums is sorted, and whether that order is turned around (by
     /// clicking its column's header in the list).
     pub sort: AlbumSort,
@@ -198,6 +200,7 @@ impl UiState {
             output_open: Default::default(),
             group_drafts: Default::default(),
             nav: Nav::default(),
+            phone: Default::default(),
             sort: AlbumSort::default(),
             sort_desc: false,
             grid: Default::default(),

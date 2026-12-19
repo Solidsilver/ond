@@ -3,7 +3,7 @@
 //! hover actions, dragging to reorder or onto a playlist, the track menu, and
 //! the keys every list answers to.
 
-use super::track_row::{TrackRow, col, length, title_font};
+use super::track_row::{Lead, TrackRow, col, length, title_font};
 use super::view_ctx::ViewCtx;
 use super::{Action, DragTracks, Focus, Keep, Overlay, PlaylistAction, QueueAction};
 use crate::favorites::StarKind;
@@ -35,8 +35,14 @@ const SOURCE_W: f32 = 120.0;
 const SOURCE_MIN_TEXT: f32 = 240.0;
 
 impl ListOpts {
-    pub fn row_h(&self) -> f32 {
-        if self.artist { ROW_H_ARTIST } else { ROW_H }
+    pub fn row_h(&self, ui: &Ui) -> f32 {
+        if shell::kit::touch(ui.ctx()) {
+            shell::kit::TOUCH_ROW_H
+        } else if self.artist {
+            ROW_H_ARTIST
+        } else {
+            ROW_H
+        }
     }
 }
 
@@ -70,7 +76,7 @@ impl<'l> List<'l> {
 impl ViewCtx<'_> {
     /// The Add to Playlist submenu: New Playlist…, then recently used, then the rest.
     pub(super) fn add_to_playlist_menu(&mut self, ui: &mut Ui, tracks: &[Track]) {
-        ui.menu_button("Add to playlist", |ui| {
+        let menu = |ui: &mut Ui| {
             if ui.button("New playlist…").clicked() {
                 self.actions.push(Action::Overlay(Overlay::new_playlist(tracks.to_vec())));
             }
@@ -89,7 +95,8 @@ impl ViewCtx<'_> {
                     }
                 }
             }
-        });
+        };
+        ui.menu_button("Add to playlist", |ui| shell::kit::menu_body(ui, menu));
     }
 
     /// Rows of tracks, all laid out (the album page: short, with disc
@@ -110,6 +117,7 @@ impl ViewCtx<'_> {
         let moved = self.track_list_keys(ui, tracks, source, opts.playlist.as_deref());
         let list = List::new(ui, self.player, tracks, source, &opts, self.sources_column(tracks));
         let discs = if opts.numbers { tracks.iter().filter_map(|t| t.disc).max().unwrap_or(1) } else { 1 };
+        let touch = shell::kit::touch(ui.ctx());
         let mut last_disc = None;
         let mut drop_at = None;
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -120,7 +128,14 @@ impl ViewCtx<'_> {
                 ui.label(egui::RichText::new(format!("Disc {}", tr.disc.unwrap_or(1))).font(FontId::new(12.0, semibold())).color(list.t.muted));
                 ui.add_space(4.0);
             }
-            let row = TrackRow::new(ui, opts.row_h(), Sense::click_and_drag());
+            if touch {
+                let row = self.touch_track_row(ui, &list, i);
+                if self.take_reveal(tr, i) {
+                    ui.scroll_to_rect(row, Some(egui::Align::Center));
+                }
+                continue;
+            }
+            let row = TrackRow::new(ui, opts.row_h(ui), Sense::click_and_drag());
             if self.take_reveal(tr, i) {
                 ui.scroll_to_rect(row.rect, Some(egui::Align::Center));
             } else if moved && self.ui.track_sel == Some(i) {
@@ -150,7 +165,7 @@ impl ViewCtx<'_> {
         }
         let bring = revealed.map(|i| (i, Some(egui::Align::Center))).or_else(|| self.ui.track_sel.filter(|_| moved).map(|i| (i, None)));
         let list = List::new(ui, self.player, tracks, source, &opts, self.sources_column(tracks));
-        let h = opts.row_h();
+        let h = opts.row_h(ui);
         // Rows sit flush: the scroll area places them by the same height.
         ui.spacing_mut().item_spacing.y = 0.0;
         scroll.show_rows(ui, h, tracks.len(), |ui, range| {
@@ -159,6 +174,12 @@ impl ViewCtx<'_> {
             if let Some((i, align)) = bring {
                 let top = ui.cursor().top() + (i as f32 - range.start as f32) * h;
                 ui.scroll_to_rect(Rect::from_min_size(pos2(ui.cursor().left(), top), vec2(ui.available_width(), h)), align);
+            }
+            if shell::kit::touch(ui.ctx()) {
+                for i in range {
+                    self.touch_track_row(ui, &list, i);
+                }
+                return;
             }
             let mut drop_at = None;
             for i in range {
@@ -181,6 +202,24 @@ impl ViewCtx<'_> {
         true
     }
 
+    /// The `i`th row for touch: a tap plays from it, its More button has the
+    /// menu. Returns where it is.
+    fn touch_track_row(&mut self, ui: &mut Ui, list: &List, i: usize) -> Rect {
+        let tr = &list.tracks[i];
+        let playing = list.current.is_some_and(|key| crate::source::matches_track(key, self.session.account(), &tr.id));
+        let dots = if list.sources { self.track_sources(&tr.id).iter().map(|m| m.color).collect() } else { Vec::new() };
+        let row = self.touch_song(ui, tr, if list.opts.numbers { Lead::Number } else { Lead::Cover }, playing, &dots);
+        if ui.is_rect_visible(row.rect) {
+            let more = shell::kit::row_more(ui, row.rect, (&tr.id, i), &format!("More for {}", tr.title));
+            shell::kit::menu(&more, |ui| self.track_row_menu(ui, list, i));
+            shell::kit::context_menu(&row.resp, |ui| self.track_row_menu(ui, list, i));
+        }
+        if row.resp.clicked() {
+            self.actions.push(Action::Tracks { tracks: list.tracks.to_vec(), source: list.source.clone(), action: QueueAction::Play { start: i } });
+        }
+        row.rect
+    }
+
     /// The `i`th row of a track list. Returns where a reorder drag over it
     /// would land: (index to insert at, y of the line).
     fn track_row(&mut self, ui: &mut Ui, list: &List, i: usize, row: &TrackRow) -> Option<(usize, f32)> {
@@ -200,7 +239,7 @@ impl ViewCtx<'_> {
             self.ui.track_sel = Some(i);
             self.ui.focus = Focus::Main;
         }
-        resp.context_menu(|ui| self.track_row_menu(ui, list, i));
+        shell::kit::context_menu(resp, |ui| self.track_row_menu(ui, list, i));
         drop_at
     }
 
@@ -338,7 +377,7 @@ impl ViewCtx<'_> {
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r).layout(egui::Layout::right_to_left(egui::Align::Center)));
         child.spacing_mut().item_spacing.x = 4.0;
         let more = icons::sized_button(&mut child, Icon::More, "More", vec2(24.0, 22.0), 11.0, Some(t.muted));
-        egui::Popup::menu(&more).show(|ui| self.track_row_menu(ui, list, i));
+        shell::kit::menu(&more, |ui| self.track_row_menu(ui, list, i));
         if child.add(egui::Button::new(egui::RichText::new("Play next").size(11.0)).corner_radius(11.0).stroke(egui::Stroke::new(1.0, t.hairline))).clicked() {
             self.actions.push(Action::Tracks { tracks: vec![tr.clone()], source: list.source.clone(), action: QueueAction::PlayNext });
         }
@@ -388,7 +427,7 @@ impl ViewCtx<'_> {
             }
         };
         if caps.ratings {
-            ui.menu_button("Rating", rating);
+            ui.menu_button("Rating", |ui| shell::kit::menu_body(ui, rating));
         }
         if caps.playlists {
             self.add_to_playlist_menu(ui, std::slice::from_ref(tr));

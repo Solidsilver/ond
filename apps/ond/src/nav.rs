@@ -4,6 +4,9 @@
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Route {
     Recent,
+    /// The compact layout's way to Artists, Albums, Songs and Offline, which
+    /// the sidebar links to itself.
+    Library,
     Albums,
     Artists,
     /// Every track, as a sortable table.
@@ -67,7 +70,15 @@ impl Route {
     pub fn is_root(&self) -> bool {
         matches!(
             self,
-            Route::Recent | Route::Albums | Route::Artists | Route::Songs | Route::Playlists | Route::Favorites | Route::Offline | Route::Playlist { .. }
+            Route::Recent
+                | Route::Library
+                | Route::Albums
+                | Route::Artists
+                | Route::Songs
+                | Route::Playlists
+                | Route::Favorites
+                | Route::Offline
+                | Route::Playlist { .. }
         )
     }
 
@@ -113,6 +124,20 @@ impl Nav {
 
     pub fn can_back(&self) -> bool {
         !self.back.is_empty()
+    }
+
+    /// The compact layout's tab the page belongs to: the last one passed on
+    /// the way here. The places Library lists count as Library, and a
+    /// playlist as Playlists.
+    pub fn tab(&self) -> Route {
+        let trail = std::iter::once(&self.current).chain(self.back.iter().rev());
+        let tab = trail.into_iter().find_map(|r| match r {
+            Route::Recent | Route::Library | Route::Favorites | Route::Playlists => Some(r.clone()),
+            Route::Albums | Route::Artists | Route::Songs | Route::Offline => Some(Route::Library),
+            Route::Playlist { .. } => Some(Route::Playlists),
+            Route::Artist { .. } | Route::Album(_) | Route::Filter { .. } => None,
+        });
+        tab.unwrap_or(Route::Recent)
     }
 
     pub fn can_forward(&self) -> bool {
@@ -200,6 +225,25 @@ mod tests {
         n.go(Route::Artists);
         n.back();
         assert_eq!(n.current(), &Route::Albums);
+    }
+
+    #[test]
+    fn a_page_belongs_to_the_tab_it_was_reached_from() {
+        let mut n = Nav::default();
+        assert_eq!(n.tab(), Route::Recent);
+        n.go(album("a"));
+        assert_eq!(n.tab(), Route::Recent);
+        n.go(Route::Library);
+        n.go(Route::Artists);
+        assert_eq!(n.tab(), Route::Library);
+        // Further than the breadcrumb goes back.
+        for id in ["b", "c", "d", "e", "f"] {
+            n.go(album(id));
+        }
+        assert_eq!(n.tab(), Route::Library);
+        n.go(Route::Playlist { id: "p".into(), name: "Morning".into() });
+        n.go(artist("Bill Evans"));
+        assert_eq!(n.tab(), Route::Playlists);
     }
 
     #[test]

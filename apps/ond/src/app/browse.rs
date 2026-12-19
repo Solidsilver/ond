@@ -18,16 +18,28 @@ use std::sync::Arc;
 
 const TILE_MIN: f32 = 160.0;
 pub(super) const GAP_X: f32 = 20.0;
+/// The same on a phone: two columns of an upright one.
+const TILE_MIN_TOUCH: f32 = 136.0;
+const GAP_X_TOUCH: f32 = 16.0;
 pub(super) const GAP_Y: f32 = 24.0;
 /// Title + artist lines under the art.
 pub(super) const LABEL_H: f32 = 40.0;
 /// The photo beside an artist page's name.
 pub(super) const ARTIST_PHOTO: f32 = 96.0;
+const ARTIST_PHOTO_TOUCH: f32 = 72.0;
+/// The room Play, Shuffle, the heart and More take on a phone on its side.
+pub(super) fn touch_buttons_w(heart: bool) -> f32 {
+    if heart { 312.0 } else { 260.0 }
+}
+
+/// How far in a menu button's text starts.
+pub(super) const MENU_INSET: f32 = 8.0;
 
 /// Short name for a place, for breadcrumbs.
 pub fn route_label(route: &Route, data: &Data) -> String {
     match route {
         Route::Recent => "Recently added".into(),
+        Route::Library => "Library".into(),
         Route::Albums => "Albums".into(),
         Route::Artists => "Artists".into(),
         Route::Songs => "Songs".into(),
@@ -91,10 +103,14 @@ pub fn grid_ids(route: &Route, sort: AlbumSort, descending: bool, data: &Data) -
 
 impl OndApp {
     pub(super) fn main_view(&mut self, ui: &mut Ui) {
-        self.trail_bar(ui);
+        // The compact layout has Back in its own bar.
+        if !self.ui.phone.frame.compact {
+            self.trail_bar(ui);
+        }
         let route = self.ui.nav.current().clone();
         match &route {
             Route::Recent | Route::Albums | Route::Filter { .. } => self.albums_place(ui, &route),
+            Route::Library => self.view().library_page(ui),
             Route::Artists => self.view().artists_page(ui),
             Route::Songs => self.view().songs_page(ui),
             Route::Playlists => self.view().playlists_page(ui),
@@ -125,8 +141,11 @@ impl OndApp {
         let mut view = self.ui.prefs.album_view;
         // Only Albums sorts; the other pages keep their order. The list's
         // column headers sort too, so the pill shows only over the grid.
-        let sort = (*route == Route::Albums && view == ViewMode::Grid).then_some((&AlbumSort::ALL[..], &mut self.ui.sort));
-        if heading_bar(ui, &title, sub, Some(&mut view), sort, |s| s.label().into()) {
+        let touch = shell::kit::touch(ui.ctx());
+        let sort = (*route == Route::Albums && (view == ViewMode::Grid || touch)).then_some((&AlbumSort::ALL[..], &mut self.ui.sort));
+        // The compact layout changes the view on Albums, for all of them.
+        let picker = (!touch || *route == Route::Albums).then_some(&mut view);
+        if heading_bar(ui, &title, sub, picker, sort, |s| s.label().into()) {
             self.ui.sort_desc = false;
         }
         if matches!(route, Route::Albums | Route::Recent) {
@@ -175,15 +194,31 @@ impl OndApp {
             }
             None => (Vec::new(), Vec::new()),
         };
+        let touch = shell::kit::touch(ui.ctx());
+        let photo = if touch { ARTIST_PHOTO_TOUCH } else { ARTIST_PHOTO };
         ui.horizontal(|ui| {
             if self.ui.prefs.artist_photos {
                 let photos: Vec<&str> = photos.iter().map(String::as_str).collect();
-                let (rect, _) = ui.allocate_exact_size(vec2(ARTIST_PHOTO, ARTIST_PHOTO), Sense::hover());
+                let (rect, _) = ui.allocate_exact_size(vec2(photo, photo), Sense::hover());
                 super::artists::avatar(&mut self.art, ui, rect, &photos, name, &albums);
                 ui.add_space(14.0);
             }
-            ui.vertical(|ui| self.artist_header(ui, route, name, sub, !own.is_empty()));
+            if touch {
+                let wide = self.ui.phone.frame.wide;
+                let room = ui.available_width()
+                    - if wide { touch_buttons_w(matches!(route, Route::Artist { id: Some(_), .. }) && self.session.caps().stars) } else { 0.0 };
+                shell::kit::touch_heading(ui, name, sub.as_deref(), room, photo);
+                if wide && !own.is_empty() {
+                    self.artist_buttons(ui, route, name);
+                }
+            } else {
+                ui.vertical(|ui| self.artist_header(ui, route, name, sub, !own.is_empty()));
+            }
         });
+        if touch && !self.ui.phone.frame.wide && !own.is_empty() {
+            ui.add_space(8.0);
+            ui.horizontal(|ui| self.artist_buttons(ui, route, name));
+        }
         ui.add_space(14.0);
         if own.is_empty() && credited.is_empty() {
             let (title, body) =
@@ -191,7 +226,7 @@ impl OndApp {
             crate::widgets::empty_state(ui, Icon::Disc, title, body);
             return;
         }
-        let (cols, tile) = grid_metrics(ui.available_width());
+        let (cols, tile) = grid_metrics(ui, ui.available_width());
         let row_h = tile + LABEL_H + GAP_Y;
         // Grids with headings between (each source's part of a merged
         // artist, then the albums crediting them): lines of two heights, so
@@ -210,7 +245,7 @@ impl OndApp {
         }
         let heights: Vec<f32> = lines.iter().map(|l| if matches!(l, ArtistLine::Albums(_)) { row_h } else { CREDITED_HEAD_H }).collect();
         super::layout::into_gutter(ui, |ui| {
-            egui::ScrollArea::vertical().id_salt(("artist", name)).auto_shrink(false).content_margin(super::layout::gutter()).show_viewport(
+            egui::ScrollArea::vertical().id_salt(("artist", name)).auto_shrink(false).content_margin(super::layout::gutter(ui)).show_viewport(
                 ui,
                 |ui, viewport| {
                     ui.spacing_mut().item_spacing.y = 0.0;
@@ -276,36 +311,40 @@ impl OndApp {
     /// The artist's name and album count, and (when they have albums) the
     /// buttons to play them and love them.
     fn artist_header(&mut self, ui: &mut Ui, route: &Route, name: &str, sub: Option<String>, albums: bool) {
+        self.view().heading(ui, name, sub);
+        if albums {
+            ui.horizontal(|ui| self.artist_buttons(ui, route, name));
+        }
+    }
+
+    /// Play and Shuffle, the heart and the artist's menu.
+    fn artist_buttons(&mut self, ui: &mut Ui, route: &Route, name: &str) {
         let id = match route {
             Route::Artist { id, .. } => id.clone(),
             _ => None,
         };
-        self.view().heading(ui, name, sub);
-        if albums {
-            ui.horizontal(|ui| {
-                // Play takes their albums in the page's order; Shuffle mixes them.
-                if let Some(a) = play_shuffle(ui) {
-                    self.actions.push(Action::Artist(name.to_owned(), id.clone(), a));
-                }
-                // Only artists the server knows by id can be loved.
-                if let Route::Artist { id: Some(id), .. } = route
-                    && self.session.caps().stars
-                {
-                    let loved = self.favorites.is_on(crate::favorites::StarKind::Artist, id);
-                    if crate::widgets::heart_button(ui, loved, 30.0, 14.0).clicked() {
-                        self.actions.push(Action::ToggleStar {
-                            kind: crate::favorites::StarKind::Artist,
-                            id: id.clone(),
-                            track: None,
-                            name: Some(name.to_owned()),
-                        });
-                    }
-                }
-                let more = icons::sized_button(ui, Icon::More, "More", vec2(30.0, 30.0), 13.0, Some(Tokens::of(ui).accent));
-                egui::Popup::menu(&more).show(|ui| collection_menu(ui, &Collection::Artist(name.to_owned(), id.clone()), false, None, None, &mut self.actions));
-            });
+        let (heart, more) = header_buttons(ui);
+        // Play takes their albums in the page's order; Shuffle mixes them.
+        if let Some(a) = play_shuffle(ui) {
+            self.actions.push(Action::Artist(name.to_owned(), id.clone(), a));
         }
+        // Only artists the server knows by id can be loved.
+        if let Route::Artist { id: Some(id), .. } = route
+            && self.session.caps().stars
+        {
+            let loved = self.favorites.is_on(crate::favorites::StarKind::Artist, id);
+            if crate::widgets::heart_button(ui, loved, heart.0, heart.1).clicked() {
+                self.actions.push(Action::ToggleStar { kind: crate::favorites::StarKind::Artist, id: id.clone(), track: None, name: Some(name.to_owned()) });
+            }
+        }
+        let more = icons::sized_button(ui, Icon::More, "More", vec2(more.0, more.0), more.1, Some(Tokens::of(ui).accent));
+        shell::kit::menu(&more, |ui| collection_menu(ui, &Collection::Artist(name.to_owned(), id.clone()), false, None, None, &mut self.actions));
     }
+}
+
+/// A header's heart and More button: each its side and its glyph's.
+pub(super) fn header_buttons(ui: &Ui) -> ((f32, f32), (f32, f32)) {
+    if shell::kit::touch(ui.ctx()) { ((shell::kit::TOUCH_TARGET, 18.0), (shell::kit::TOUCH_TARGET, 16.0)) } else { ((30.0, 14.0), (30.0, 13.0)) }
 }
 
 /// A page's heading with its controls at the right: the grid/list picker
@@ -320,6 +359,33 @@ pub(super) fn heading_bar<T: Copy + PartialEq>(
     label: impl Fn(T) -> String,
 ) -> bool {
     let mut changed = false;
+    if shell::kit::touch(ui.ctx()) {
+        // The compact bar has the title. A page's lists share the width; a
+        // sort is a menu, with the other view at the right.
+        match (view, tabs) {
+            (None, None) => return false,
+            (None, Some((all, current))) => changed = shell::kit::choice_touch(ui, all, current, ui.available_width(), label),
+            (Some(view), tabs) => {
+                let size = vec2(shell::kit::TOUCH_TARGET, shell::kit::TOUCH_TARGET);
+                let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), size.y), Sense::hover());
+                if let Some((all, current)) = tabs {
+                    super::layout::hang(ui, "sort", row.translate(vec2(-MENU_INSET, 0.0)), |ui| changed = sort_menu(ui, all, current, label));
+                }
+                let at = Rect::from_min_size(pos2(row.right() - size.x + 13.0, row.top()), size);
+                super::layout::hang(ui, "view", at, |ui| {
+                    let (icon, to, name) = match view {
+                        ViewMode::Grid => (Icon::List, ViewMode::List, "Show as a list"),
+                        ViewMode::List => (Icon::Grid, ViewMode::Grid, "Show as a grid"),
+                    };
+                    if icons::sized_button(ui, icon, name, size, 18.0, Some(Tokens::of(ui).muted)).clicked() {
+                        *view = to;
+                    }
+                });
+            }
+        }
+        ui.add_space(8.0);
+        return changed;
+    }
     ui.horizontal(|ui| {
         page_heading(ui, title, sub);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -335,6 +401,24 @@ pub(super) fn heading_bar<T: Copy + PartialEq>(
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| changed = choice(ui, all, current, None, label));
             }
         });
+    });
+    changed
+}
+
+/// "Sort: Artist", opening a menu of the rest: a touch page's sort. True
+/// when another was chosen.
+pub(super) fn sort_menu<T: Copy + PartialEq, S: AsRef<str> + std::fmt::Display>(ui: &mut Ui, all: &[T], current: &mut T, label: impl Fn(T) -> S) -> bool {
+    let t = Tokens::of(ui);
+    let mut changed = false;
+    let button = shell::kit::menu_label_sized(ui, &format!("Sort: {}", label(*current)), t.text, shell::kit::TOUCH_TARGET);
+    shell::kit::popover(&button, 200.0, |ui| {
+        for &s in all {
+            if shell::kit::check_row(ui, label(s).as_ref(), s == *current) {
+                changed = s != *current;
+                *current = s;
+                ui.close();
+            }
+        }
     });
     changed
 }
@@ -385,10 +469,21 @@ fn credited_albums(memo: &mut crate::memo::Memo<CreditedKey, Vec<usize>>, route:
 }
 
 /// Columns and tile width that fill `width`.
-pub fn grid_metrics(width: f32) -> (usize, f32) {
-    let cols = (((width + GAP_X) / (TILE_MIN + GAP_X)).floor() as usize).max(1);
-    let tile = ((width - GAP_X * (cols - 1) as f32) / cols as f32).max(80.0);
+pub fn grid_metrics(ui: &Ui, width: f32) -> (usize, f32) {
+    let (min, gap) = if shell::kit::touch(ui.ctx()) { (TILE_MIN_TOUCH, GAP_X_TOUCH) } else { (TILE_MIN, GAP_X) };
+    columns_in(width, min, gap)
+}
+
+/// As many tiles at least `min` wide as fit in `width`, `gap` apart.
+fn columns_in(width: f32, min: f32, gap: f32) -> (usize, f32) {
+    let cols = (((width + gap) / (min + gap)).floor() as usize).max(1);
+    let tile = ((width - gap * (cols - 1) as f32) / cols as f32).max(80.0);
     (cols, tile)
+}
+
+/// The room between a grid's columns.
+pub(super) fn grid_gap(ui: &Ui) -> f32 {
+    if shell::kit::touch(ui.ctx()) { GAP_X_TOUCH } else { GAP_X }
 }
 
 /// Something that plays as a whole: an album, a playlist, or all of an artist.
@@ -447,6 +542,16 @@ pub fn collection_menu(ui: &mut Ui, c: &Collection, play: bool, kept: Option<boo
 /// The Play and Shuffle buttons at the head of a list; which was clicked.
 pub fn play_shuffle(ui: &mut Ui) -> Option<QueueAction> {
     let mut picked = None;
+    if shell::kit::touch(ui.ctx()) {
+        let h = shell::kit::TOUCH_TARGET;
+        if shell::kit::primary_sized(ui, Some(Icon::Play), "Play", vec2(100.0, h)).clicked() {
+            picked = Some(QueueAction::Play { start: 0 });
+        }
+        if shell::kit::secondary_sized(ui, "Shuffle", vec2(92.0, h)).clicked() {
+            picked = Some(QueueAction::Shuffle);
+        }
+        return picked;
+    }
     if crate::widgets::primary(ui, Some(Icon::Play), "Play").clicked() {
         picked = Some(QueueAction::Play { start: 0 });
     }
@@ -463,7 +568,7 @@ pub fn play_shuffle(ui: &mut Ui) -> Option<QueueAction> {
 pub fn offline_item(ui: &mut Ui, kept: bool, shortcut: Option<&str>, what: impl FnOnce() -> Keep, actions: &mut Vec<Action>) {
     let label = if kept { "Remove download" } else { "Make available offline" };
     let mut button = egui::Button::new(label);
-    if let Some(keys) = shortcut {
+    if let Some(keys) = shortcut.filter(|_| !shell::kit::touch(ui.ctx())) {
         button = button.shortcut_text(crate::keys::shown(keys));
     }
     if ui.add(button).clicked() {
@@ -472,8 +577,11 @@ pub fn offline_item(ui: &mut Ui, kept: bool, shortcut: Option<&str>, what: impl 
 }
 
 impl ViewCtx<'_> {
+    /// A page's name over it; the compact layout's bar says it instead.
     pub(super) fn heading(&self, ui: &mut Ui, title: &str, sub: Option<String>) {
-        page_heading(ui, title, sub);
+        if !shell::kit::touch(ui.ctx()) {
+            page_heading(ui, title, sub);
+        }
     }
 
     pub(super) fn cached_grid(&mut self, route: &Route) -> Arc<Vec<usize>> {
@@ -498,8 +606,8 @@ impl ViewCtx<'_> {
     /// `ids` as a virtualized grid named `list`, the rail beside it when
     /// there are `marks`.
     pub(super) fn album_grid<L: std::hash::Hash + std::fmt::Debug + Copy>(&mut self, ui: &mut Ui, list: L, marks: Option<&super::alpha::Marks>, ids: &[usize]) {
-        let margin = super::virtual_list::margin(marks.is_some());
-        let (cols, tile) = grid_metrics(ui.available_width() - f32::from(margin.right) + super::layout::GUTTER);
+        let margin = super::virtual_list::margin(ui, marks.is_some());
+        let (cols, tile) = grid_metrics(ui, ui.available_width() - f32::from(margin.right) + super::layout::gutter_w(ui));
         let rows = ids.len().div_ceil(cols);
         let row_h = tile + LABEL_H + GAP_Y;
         VirtualList::grid(list, marks, row_h, rows, cols).show(ui, |ui, range| {
@@ -546,7 +654,7 @@ impl ViewCtx<'_> {
     pub(super) fn grid_row(&mut self, ui: &mut Ui, ids: &[usize], tile: f32) {
         let t = Tokens::of(ui);
         ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = GAP_X;
+            ui.spacing_mut().item_spacing.x = grid_gap(ui);
             for &i in ids {
                 self.album_tile(ui, &t, i, tile);
             }
@@ -562,13 +670,15 @@ impl ViewCtx<'_> {
         let album = &data.albums[idx];
         let id = album.id.as_str();
         let pin = self.album_pin(id);
+        let touch = shell::kit::touch(ui.ctx());
         if ui.is_rect_visible(rect) {
             let art = Rect::from_min_size(rect.min, vec2(tile, tile));
             self.art.paint_as(ui, art, album.cover_art.as_deref(), 6.0, &crate::art::album_cover(album));
             // Only albums kept offline carry a mark; nothing otherwise.
             let mark = pin_mark(pin);
             let mark_w = if mark.is_some() { 16.0 } else { 0.0 };
-            let title = elide(ui, &album.name, FontId::proportional(13.0), t.text, tile);
+            let more_w = if touch { 26.0 } else { 0.0 };
+            let title = elide(ui, &album.name, FontId::proportional(13.0), t.text, tile - more_w);
             ui.painter().galley(pos2(rect.left(), art.bottom() + 7.0), title, t.text);
             // Where it comes from follows the artist, while sources are
             // mixed, so the artist starts under the title: a dot for each
@@ -577,17 +687,17 @@ impl ViewCtx<'_> {
             let sub_top = art.bottom() + 24.0;
             let dots = self.album_dots(id);
             if dots.is_empty() {
-                let sub = elide(ui, artist, FontId::proportional(12.0), t.muted, tile - mark_w);
+                let sub = elide(ui, artist, FontId::proportional(12.0), t.muted, tile - mark_w - more_w);
                 ui.painter().galley(pos2(rect.left(), sub_top), sub, t.muted);
             } else {
                 let line = (artist, FontId::proportional(12.0), t.muted);
-                shell::kit::text_then_dots(ui, pos2(rect.left(), sub_top), line, tile - mark_w, &dots, t.bg);
+                shell::kit::text_then_dots(ui, pos2(rect.left(), sub_top), line, tile - mark_w - more_w, &dots, t.bg);
             }
             if let Some(m) = mark {
-                super::offline_page::mark(ui, pos2(rect.right() - 6.0, art.bottom() + 31.0), 11.0, m);
+                super::offline_page::mark(ui, pos2(rect.right() - 6.0 - more_w, art.bottom() + 31.0), 11.0, m);
             }
             let play = Rect::from_center_size(pos2(art.left() + 24.0, art.bottom() - 24.0), vec2(32.0, 32.0));
-            if crate::widgets::tile_button(ui, t, play, ui.scope_id().with(("tile-play", id)), resp.hovered(), Icon::Play, "Play album") {
+            if !touch && crate::widgets::tile_button(ui, t, play, ui.scope_id().with(("tile-play", id)), resp.hovered(), Icon::Play, "Play album") {
                 self.actions.push(Action::Album(id.to_owned(), QueueAction::Play { start: 0 }));
                 return;
             }
@@ -599,7 +709,12 @@ impl ViewCtx<'_> {
             self.actions.push(Action::Go(Route::Album(id.to_owned())));
         }
         let kept = pin.is_some();
-        resp.context_menu(|ui| self.album_menu(ui, album, kept));
+        if touch && ui.is_rect_visible(rect) {
+            let label = Rect::from_min_size(pos2(rect.left(), rect.top() + tile), vec2(tile, shell::kit::TOUCH_TARGET));
+            let more = shell::kit::row_more(ui, label, id, &format!("More for {}", album.name));
+            shell::kit::menu(&more, |ui| self.album_menu(ui, album, kept));
+        }
+        shell::kit::context_menu(&resp, |ui| self.album_menu(ui, album, kept));
     }
 
     /// An album's right-click menu, on its tile or its row.
@@ -715,10 +830,14 @@ mod tests {
 
     #[test]
     fn grid_fills_width() {
-        assert_eq!(grid_metrics(100.0).0, 1);
-        let (cols, tile) = grid_metrics(900.0);
+        assert_eq!(columns_in(100.0, TILE_MIN, GAP_X).0, 1);
+        let (cols, tile) = columns_in(900.0, TILE_MIN, GAP_X);
         assert_eq!(cols, 5);
         assert!((tile * cols as f32 + GAP_X * (cols - 1) as f32 - 900.0).abs() < 0.01);
+        // A 360 point phone, with and without the alphabet rail.
+        for width in [328.0, 316.0] {
+            assert_eq!(columns_in(width, TILE_MIN_TOUCH, GAP_X_TOUCH).0, 2);
+        }
     }
 
     #[test]

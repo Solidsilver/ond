@@ -41,7 +41,7 @@ impl<'a, L: Hash + std::fmt::Debug + Copy> VirtualList<'a, L> {
             }
             let area = ui.available_rect_before_wrap();
             let row_spacing = ui.spacing().item_spacing.y;
-            let mut scroll = egui::ScrollArea::vertical().id_salt(self.list).auto_shrink(false).content_margin(margin(self.marks.is_some()));
+            let mut scroll = egui::ScrollArea::vertical().id_salt(self.list).auto_shrink(false).content_margin(margin(ui, self.marks.is_some()));
             if let Some(y) = alpha::take_jump(ui, self.list) {
                 scroll = scroll.vertical_scroll_offset(y);
             }
@@ -92,8 +92,8 @@ pub fn visible_lines(ui: &mut Ui, viewport: Rect, heights: &[f32], mut draw: imp
 
 /// The scroll area's content margin: the gutter, and room for the rail when
 /// there is one.
-pub fn margin(rail: bool) -> Margin {
-    if rail { alpha::margin() } else { super::layout::gutter() }
+pub fn margin(ui: &Ui, rail: bool) -> Margin {
+    if rail { alpha::margin(ui) } else { super::layout::gutter(ui) }
 }
 
 /// The rows just past either end of `shown` (up to `n` each side, within

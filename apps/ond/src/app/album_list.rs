@@ -6,7 +6,7 @@
 
 use super::offline_page::pin_mark;
 use super::table::{Head, Width};
-use super::track_row::{TrackRow, col};
+use super::track_row::{TOUCH_SUB, TOUCH_TEXT_X, TOUCH_TITLE, TrackRow, col};
 use super::view_ctx::ViewCtx;
 use super::virtual_list::{VirtualList, near};
 use super::{Action, AlbumSort};
@@ -40,6 +40,13 @@ impl ViewCtx<'_> {
             return;
         }
         let marks = self.grid_marks(route);
+        if shell::kit::touch(ui.ctx()) {
+            return VirtualList::table(("albums-list", route), marks.as_deref(), shell::kit::TOUCH_ROW_H, ids.len()).show(ui, |ui, range| {
+                for &i in &ids[range] {
+                    self.touch_album(ui, i);
+                }
+            });
+        }
         let head = super::table::head_rect(ui, marks.is_some());
         let c = columns(head, self.mixed_sources());
         // Only Albums sorts; the other pages keep their order.
@@ -70,6 +77,37 @@ impl ViewCtx<'_> {
                 self.album_row(ui, &t, i, sources);
             }
         });
+    }
+
+    /// An album in a touch list: its cover, its title over the artist and
+    /// year, and its menu.
+    fn touch_album(&mut self, ui: &mut Ui, idx: usize) {
+        let row = TrackRow::touch(ui);
+        let data = self.data;
+        let album = &data.albums[idx];
+        let pin = self.album_pin(&album.id);
+        let artist = album.artist.as_deref().unwrap_or("Unknown artist");
+        if ui.is_rect_visible(row.rect) {
+            let t = Tokens::of(ui);
+            self.art.paint_as(ui, row.picture(), album.cover_art.as_deref(), 4.0, &crate::art::album_cover(album));
+            let x = row.rect.left() + TOUCH_TEXT_X;
+            let mut end = row.touch_end();
+            if let Some(m) = pin_mark(pin) {
+                end -= 18.0;
+                super::offline_page::mark(ui, pos2(end + 9.0, row.cy()), 11.0, m);
+            }
+            let sub = album.year.map_or_else(|| artist.to_owned(), |y| format!("{artist} · {y}"));
+            let title = (album.name.as_str(), FontId::proportional(TOUCH_TITLE), t.text);
+            row.two_lines_from(ui, x, end - x, title, (&sub, FontId::proportional(TOUCH_SUB), t.muted), &self.album_dots(&album.id));
+        }
+        row.describe(false, || format!("{} by {artist}", album.name));
+        let kept = pin.is_some();
+        let more = shell::kit::row_more(ui, row.rect, &album.id, &format!("More for {}", album.name));
+        shell::kit::menu(&more, |ui| self.album_menu(ui, album, kept));
+        shell::kit::context_menu(&row.resp, |ui| self.album_menu(ui, album, kept));
+        if row.resp.clicked() {
+            self.actions.push(Action::Go(Route::Album(album.id.clone())));
+        }
     }
 
     /// One album's row. Click opens it, right-click has the rest (Play
@@ -121,7 +159,7 @@ impl ViewCtx<'_> {
             self.actions.push(Action::Go(Route::Album(album.id.clone())));
         }
         let kept = pin.is_some();
-        row.resp.context_menu(|ui| self.album_menu(ui, album, kept));
+        shell::kit::context_menu(&row.resp, |ui| self.album_menu(ui, album, kept));
     }
 }
 

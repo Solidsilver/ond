@@ -47,6 +47,9 @@ const TEXT: kit::PaletteText = kit::PaletteText {
     no_matches: "No matches",
 };
 
+/// The same on a phone: nothing about keys, and a placeholder that fits.
+const TEXT_TOUCH: kit::PaletteText = kit::PaletteText { placeholder: "Search your music", footer: "", no_matches: "No matches" };
+
 impl ViewCtx<'_> {
     pub(super) fn palette_ui(&mut self, ctx: &egui::Context) {
         let Some(palette) = self.ui.palette.as_mut() else { return };
@@ -65,7 +68,8 @@ impl ViewCtx<'_> {
         // Borrowed from the library, not from `self`, so rows can paint art.
         let dots = super::source_look::mixed(self.session).then(|| self.ui.prefs.sources.clone());
         let mut hits = Hits { art: &mut *self.art, data: self.data, scope: &self.session.scope, current, index, results: &mut palette.results, dots };
-        let out = kit::palette(ctx, "palette", &TEXT, &mut palette.state, &mut hits);
+        let (text, layout) = if kit::touch(ctx) { (&TEXT_TOUCH, kit::PaletteLayout::Full) } else { (&TEXT, kit::PaletteLayout::Sheet) };
+        let out = kit::palette_in(ctx, "palette", text, &mut palette.state, &mut hits, layout);
         if let Some((_, play)) = out.clicked {
             verb = Some(if play { Verb::Play } else { Verb::Open });
         }

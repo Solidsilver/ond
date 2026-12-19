@@ -198,13 +198,17 @@ impl ViewCtx<'_> {
                 ui,
                 Icon::Download,
                 "Nothing downloaded yet",
-                "Choose “Make available offline” from an album’s or playlist’s menu, or press ⇧⌘D on its page.",
+                if shell::kit::touch(ui.ctx()) {
+                    "Choose “Make available offline” from an album’s or playlist’s menu."
+                } else {
+                    "Choose “Make available offline” from an album’s or playlist’s menu, or press ⇧⌘D on its page."
+                },
             );
             return;
         }
 
         super::layout::into_gutter(ui, |ui| {
-            egui::ScrollArea::vertical().id_salt("offline").auto_shrink(false).content_margin(super::layout::gutter()).show(ui, |ui| {
+            egui::ScrollArea::vertical().id_salt("offline").auto_shrink(false).content_margin(super::layout::gutter(ui)).show(ui, |ui| {
                 let in_progress: Vec<&PinSummary> = snap.pins.iter().filter(|p| !p.complete()).collect();
                 if !in_progress.is_empty() {
                     self.in_progress(ui, &snap, &in_progress);
@@ -213,7 +217,7 @@ impl ViewCtx<'_> {
                 if !albums.is_empty() {
                     crate::widgets::section(ui, "Albums");
                     ui.add_space(8.0);
-                    let (cols, tile) = grid_metrics(ui.available_width());
+                    let (cols, tile) = grid_metrics(ui, ui.available_width());
                     let ids: Vec<usize> = albums.iter().map(|(i, _)| *i).collect();
                     for chunk in ids.chunks(cols) {
                         self.grid_row(ui, chunk, tile);
@@ -243,12 +247,19 @@ impl ViewCtx<'_> {
     /// The storage summary, then the limit and Finder.
     pub(super) fn storage_line(&mut self, ui: &mut Ui, snap: &Snapshot) {
         let t = Tokens::of(ui);
-        ui.horizontal(|ui| {
+        let touch = shell::kit::touch(ui.ctx());
+        if touch {
+            ui.add(egui::Label::new(egui::RichText::new(storage_used(snap)).size(13.0).color(t.muted)).wrap());
+        }
+        let button = |ui: &mut Ui, text: &str| {
+            if touch { shell::kit::menu_label_sized(ui, text, t.text, shell::kit::TOUCH_TARGET) } else { link(ui, text, FontId::proportional(12.0), t.muted) }
+        };
+        let row = |ui: &mut Ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             // Before the first download the empty state below already says
             // so; only the free space is worth a line then.
             let used = if snap.used_bytes == 0 { snap.free_bytes.map(|free| format!("{} free", crate::fmt::bytes(free))) } else { Some(storage_used(snap)) };
-            if let Some(used) = used {
+            if let Some(used) = used.filter(|_| !touch) {
                 ui.label(egui::RichText::new(used).size(12.0).color(t.muted));
                 ui.label(egui::RichText::new("  ·  ").size(12.0).color(t.muted));
             }
@@ -256,14 +267,18 @@ impl ViewCtx<'_> {
                 Some(b) => format!("Limit {}", crate::fmt::bytes(b)),
                 None => "No limit".to_owned(),
             };
-            let resp = link(ui, &limit, FontId::proportional(12.0), t.muted);
-            egui::Popup::menu(&resp).show(|ui| {
+            let resp = button(ui, &limit);
+            shell::kit::menu(&resp, |ui| {
                 ui.label(egui::RichText::new("Storage limit").font(FontId::new(12.0, semibold())));
                 limit_choices(ui, snap.limit, self.actions);
             });
-            ui.label(egui::RichText::new("  ·  ").size(12.0).color(t.muted));
-            let resp = link(ui, "Location", FontId::proportional(12.0), t.muted).on_hover_text(self.downloads.base.display().to_string());
-            egui::Popup::menu(&resp).show(|ui| {
+            if touch {
+                ui.add_space(16.0);
+            } else {
+                ui.label(egui::RichText::new("  ·  ").size(12.0).color(t.muted));
+            }
+            let resp = button(ui, "Location").on_hover_text(self.downloads.base.display().to_string());
+            shell::kit::menu(&resp, |ui| {
                 ui.label(egui::RichText::new(self.downloads.base.display().to_string()).size(11.0).color(t.muted));
                 if ui.button(format!("Show in {}", crate::folder::FILE_MANAGER)).clicked() {
                     self.actions.push(Action::Offline(OfflineAction::Reveal));
@@ -272,7 +287,13 @@ impl ViewCtx<'_> {
                     self.actions.push(Action::Offline(OfflineAction::Move));
                 }
             });
-        });
+        };
+        if touch {
+            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), shell::kit::TOUCH_TARGET), Sense::hover());
+            super::layout::hang(ui, "storage", rect.translate(vec2(-super::browse::MENU_INSET, 0.0)), row);
+        } else {
+            ui.horizontal(row);
+        }
     }
 
     /// What's still downloading, with pause / resume and retry.
@@ -282,12 +303,20 @@ impl ViewCtx<'_> {
             crate::widgets::section(ui, "In progress");
             ui.add_space(10.0);
             let (label, pause) = if snap.paused { ("Resume", false) } else { ("Pause", true) };
-            if link(ui, label, FontId::proportional(12.0), t.accent).clicked() {
+            let touch = shell::kit::touch(ui.ctx());
+            let button = |ui: &mut Ui, text: &str| {
+                if touch {
+                    shell::kit::quiet_button_sized(ui, None, text, vec2(0.0, shell::kit::TOUCH_TARGET))
+                } else {
+                    link(ui, text, FontId::proportional(12.0), t.accent)
+                }
+            };
+            if button(ui, label).clicked() {
                 self.actions.push(Action::Offline(OfflineAction::Pause(pause)));
             }
             if snap.failed > 0 {
                 ui.add_space(10.0);
-                if link(ui, "Retry failed", FontId::proportional(12.0), t.accent).clicked() {
+                if button(ui, "Retry failed").clicked() {
                     self.actions.push(Action::Offline(OfflineAction::Retry));
                 }
             }
@@ -302,7 +331,9 @@ impl ViewCtx<'_> {
     /// while it's on its way. Click opens it; right-click plays or removes.
     pub(super) fn pin_row(&mut self, ui: &mut Ui, snap: &Snapshot, p: &PinSummary) {
         let t = Tokens::of(ui);
-        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width().min(shell::kit::LIST_W), 48.0), Sense::click());
+        let touch = shell::kit::touch(ui.ctx());
+        let (rect, resp) =
+            ui.allocate_exact_size(vec2(ui.available_width().min(shell::kit::LIST_W), if touch { shell::kit::TOUCH_ROW_H } else { 48.0 }), Sense::click());
         // Off screen: keep the space, skip the rest (thousands of kept songs).
         if !ui.is_rect_visible(rect) {
             return;
@@ -324,7 +355,11 @@ impl ViewCtx<'_> {
         if resp.hovered() {
             ui.painter().rect_filled(rect, 6.0, t.hover);
         }
-        let art = Rect::from_min_size(pos2(rect.left() + 6.0, rect.top() + 6.0), vec2(36.0, 36.0));
+        let art = if touch {
+            Rect::from_min_size(pos2(rect.left(), rect.center().y - 20.0), vec2(40.0, 40.0))
+        } else {
+            Rect::from_min_size(pos2(rect.left() + 6.0, rect.top() + 6.0), vec2(36.0, 36.0))
+        };
         match (&p.pin, cover) {
             (Pin::Playlist(_), _) => {
                 ui.painter().rect_filled(art, 4.0, t.field);
@@ -334,21 +369,28 @@ impl ViewCtx<'_> {
         }
         let x = art.right() + 12.0;
         let right_w = 150.0;
-        let w = rect.right() - x - right_w - 10.0;
-        let g = elide(ui, &name, FontId::proportional(13.0), t.text, w);
+        // For touch the mark keeps clear of the More button, and the bar runs
+        // under the text.
+        let w = rect.right() - x - if touch { 52.0 } else { right_w } - 10.0;
+        let (name_size, sub_size) = if touch { (14.5, 12.5) } else { (13.0, 12.0) };
+        let g = elide(ui, &name, FontId::proportional(name_size), t.text, w);
         ui.painter().galley(pos2(x, rect.center().y - g.size().y), g, t.text);
         let status = pin_text(snap, p);
-        let g = elide(ui, &status, FontId::proportional(12.0), t.muted, w);
+        let g = elide(ui, &status, FontId::proportional(sub_size), t.muted, w);
         ui.painter().galley(pos2(x, rect.center().y + 1.0), g, t.muted);
         if !p.complete() {
-            let bar = Rect::from_min_size(pos2(rect.right() - right_w, rect.center().y - 1.5), vec2(right_w - 34.0, 3.0));
+            let bar = if touch {
+                Rect::from_min_size(pos2(x, rect.bottom() - 6.0), vec2(w, 3.0))
+            } else {
+                Rect::from_min_size(pos2(rect.right() - right_w, rect.center().y - 1.5), vec2(right_w - 34.0, 3.0))
+            };
             ui.painter().rect_filled(bar, 1.5, t.hairline);
             let mut fill = bar;
             fill.set_width(bar.width() * p.fraction());
             ui.painter().rect_filled(fill, 1.5, if snap.paused { t.muted } else { t.accent });
         }
         if let Some(m) = pin_mark(Some(p)) {
-            mark(ui, pos2(rect.right() - 14.0, rect.center().y), 12.0, m);
+            mark(ui, pos2(rect.right() - if touch { 42.0 } else { 14.0 }, rect.center().y), 12.0, m);
         }
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
         if resp.clicked()
@@ -356,24 +398,29 @@ impl ViewCtx<'_> {
         {
             self.actions.push(Action::Go(route));
         }
-        resp.context_menu(|ui| {
+        let menu = |this: &mut Self, ui: &mut Ui| {
             if ui.button("Play").clicked() {
                 match &p.pin {
                     Pin::Book(_) => {}
-                    Pin::Album(id) => self.actions.push(Action::Album(id.clone(), QueueAction::Play { start: 0 })),
-                    Pin::Playlist(id) => self.actions.push(Action::Playlist(id.clone(), QueueAction::Play { start: 0 })),
+                    Pin::Album(id) => this.actions.push(Action::Album(id.clone(), QueueAction::Play { start: 0 })),
+                    Pin::Playlist(id) => this.actions.push(Action::Playlist(id.clone(), QueueAction::Play { start: 0 })),
                     Pin::Track(id) => {
-                        if let Some(tr) = self.downloads.tracks().key(id).and_then(|k| self.data.track(&k.item)).cloned() {
-                            self.play_from_album(&tr, QueueAction::Play { start: 0 });
+                        if let Some(tr) = this.downloads.tracks().key(id).and_then(|k| this.data.track(&k.item)).cloned() {
+                            this.play_from_album(&tr, QueueAction::Play { start: 0 });
                         }
                     }
                 }
                 ui.close();
             }
             if ui.button("Remove download").clicked() {
-                self.actions.push(Action::Offline(OfflineAction::Unpin(p.pin.clone())));
+                this.actions.push(Action::Offline(OfflineAction::Unpin(p.pin.clone())));
             }
-        });
+        };
+        if touch {
+            let more = shell::kit::row_more(ui, rect, &p.pin, &format!("More for {name}"));
+            shell::kit::menu(&more, |ui| menu(self, ui));
+        }
+        shell::kit::context_menu(&resp, |ui| menu(self, ui));
     }
 }
 

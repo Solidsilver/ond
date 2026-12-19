@@ -95,9 +95,11 @@ mod dialogs;
 mod favorites_page;
 mod info_panel;
 mod layout;
+mod library_page;
 mod now_playing_view;
 mod offline_page;
 mod palette;
+mod phone;
 mod playlist_page;
 mod queue_panel;
 mod seek;
@@ -164,6 +166,7 @@ pub use commands::PlaylistAction;
 pub use data::{Data, SearchState, SyncState};
 pub use dialogs::Overlay;
 pub use palette::Palette;
+pub use phone::PhoneAction;
 pub use pins::{Downloads, Keep, OfflineAction};
 pub use playing::OutputAction;
 pub use prefs_view::PrefsAction;
@@ -176,7 +179,7 @@ use data::Pending;
 use pins::playable;
 use prefs_view::PrefsView;
 use session::LoginForm;
-use window_state::{WindowState, title_bar_h};
+use window_state::WindowState;
 
 /// A state change asked for by a view, a key or the menu bar, applied after
 /// the frame is drawn (see `main_ui`). Changes that belong to one part of the
@@ -198,6 +201,8 @@ pub enum Action {
         album: String,
     },
     OpenPalette,
+    /// The compact layout's Player and Settings.
+    Phone(PhoneAction),
     /// Open the Settings window at a section.
     OpenSettings(settings_page::Section),
     /// Open a sheet (new playlist, rename, delete, shortcuts).
@@ -774,6 +779,7 @@ impl OndApp {
         if self.ui.visualizer.is_some() && Self::leaves_visualizer(&action) {
             self.close_visualizer();
         }
+        let Some(action) = self.phone_first(action) else { return };
         // Browsing and the palette live in the full window.
         if matches!(action, Action::Go(_) | Action::OpenPalette) {
             self.set_mode(Some(WindowMode::Full));
@@ -802,6 +808,7 @@ impl OndApp {
                 self.ui.reveal = Some(track);
                 self.apply(Action::Go(Route::Album(album)));
             }
+            Action::Phone(a) => self.apply_phone(a),
             Action::OpenPalette => {
                 if self.ui.palette.is_none() && self.search.index.is_some() {
                     self.ui.palette = Some(Palette::default());
@@ -1025,13 +1032,14 @@ impl OndApp {
 
     /// The window while signing in: the first-run sheet or the login form.
     fn sign_in_ui(&mut self, ui: &mut egui::Ui) {
+        self.phone_frame(ui.ctx());
         // Logging in needs the full window. (Read from this frame's copy
         // of the preferences, which `logic` took, not by locking them.)
         if self.ui.prefs.mode != WindowMode::Full {
             self.set_mode(Some(WindowMode::Full));
         }
         self.login_ui(ui);
-        crate::csd::overlay(ui.ctx(), Some(toolbar::TOOLBAR_H));
+        crate::csd::overlay(ui.ctx(), self.bar_h());
         // The form asks for its changes as actions too, applied once it's drawn.
         for a in std::mem::take(&mut self.actions) {
             self.apply(a);
@@ -1045,6 +1053,7 @@ impl OndApp {
         #[cfg(test)]
         self.read_prefs();
         let ctx = ui.ctx().clone();
+        self.phone_frame(&ctx);
         self.art.poll();
         self.art_tint(&ctx);
         self.want_waveform();
@@ -1063,6 +1072,7 @@ impl OndApp {
             crate::csd::overlay(&ctx, None);
         } else {
             match self.ui.prefs.mode {
+                WindowMode::Full if self.ui.phone.frame.compact => self.phone_ui(ui),
                 WindowMode::Full => {
                     self.full_ui(ui);
                     self.view().palette_ui(&ctx);
@@ -1074,10 +1084,11 @@ impl OndApp {
             }
             // Mini is all artwork; messages wait for a bigger window.
             if self.ui.prefs.mode != WindowMode::Mini {
-                self.ui.toasts.ui(&ctx, ctx.content_rect(), &mut self.actions);
+                let within = self.ui.phone.toasts.filter(|_| self.ui.phone.frame.compact).unwrap_or(ctx.content_rect());
+                self.ui.toasts.ui(&ctx, within, &mut self.actions);
             }
             // Window buttons and resize edges where the system draws none (Linux).
-            crate::csd::overlay(&ctx, title_bar_h(self.ui.prefs.mode));
+            crate::csd::overlay(&ctx, self.bar_h());
         }
         // What the views, keys and menus asked for this frame. Applying an
         // action never queues another, so one pass takes them all.
@@ -1286,7 +1297,7 @@ impl eframe::App for OndApp {
             _ if self.player.held => ctx.request_repaint_after(Duration::from_millis(100)),
             _ => {}
         }
-        crate::chrome::sync(ctx, crate::chrome::Bar { height: title_bar_h(self.ui.prefs.mode) });
+        crate::chrome::sync(ctx, crate::chrome::Bar { height: self.bar_h() });
         self.track_window(ctx);
     }
 
