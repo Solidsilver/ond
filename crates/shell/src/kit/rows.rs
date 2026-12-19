@@ -3,7 +3,7 @@
 //! control taller than a button), hairlines between them, [`managed`] to
 //! lock one, and [`switch_setting`], a row a touch screen flips whole); the facts a panel lists, a [`kv_section`] of
 //! [`kv_row`]s (or [`kv_text`]); a list row's [`row_fill`], and a touch
-//! list row's [`row_more`]; and the
+//! list row's [`row_more`] and the [`row_grip`] it's carried by; and the
 //! [`sidebar_row`] a place in a sidebar is (or [`sidebar_row_logo`], led by
 //! a server's logo).
 
@@ -117,6 +117,25 @@ pub fn row_more(ui: &Ui, row: Rect, salt: impl std::hash::Hash + std::fmt::Debug
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     let ink = if resp.is_pointer_button_down_on() || egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp)) { t.text } else { t.muted };
     crate::icons::paint(ui.painter(), Rect::from_center_size(pos2(row.right() - 9.0, row.center().y), vec2(16.0, 16.0)), crate::icons::Icon::More, ink);
+    resp
+}
+
+/// The handle at the right end of a touch list's `row`, named `label`, that
+/// picks the row up as soon as it's pressed: a thumb's target, its glyph in
+/// line with the page's right edge. It takes a tap as well as a drag, so
+/// neither reaches the row under it. `id` is the caller's, so the handle is
+/// the same one wherever the row is drawn while it's carried.
+pub fn row_grip(ui: &Ui, row: Rect, id: egui::Id, label: &str) -> Response {
+    let t = Tokens::of(ui);
+    let hit = Rect::from_min_max(pos2(row.right() - TOUCH_TARGET, row.top()), row.max);
+    let resp = ui.interact(hit, id, Sense::click_and_drag());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
+    let ink = if resp.is_pointer_button_down_on() { t.text } else { t.muted };
+    let c = pos2(row.right() - 9.0, row.center().y);
+    for dy in [-4.5, 0.0, 4.5] {
+        ui.painter().line_segment([pos2(c.x - 8.0, c.y + dy), pos2(c.x + 8.0, c.y + dy)], egui::Stroke::new(1.5, ink));
+    }
+    focus_ring(ui, &resp, hit.shrink(3.0), 6.0);
     resp
 }
 

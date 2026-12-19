@@ -40,7 +40,9 @@
 //!   folders a source reads, each with a ×, and Choose folder…).
 //! - [`gestures`]: [`back_swipe`], a swipe in from the left edge that
 //!   goes back, with a chevron that follows the finger ([`BACK_EDGE`] and
-//!   [`BACK_TRAVEL`] are where it starts and how far it goes).
+//!   [`BACK_TRAVEL`] are where it starts and how far it goes); and for a
+//!   row carried along a list, the [`finger`] holding it and how fast the
+//!   list scrolls under it ([`edge_scroll`]).
 //! - [`logos`]: [`server_logo`], the bundled logo of the server a source
 //!   is on ([`ServerKind`]), in colour or one colour for the theme
 //!   ([`LogoStyle`]), and About's [`logo_credit`] for them.
@@ -49,7 +51,8 @@
 //!   them ([`divider`]), [`managed`] to lock one, and [`switch_setting`],
 //!   a row a touch screen flips whole ([`TOUCH_TARGET`] is a thumb's least); [`kv_section`], [`kv_row`] and [`kv_text`] (a label and its value,
 //!   the values lined up, as an info panel lists facts); [`row_fill`] (a list
-//!   row's selection or hover); [`LIST_W`], the widest a list of rows grows;
+//!   row's selection or hover), and a touch list row's [`row_more`] and
+//!   [`row_grip`]; [`LIST_W`], the widest a list of rows grows;
 //!   and [`sidebar_row`] (or [`sidebar_row_logo`], led by a server's logo).
 //! - [`menus`]: [`popover`] (or [`popover_at`]) in the theme's frame,
 //!   [`padded`] to line a block up with its rows, [`popover_title`],
