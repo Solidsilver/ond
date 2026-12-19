@@ -117,6 +117,8 @@ mod visualizer_view;
 #[cfg(test)]
 mod fixture;
 #[cfg(test)]
+mod phone_tests;
+#[cfg(test)]
 mod snapshots;
 #[cfg(test)]
 mod tests;

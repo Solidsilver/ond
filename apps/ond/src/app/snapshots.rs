@@ -11,6 +11,7 @@
 //! device, no keychain; settings and caches live in a temp dir.
 //!
 //! Set `OND_SNAPSHOT_DIR` to keep independent render runs in separate folders.
+//! Set `OND_PHONE_ONLY=1` to render only the compact layout (`phone`).
 //!
 //! The scenes are in `scenes`, the README's screenshots in `sleeves` and
 //! the frame-time budget in `perf`; the fixture they share is
@@ -24,6 +25,7 @@ use egui_kittest::kittest::Queryable;
 use std::path::PathBuf;
 
 mod perf;
+mod phone;
 mod scenes;
 mod sleeves;
 
@@ -56,13 +58,26 @@ impl Shooter {
     }
 }
 
-/// Renders `scenes` in each of `themes`, offscreen through wgpu, into
-/// `target/snapshots`, with `managed` as managed.json when given.
-fn shoot_scenes(themes: &[(egui::Theme, &'static str)], managed: Option<&str>, scenes: fn(&mut Harness<'_, Option<OndApp>>, &Shooter)) {
+/// The folder the pictures go to, made if it isn't there.
+fn out_dir() -> PathBuf {
     let out =
         std::env::var_os("OND_SNAPSHOT_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/snapshots"));
     std::fs::create_dir_all(&out).unwrap();
-    let out = out.canonicalize().unwrap();
+    out.canonicalize().unwrap()
+}
+
+/// Whether the run asked for the compact layout's pictures and nothing else.
+fn phone_only() -> bool {
+    std::env::var_os("OND_PHONE_ONLY").is_some()
+}
+
+/// Renders `scenes` in each of `themes`, offscreen through wgpu, into
+/// `target/snapshots`, with `managed` as managed.json when given.
+fn shoot_scenes(themes: &[(egui::Theme, &'static str)], managed: Option<&str>, scenes: fn(&mut Harness<'_, Option<OndApp>>, &Shooter)) {
+    if phone_only() {
+        return;
+    }
+    let out = out_dir();
     for &(theme, name) in themes {
         let dir = tempfile::tempdir().unwrap();
         // Our own render state (the harness's default one, made here), so the
@@ -98,7 +113,7 @@ fn shoot_scenes(themes: &[(egui::Theme, &'static str)], managed: Option<&str>, s
                         } else {
                             app.main_ui(ui);
                         }
-                        traffic_lights(ui.ctx(), title_bar_h(app.prefs_now().mode));
+                        traffic_lights(ui.ctx(), app.bar_h());
                     }
                 },
                 None,

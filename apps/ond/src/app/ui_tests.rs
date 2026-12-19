@@ -821,6 +821,7 @@ fn every_view_names_its_controls() {
     let mut h = full_window(dir.path());
     let routes = [
         Route::Recent,
+        Route::Library,
         Route::Albums,
         Route::Artists,
         Route::Songs,

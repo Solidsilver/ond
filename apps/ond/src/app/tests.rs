@@ -218,6 +218,7 @@ fn every_view_draws() {
     app.favorites.load(loved, Vec::new());
     let routes = [
         Route::Recent,
+        Route::Library,
         Route::Albums,
         Route::Artists,
         Route::Artist { name: "Scott LaFaro".into(), id: None },
