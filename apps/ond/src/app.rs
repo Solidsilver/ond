@@ -25,6 +25,8 @@
 //! - `updating`: newer versions of Ond, the checker's answers ([`UpdateAction`])
 //! - `ui_state`, `frame`: what the window shows, and the work each frame does
 //!   around the drawing
+//! - `phone`: the compact layout, the full window at a phone's size
+//!   ([`PhoneAction`]), and `phone_tests`
 //! - `view_ctx` and the views: what a view gets, and the views themselves
 //!
 //! New views take a [`ViewCtx`](view_ctx::ViewCtx) and push `Action`s. Views

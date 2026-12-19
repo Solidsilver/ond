@@ -7,7 +7,7 @@
 //! - [`text`]: [`elide`], [`elide_middle`], [`elide_job`], the quiet
 //!   [`link`] and [`link_line`] that underline on hover ([`link_sized`] in
 //!   a thumb's target), a page's title
-//!   ([`page_heading`]), the muted
+//!   ([`page_heading`], and [`touch_heading`] beside a picture on a phone), the muted
 //!   [`section`] label, [`key_cap`] (a combo drawn as a key), [`chip`] (a
 //!   finding in tinted text), and the one [`empty_state`].
 //! - [`buttons`]: the filled [`primary`], [`secondary`], [`danger`] (and
