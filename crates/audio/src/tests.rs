@@ -99,6 +99,10 @@ struct FakeBackend {
     /// While set, the device stops asking for audio (a stuck or starved
     /// device): nothing is played and no flush is serviced.
     stalled: Arc<AtomicBool>,
+    /// Set by a test: the open stream has died (closing it clears this).
+    lost: Arc<AtomicBool>,
+    /// Opens to refuse, as with the sound server away.
+    refuse: Arc<AtomicU64>,
     /// The open ring's controls, as the device sees them.
     ring_ctl: Arc<Mutex<Option<Arc<RingCtl>>>>,
 }
@@ -132,12 +136,15 @@ impl FakeBackend {
             dropped: Arc::default(),
             volume: None,
             stalled: Arc::default(),
+            lost: Arc::default(),
+            refuse: Arc::default(),
             ring_ctl: Arc::default(),
         }
     }
 
     fn stop_stream(&mut self) {
         self.open_dev = None;
+        self.lost.store(false, Ordering::Relaxed);
         if let Some((stop, handle)) = self.stop.take() {
             stop.store(true, Ordering::Relaxed);
             let _ = handle.join();
@@ -216,6 +223,9 @@ impl OutputBackend for FakeBackend {
         if !self.caps.supports(format.sample_rate, format.channels) {
             return Err(OutputError::Unsupported { rate: format.sample_rate, channels: format.channels });
         }
+        if self.refuse.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1)).is_ok() {
+            return Err(OutputError::Device("connection refused".into()));
+        }
         self.opens.fetch_add(1, Ordering::Relaxed);
         self.open_dev = self.target().map(|d| d.uid);
         *self.ring_ctl.lock().unwrap() = Some(input.ctl.clone());
@@ -261,6 +271,10 @@ impl OutputBackend for FakeBackend {
         });
         self.stop = Some((stop, handle));
         Ok(())
+    }
+
+    fn stream_lost(&mut self) -> bool {
+        self.lost.load(Ordering::Relaxed)
     }
 
     fn drained(&self) -> bool {
@@ -636,6 +650,93 @@ fn a_lost_device_falls_back_in_normal_mode_and_its_return_is_offered() {
     let seen = events_until(&engine, |e| matches!(e, Event::DeviceReturned { .. }));
     assert!(matches!(seen.last(), Some(Event::DeviceReturned { uid, .. }) if uid == "dac"));
     assert_eq!(engine.status.mode(), PlaybackMode::Normal);
+    engine.send(Command::Shutdown);
+}
+
+/// An engine playing `a` a second in, and the fake's `lost`, `refuse`
+/// and `opens`.
+fn playing_on_a_mortal_stream(dir: &tempfile::TempDir) -> (EngineHandle, Arc<AtomicBool>, Arc<AtomicU64>, Arc<AtomicU64>) {
+    let a = pcm(2 * 44_100 * 60, 0);
+    let backend = FakeBackend::new(caps(Some(24), 192_000));
+    let (lost, refuse, opens) = (backend.lost.clone(), backend.refuse.clone(), backend.opens.clone());
+    let engine = spawn(EngineConfig { mode: PlaybackMode::Normal, buffer_secs: 0.1 }, Box::new(backend), None);
+    engine.send(Command::Play(file_source(dir, "a", &a)));
+    events_until(&engine, |e| matches!(e, Event::TrackStarted { .. }));
+    wait_until("playback to get going", || engine.status.position_secs() >= 1.0);
+    (engine, lost, refuse, opens)
+}
+
+#[test]
+fn a_stream_that_dies_is_replaced_and_the_track_carries_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, lost, refuse, opens) = playing_on_a_mortal_stream(&dir);
+    // The server takes a moment to come back: the first tries find nothing.
+    refuse.store(2, Ordering::Relaxed);
+    lost.store(true, Ordering::Relaxed);
+    wait_until("the loss to be noticed", || engine.status.state() == PlayState::Loading);
+    assert!(engine.status.source_position_secs() >= 1.0, "the position stays while it waits");
+    let seen = events_until(&engine, |e| matches!(e, Event::TrackStarted { .. }));
+    assert!(matches!(seen.last(), Some(Event::TrackStarted { restart: true, .. })), "the same play, not a new one");
+    assert!(!seen.iter().any(|e| matches!(e, Event::Error { .. } | Event::Ended { .. })), "{seen:?}");
+    assert_eq!(opens.load(Ordering::Relaxed), 2);
+    let at = engine.status.source_position_secs();
+    assert!(at >= 1.0, "carried on from where it was, not {at}");
+    wait_until("it to play on", || engine.status.source_position_secs() > at + 0.5);
+    engine.send(Command::Shutdown);
+}
+
+#[test]
+fn pausing_and_seeking_hold_while_the_output_is_away() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, lost, refuse, _) = playing_on_a_mortal_stream(&dir);
+    refuse.store(2, Ordering::Relaxed);
+    lost.store(true, Ordering::Relaxed);
+    wait_until("the loss to be noticed", || engine.status.state() == PlayState::Loading);
+    engine.send(Command::Pause);
+    engine.send(Command::Seek(Duration::from_secs(40)));
+    events_until(&engine, |e| matches!(e, Event::Seeked { position_secs, .. } if *position_secs == 40.0));
+    events_until(&engine, |e| matches!(e, Event::TrackStarted { restart: true, .. }));
+    assert_eq!(engine.status.state(), PlayState::Paused, "still paused once it's back");
+    let at = engine.status.source_position_secs();
+    assert!((at - 40.0).abs() < 0.1, "at the target, not {at}");
+    engine.send(Command::Resume);
+    wait_until("it to play on", || engine.status.source_position_secs() > 40.5);
+    engine.send(Command::Shutdown);
+}
+
+#[test]
+fn stopping_while_the_output_is_away_gives_up_on_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, lost, refuse, opens) = playing_on_a_mortal_stream(&dir);
+    refuse.store(1, Ordering::Relaxed);
+    lost.store(true, Ordering::Relaxed);
+    wait_until("the loss to be noticed", || engine.status.state() == PlayState::Loading);
+    engine.send(Command::Stop);
+    wait_until("it to stop", || engine.status.state() == PlayState::Stopped);
+    // Past the tries that were due.
+    thread::sleep(Duration::from_millis(800));
+    assert_eq!(opens.load(Ordering::Relaxed), 1, "no stream opened behind the user's back");
+    assert_eq!(engine.status.state(), PlayState::Stopped);
+    engine.send(Command::Shutdown);
+}
+
+#[test]
+fn an_output_that_never_comes_back_is_an_error_not_a_loop() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, lost, refuse, opens) = playing_on_a_mortal_stream(&dir);
+    refuse.store(u64::MAX, Ordering::Relaxed);
+    lost.store(true, Ordering::Relaxed);
+    let deadline = Deadline::within(slack(REOPEN_WAITS.iter().sum::<Duration>() + WAIT));
+    let error = loop {
+        match engine.events.recv_timeout(deadline.left()).expect("the engine gives up") {
+            Event::Error { message, .. } => break message,
+            _ => continue,
+        }
+    };
+    assert!(error.contains("connection refused"), "{error}");
+    wait_until("it to stop", || engine.status.state() == PlayState::Stopped);
+    assert_eq!(u64::MAX - refuse.load(Ordering::Relaxed), REOPEN_WAITS.len() as u64, "one open a try");
+    assert_eq!(opens.load(Ordering::Relaxed), 1);
     engine.send(Command::Shutdown);
 }
 

@@ -441,6 +441,10 @@ impl OutputBackend for AlsaBackend {
         Ok(())
     }
 
+    fn stream_lost(&mut self) -> bool {
+        matches!(self.out, Some(Out::Shared)) && self.shared.stream_lost()
+    }
+
     fn drained(&self) -> bool {
         match self.out {
             Some(Out::Shared) => self.shared.drained(),
