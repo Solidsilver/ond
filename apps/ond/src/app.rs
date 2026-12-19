@@ -103,6 +103,7 @@ mod offline_page;
 mod palette;
 mod phone;
 mod playlist_page;
+mod queue_drag;
 mod queue_panel;
 mod seek;
 mod settings_page;

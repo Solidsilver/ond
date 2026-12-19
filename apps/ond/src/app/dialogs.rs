@@ -10,7 +10,7 @@ use crate::theme::{Tokens, semibold};
 use crate::widgets::{primary, secondary};
 use egui::{FontId, Key, Modifiers, vec2};
 use library::Track;
-use shell::kit::{DIALOG_W, ShortcutGroup, ask_in, confirm_in, shortcuts_sheet};
+use shell::kit::{ShortcutGroup, ask_in, confirm_in, dialog_w, shortcuts_sheet};
 
 pub enum Overlay {
     SignOutSource {
@@ -90,7 +90,7 @@ impl OndApp {
                         ui,
                         width,
                         "Sign out of this source?",
-                        "Ond forgets its saved password. Its library and queue entries stay on this computer.",
+                        &format!("Ond forgets its saved password. Its library and queue entries stay on this {}.", shell::kit::machine(ctx)),
                         "Sign out",
                     ) {
                         done = Some(yes.then(|| Action::ForSource(*account, Box::new(Action::SignOut))));
@@ -154,13 +154,13 @@ impl OndApp {
                 }
                 Overlay::SignOut { host, .. } => {
                     let title = if host.is_empty() { "Sign out?".to_owned() } else { format!("Sign out of {host}?") };
-                    let body = "Playback stops and the queue clears. Ond forgets the password. Downloads stay on this computer.";
+                    let body = &format!("Playback stops and the queue clears. Ond forgets the password. Downloads stay on this {}.", shell::kit::machine(ctx));
                     if let Some(yes) = confirm_in(ui, width, &title, body, "Sign out") {
                         done = Some(yes.then_some(Action::SignOut));
                     }
                 }
                 Overlay::RemoveSource { id, name } => {
-                    let body = "Ond forgets its library on this computer. Your music files are kept, untouched.";
+                    let body = &format!("Ond forgets its library on this {}. Your music files are kept, untouched.", shell::kit::machine(ctx));
                     if let Some(yes) = confirm_in(ui, width, &format!("Remove “{name}”?"), body, "Remove") {
                         done = Some(yes.then(|| super::SourceAction::Remove(*id).into()));
                     }
@@ -194,11 +194,6 @@ impl OndApp {
             }
         }
     }
-}
-
-/// A dialog's width: the kit's, or what a phone has room for.
-fn dialog_w(ctx: &egui::Context) -> f32 {
-    if shell::kit::touch(ctx) { DIALOG_W.min(ctx.content_rect().width() - 72.0) } else { DIALOG_W }
 }
 
 /// A dialog's filled answer, and the one beside it: a thumb's height on touch.

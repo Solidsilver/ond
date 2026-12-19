@@ -96,6 +96,8 @@ pub struct QueueUi {
     /// Per-group open/closed choices, by [`Source::key`](crate::queue::Source::key).
     pub open: HashMap<String, bool>,
     pub selected: Option<u64>,
+    /// The track a finger is carrying, in the compact layout.
+    pub(super) lift: Option<super::queue_drag::Lift>,
 }
 
 /// What the window shows and how: the place and its selections, open sheets

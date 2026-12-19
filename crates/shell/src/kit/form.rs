@@ -45,12 +45,13 @@ pub struct TextField<'a> {
     focus: bool,
     error: Option<&'a str>,
     help: Option<&'a str>,
+    height: f32,
 }
 
 impl<'a> TextField<'a> {
     /// A field named `label`, which a screen reader reads out too.
     pub fn new(label: &'a str) -> Self {
-        Self { label, hint: "", password: false, focus: false, error: None, help: None }
+        Self { label, hint: "", password: false, focus: false, error: None, help: None, height: 0.0 }
     }
 
     /// Greyed-out text shown while the field is empty.
@@ -79,6 +80,12 @@ impl<'a> TextField<'a> {
         Self { help, ..self }
     }
 
+    /// The field at least this tall, its text centred down it: a
+    /// [`TOUCH_TARGET`](super::TOUCH_TARGET), where a thumb picks it.
+    pub fn height(self, height: f32) -> Self {
+        Self { height, ..self }
+    }
+
     /// Draws the label, the field, its error and its help. True when Enter
     /// was pressed in it.
     pub fn show(self, ui: &mut Ui, text: &mut String) -> bool {
@@ -96,6 +103,8 @@ impl<'a> TextField<'a> {
                 .password(self.password)
                 .desired_width(f32::INFINITY)
                 .margin(vec2(10.0, 7.0))
+                .min_size(vec2(0.0, self.height))
+                .align(egui::Align2::LEFT_CENTER)
                 .background_color(t.field),
         );
         let label = self.label;
@@ -123,8 +132,16 @@ impl<'a> TextField<'a> {
 /// waiting for an answer, which takes no clicks and turns a spinner while
 /// `Some(true)`; its `label` says what it's waiting for ("Connecting…").
 pub fn form_button(ui: &mut Ui, label: &str, primary: bool, busy: Option<bool>) -> Response {
+    form_button_sized(ui, label, primary, busy, FORM_BUTTON_H)
+}
+
+/// A [`form_button`]'s height.
+pub const FORM_BUTTON_H: f32 = 34.0;
+
+/// [`form_button`] `height` tall: a thumb's, on a touch screen.
+pub fn form_button_sized(ui: &mut Ui, label: &str, primary: bool, busy: Option<bool>, height: f32) -> Response {
     let t = Tokens::of(ui);
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), if busy.is_some() { Sense::hover() } else { Sense::click() });
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), if busy.is_some() { Sense::hover() } else { Sense::click() });
     let hovered = resp.hovered() && busy.is_none();
     let (fill, ink) = match (primary, busy.is_some(), hovered) {
         (true, true, _) => (t.accent.gamma_multiply(0.6), t.on_accent),
@@ -163,10 +180,13 @@ pub enum FolderListEvent {
 /// and a × that takes it off, then a quiet "Choose folder…" under them.
 /// With none yet, `empty` stands in the outline. While `busy` nothing can
 /// be changed. The folders and the picker are the app's; this only draws
-/// them and says what was clicked.
+/// them and says what was clicked. On a touch screen ([`super::touch`]) the
+/// × and the button are a thumb's targets.
 pub fn folder_list(ui: &mut Ui, folders: &[std::path::PathBuf], empty: &str, busy: bool) -> Option<FolderListEvent> {
     let t = Tokens::of(ui);
     let mut event = None;
+    let touch = super::touch(ui.ctx());
+    let remove = if touch { super::TOUCH_TARGET } else { 24.0 };
     let width = ui.available_width();
     let rows = folders.len().max(1) as f32;
     let (rect, _) = ui.allocate_exact_size(vec2(width, rows * FOLDER_ROW_H + 2.0), Sense::hover());
@@ -186,7 +206,7 @@ pub fn folder_list(ui: &mut Ui, folders: &[std::path::PathBuf], empty: &str, bus
         crate::icons::paint(p, egui::Rect::from_center_size(egui::pos2(row.left() + 20.0, row.center().y), vec2(14.0, 14.0)), Icon::Folder, t.muted);
         let name = path.file_name().map_or_else(|| path.to_string_lossy(), |n| n.to_string_lossy()).into_owned();
         let full = path.to_string_lossy();
-        let room = width - 36.0 - 36.0;
+        let room = width - 36.0 - 36.0 - if touch { 8.0 } else { 0.0 };
         let name_g = super::elide(ui, &name, FontId::proportional(13.0), t.text, room);
         let shown = super::elide_middle(ui, &full, &FontId::proportional(11.0), room);
         let path_g = ui.painter().layout_no_wrap(shown, FontId::proportional(11.0), t.muted);
@@ -195,11 +215,11 @@ pub fn folder_list(ui: &mut Ui, folders: &[std::path::PathBuf], empty: &str, bus
         let below = top + name_g.size().y;
         p.galley(egui::pos2(x, top), name_g, t.text);
         p.galley(egui::pos2(x, below), path_g, t.muted);
-        let x_rect = egui::Rect::from_center_size(egui::pos2(row.right() - 20.0, row.center().y), vec2(24.0, 24.0));
+        let x_rect = egui::Rect::from_center_size(egui::pos2(row.right() - (remove / 2.0).max(20.0), row.center().y), vec2(remove, remove));
         let label = format!("Remove {name}");
         let removed = ui
             .scope_builder(egui::UiBuilder::new().max_rect(x_rect).id_salt(("kit-folder-remove", i)), |ui| {
-                ui.add_enabled_ui(!busy, |ui| crate::icons::sized_button(ui, Icon::Close, &label, vec2(24.0, 24.0), 10.0, Some(t.muted)).clicked()).inner
+                ui.add_enabled_ui(!busy, |ui| crate::icons::sized_button(ui, Icon::Close, &label, vec2(remove, remove), 10.0, Some(t.muted)).clicked()).inner
             })
             .inner;
         if removed {
@@ -207,7 +227,8 @@ pub fn folder_list(ui: &mut Ui, folders: &[std::path::PathBuf], empty: &str, bus
         }
     }
     ui.add_space(6.0);
-    let choose = ui.add_enabled_ui(!busy, |ui| super::quiet_button(ui, Some(Icon::Plus), "Choose folder…")).inner;
+    let choose_h = if touch { super::TOUCH_TARGET } else { 26.0 };
+    let choose = ui.add_enabled_ui(!busy, |ui| super::quiet_button_sized(ui, Some(Icon::Plus), "Choose folder…", vec2(0.0, choose_h))).inner;
     if choose.clicked() {
         event = Some(FolderListEvent::Choose);
     }

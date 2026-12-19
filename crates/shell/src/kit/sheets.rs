@@ -36,6 +36,13 @@ pub fn sheet_header(ui: &mut Ui, title: &str) -> bool {
 /// A dialog's width.
 pub const DIALOG_W: f32 = 340.0;
 
+/// How wide a question is this pass, for [`confirm_in`] and [`ask_in`]:
+/// [`DIALOG_W`], or on a touch screen ([`super::touch`]) what a phone's
+/// window leaves inside the sheet's frame with the page showing either side.
+pub fn dialog_w(ctx: &egui::Context) -> f32 {
+    if super::touch(ctx) { DIALOG_W.min(ctx.content_rect().width() - 72.0) } else { DIALOG_W }
+}
+
 /// A question in a sheet: `title`, what happens in `body`, and Cancel beside
 /// the red `verb`, which ⏎ answers too. `Some(true)` for `verb`,
 /// `Some(false)` for Cancel.

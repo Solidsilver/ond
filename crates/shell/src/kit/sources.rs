@@ -141,6 +141,8 @@ const CARD_H: f32 = 40.0;
 const AVATAR: f32 = 24.0;
 /// A source's row in the menu: its name over its line.
 const MENU_SOURCE_H: f32 = 36.0;
+/// The same on a touch screen.
+const MENU_SOURCE_TOUCH_H: f32 = 48.0;
 /// Where a menu row's dot sits, from the row's left edge: past the check's
 /// gutter.
 const MENU_DOT_X: f32 = POPOVER_PAD + 20.0 + DOT_R;
@@ -363,7 +365,15 @@ pub fn source_switcher_with_slot<R>(
     };
     let resp = resp.on_hover_text(tip);
     // Up from the foot of the window, where there's room for it.
-    popover_at(&resp, SWITCHER_MENU_W, egui::RectAlign::TOP_START, |ui| menu(ui, switcher, &shown, rows)).flatten()
+    popover_at(&resp, SWITCHER_MENU_W, egui::RectAlign::TOP_START, |ui| {
+        if !super::touch(ui.ctx()) {
+            return menu(ui, switcher, &shown, rows);
+        }
+        // Taller rows, so on a phone's side they may not all fit.
+        let room = ui.ctx().content_rect().height() - egui::Frame::menu(ui.style()).total_margin().sum().y;
+        egui::ScrollArea::vertical().max_height(room.max(1.0)).show(ui, |ui| menu(ui, switcher, &shown, rows)).inner
+    })
+    .flatten()
 }
 
 /// What the switcher's row stands for.
@@ -506,6 +516,7 @@ fn foot(ui: &mut Ui, switcher: &SourceSwitcher<'_>, shown: &Shown<'_, '_>, width
         SwitcherLook::Line => LINE_H,
         SwitcherLook::Card => CARD_H,
     };
+    let height = if super::touch(ui.ctx()) { height.max(super::TOUCH_TARGET) } else { height };
     let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     if !ui.is_rect_visible(rect) {
         return resp;
@@ -633,7 +644,7 @@ fn menu<R>(
             }
         }
         let colors: Vec<SourceColor> = switcher.sources.iter().map(|s| s.color).collect();
-        if all_menu_row(ui, &colors, matches!(shown, Shown::All), ground) {
+        if all_menu_row(ui, &colors, matches!(shown, Shown::All), switcher.toggles, ground) {
             picked = Some(SourcePick::All);
         }
         popover_rule(ui, 6.0);
@@ -667,25 +678,29 @@ enum RowPick {
 fn source_menu_row(ui: &mut Ui, s: &SourceInfo<'_>, on: bool, toggles: bool) -> Option<RowPick> {
     let t = Tokens::of(ui);
     let line = s.line();
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), MENU_SOURCE_H), Sense::click());
+    let touch = super::touch(ui.ctx());
+    let height = if touch { MENU_SOURCE_TOUCH_H } else { MENU_SOURCE_H };
+    let shift = gutter_shift(ui, toggles);
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
     // Interacted after the row, so it's on top of it: the gutter is the box's.
     let tick = toggles.then(|| {
-        let hit = Rect::from_min_max(rect.left_top(), pos2(rect.left() + MENU_DOT_X - DOT_R - 2.0, rect.bottom()));
+        let hit = Rect::from_min_max(rect.left_top(), pos2(rect.left() + shift + MENU_DOT_X - DOT_R - 2.0, rect.bottom()));
         ui.interact(hit, resp.id.with("toggle"), Sense::click())
     });
     if ui.is_rect_visible(rect) {
-        if resp.hovered() || tick.as_ref().is_some_and(|b| b.hovered()) {
+        if resp.hovered() || tick.as_ref().is_some_and(|b| b.hovered()) || (touch && resp.is_pointer_button_down_on()) {
             ui.painter().rect_filled(rect, 5.0, t.hover);
         }
         focus_ring(ui, &resp, rect.shrink(2.0), 3.0);
         match &tick {
-            Some(tick) => tick_box(ui, tick, rect, on),
+            Some(tick) => tick_box(ui, tick, rect.translate(vec2(shift / 2.0, 0.0)), on),
             None if on => check(ui, rect),
             None => {}
         }
-        source_dot(ui, pos2(rect.left() + MENU_DOT_X, rect.center().y), s.color);
-        kind_mark(ui, Rect::from_min_size(pos2(rect.left() + MENU_MARK_X, rect.center().y - KIND_MARK / 2.0), vec2(KIND_MARK, KIND_MARK)), s);
-        let x = rect.left() + MENU_TEXT_X;
+        let left = rect.left() + shift;
+        source_dot(ui, pos2(left + MENU_DOT_X, rect.center().y), s.color);
+        kind_mark(ui, Rect::from_min_size(pos2(left + MENU_MARK_X, rect.center().y - KIND_MARK / 2.0), vec2(KIND_MARK, KIND_MARK)), s);
+        let x = left + MENU_TEXT_X;
         let room = rect.right() - x - POPOVER_PAD;
         let name = elide(ui, s.name, FontId::proportional(13.0), t.text, room);
         let ink = if flagged(s.state) { t.warn } else { t.muted };
@@ -738,18 +753,28 @@ fn tick_box(ui: &Ui, tick: &Response, row: Rect, on: bool) {
     focus_ring(ui, tick, r.expand(2.0), 4.0);
 }
 
+/// How much further in a menu row's dot and text sit on a touch screen
+/// when each source has its own box, so the box's gutter is a thumb wide.
+fn gutter_shift(ui: &Ui, toggles: bool) -> f32 {
+    if toggles && super::touch(ui.ctx()) { super::TOUCH_TARGET - (MENU_DOT_X - DOT_R - 2.0) } else { 0.0 }
+}
+
 /// All sources in the menu: the stacked dots, checked when it's the scope.
-fn all_menu_row(ui: &mut Ui, colors: &[SourceColor], on: bool, ground: Color32) -> bool {
+/// `toggles` as its sources' rows have it.
+fn all_menu_row(ui: &mut Ui, colors: &[SourceColor], on: bool, toggles: bool, ground: Color32) -> bool {
     let t = Tokens::of(ui);
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), LINE_H), Sense::click());
+    let touch = super::touch(ui.ctx());
+    let shift = gutter_shift(ui, toggles);
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), if touch { super::TOUCH_TARGET } else { LINE_H }), Sense::click());
     if ui.is_rect_visible(rect) {
-        if resp.hovered() {
+        if resp.hovered() || (touch && resp.is_pointer_button_down_on()) {
             ui.painter().rect_filled(rect, 5.0, t.hover);
         }
         focus_ring(ui, &resp, rect.shrink(2.0), 3.0);
         if on {
-            check(ui, rect);
+            check(ui, rect.translate(vec2(shift / 2.0, 0.0)));
         }
+        let rect = rect.translate(vec2(shift, 0.0));
         let w = dots_width(colors.len());
         source_dots(ui, pos2(rect.left() + MENU_DOT_X - DOT_R + w / 2.0, rect.center().y), colors, ground);
         let at = pos2(rect.left() + MENU_TEXT_X, rect.center().y);

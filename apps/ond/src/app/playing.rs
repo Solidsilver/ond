@@ -158,20 +158,21 @@ impl Origin {
         !matches!(self, Origin::Streamed(_))
     }
 
-    /// A few words, for the format pill's hover.
-    pub fn short(&self) -> &'static str {
+    /// A few words, for the format pill's hover. `machine` is what this one's
+    /// called (the kit's [`machine`](shell::kit::machine)), here and below.
+    pub fn short(&self, machine: &str) -> String {
         match self {
-            Origin::Downloaded => "Downloaded",
-            Origin::Streamed(None) => "Streaming",
-            Origin::Streamed(Some(_)) => "Streaming, converted",
-            Origin::Cached => "Stream cache",
-            Origin::File => "On this computer",
+            Origin::Downloaded => "Downloaded".into(),
+            Origin::Streamed(None) => "Streaming".into(),
+            Origin::Streamed(Some(_)) => "Streaming, converted".into(),
+            Origin::Cached => "Stream cache".into(),
+            Origin::File => format!("On this {machine}"),
         }
     }
 
     /// The signal path's Source row: where from, and the file type (or
     /// what the server converts to).
-    pub fn source_text(&self, track: &Track) -> String {
+    pub fn source_text(&self, track: &Track, machine: &str) -> String {
         let kind = track.suffix.as_deref().map(str::to_uppercase);
         let with_kind = |from: &str| kind.as_ref().map_or_else(|| from.to_owned(), |k| format!("{from} · {k}"));
         match self {
@@ -179,7 +180,7 @@ impl Origin {
             Origin::Streamed(None) => with_kind("Streaming"),
             Origin::Streamed(Some(t)) => format!("Streaming, converted to {} {} kbps", t.format.to_uppercase(), t.kbps),
             Origin::Cached => with_kind("Stream cache"),
-            Origin::File => with_kind("On this computer"),
+            Origin::File => with_kind(&format!("On this {machine}")),
         }
     }
 }

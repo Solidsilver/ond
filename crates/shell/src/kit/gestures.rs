@@ -1,5 +1,8 @@
 //! What a finger does that a pointer doesn't: [`back_swipe`], a drag in
-//! from the left edge that goes back, as phones have it.
+//! from the left edge that goes back, as phones have it; and what carrying
+//! a row along a list takes: where the [`finger`] holding it is, or that it's
+//! lost, and how fast the list scrolls under it near an edge
+//! ([`edge_scroll`]).
 //!
 //! A swipe is read from the raw pointer rather than from a widget, so
 //! whatever is under the finger (a scroll area, a row) still has its press
@@ -70,6 +73,54 @@ pub fn primary_drag(ctx: &Context, id: Id, starts: impl Fn(Pos2) -> bool, contin
         }
     });
     drag
+}
+
+/// Where the finger holding something is, this pass (see [`finger`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Finger {
+    Down(Pos2),
+    /// Lifted here: let go of what it holds.
+    Up(Pos2),
+    /// The touch was cancelled, the window lost the focus, or the release
+    /// was never seen: put back what it holds.
+    Lost,
+}
+
+/// The finger (or the primary button) that already holds something. Read
+/// from the raw events: a cancelled touch sends no release, so egui goes on
+/// calling the widget under it dragged.
+pub fn finger(ctx: &Context) -> Finger {
+    use egui::{Event, PointerButton::Primary, TouchPhase};
+    ctx.input(|i| {
+        for event in &i.events {
+            match *event {
+                // A touch's release and its PointerGone come together, in that order.
+                Event::PointerButton { button: Primary, pressed: false, pos, .. } => return Finger::Up(pos),
+                Event::PointerGone | Event::Touch { phase: TouchPhase::Cancel, .. } | Event::WindowFocused(false) => return Finger::Lost,
+                _ => {}
+            }
+        }
+        i.pointer.latest_pos().filter(|_| i.pointer.primary_down()).map_or(Finger::Lost, Finger::Down)
+    })
+}
+
+/// How near a list's top or bottom edge a carried row scrolls it, at most,
+/// and the speeds it scrolls at from there to the edge, in points a second.
+const EDGE: f32 = 56.0;
+const EDGE_SPEED: std::ops::RangeInclusive<f32> = 60.0..=720.0;
+
+/// How fast a list drawn over `list` scrolls while a finger at `y` carries
+/// one of its rows, in points a second: 0 away from its edges, faster the
+/// nearer one (and past it), negative towards the top.
+pub fn edge_scroll(y: f32, list: egui::Rangef) -> f32 {
+    // A list on a phone's side keeps most of its height still.
+    let edge = EDGE.min(list.span() * 0.22).max(1.0);
+    let (above, below) = (list.min + edge - y, y - (list.max - edge));
+    let depth = above.max(below);
+    if depth <= 0.0 {
+        return 0.0;
+    }
+    egui::lerp(EDGE_SPEED, (depth / edge).min(1.0)) * if above > below { -1.0 } else { 1.0 }
 }
 
 /// A swipe right from the left edge of `zone`, its progress kept under `id`.
@@ -185,6 +236,16 @@ mod tests {
         assert_eq!(*h.state(), 0, "started too far in");
         swipe(&mut h, pos2(4.0, 300.0), pos2(4.0 + BACK_TRAVEL + 10.0, 400.0));
         assert_eq!(*h.state(), 0, "mostly down");
+    }
+
+    #[test]
+    fn a_carried_row_scrolls_the_list_only_near_its_edges_and_faster_towards_them() {
+        let list = egui::Rangef::new(100.0, 500.0);
+        assert_eq!(edge_scroll(300.0, list), 0.0);
+        assert!(edge_scroll(120.0, list) < 0.0 && edge_scroll(480.0, list) > 0.0);
+        assert!(edge_scroll(498.0, list) > edge_scroll(460.0, list));
+        assert_eq!(edge_scroll(900.0, list), *EDGE_SPEED.end(), "no faster past the edge");
+        assert_eq!(edge_scroll(50.0, egui::Rangef::new(0.0, 100.0)), 0.0, "a short list has a still middle");
     }
 
     #[test]

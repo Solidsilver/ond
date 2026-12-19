@@ -78,12 +78,23 @@ pub fn setting<R>(ui: &mut Ui, label: &str, hint: &str, control: impl FnOnce(&mu
 }
 
 /// [`setting`] with the whole [`Head`].
-pub fn row_with<R>(ui: &mut Ui, mut head: Head<'_>, control: impl FnOnce(&mut Ui) -> R) -> R {
+pub fn row_with<R>(ui: &mut Ui, head: Head<'_>, control: impl FnOnce(&mut Ui) -> R) -> R {
+    row_sized(ui, head, shell::kit::BUTTON_H, control)
+}
+
+/// [`row_with`] whose control is `control_h` tall, as the kit's
+/// [`row_sized`](shell::kit::row_sized).
+pub fn row_sized<R>(ui: &mut Ui, head: Head<'_>, control_h: f32, control: impl FnOnce(&mut Ui) -> R) -> R {
+    let head = tagged(ui, head);
+    shell::kit::row_sized(ui, head, control_h, control)
+}
+
+/// `head`, saying so when its row is locked by managed.json, for a kit row
+/// that's drawn whole.
+pub fn tagged<'a>(ui: &Ui, head: Head<'a>) -> Head<'a> {
     // Rows are only ever disabled whole by `managed`.
-    if !ui.is_enabled() && head.tag.is_none() {
-        head.tag = Some(crate::managed::LOCKED);
-    }
-    shell::kit::row_with(ui, head, control)
+    let locked = (!ui.is_enabled()).then_some(crate::managed::LOCKED);
+    Head { tag: head.tag.or(locked), ..head }
 }
 
 /// Bit-perfect's switch for the device `name`, green when on: the one the
@@ -94,6 +105,21 @@ pub fn bit_perfect_switch(ui: &mut Ui, name: &str, mode: &mut audio::PlaybackMod
     let resp = switch_tinted(ui, &mut on, &format!("Bit-perfect on {name}"), Tokens::of(ui).ok);
     *mode = if on { audio::PlaybackMode::BitPerfect } else { audio::PlaybackMode::Normal };
     resp
+}
+
+/// [`bit_perfect_switch`] as Settings' row for the device `name`: the whole
+/// row on a touch screen. True when it changed.
+pub fn bit_perfect_row(ui: &mut Ui, name: &str, mode: &mut audio::PlaybackMode) -> bool {
+    let label = "Bit-perfect";
+    if !shell::kit::touch(ui.ctx()) {
+        return setting(ui, label, "", |ui| bit_perfect_switch(ui, name, mode)).changed();
+    }
+    let mut on = *mode == audio::PlaybackMode::BitPerfect;
+    let head = tagged(ui, Head { label, ..Default::default() });
+    let ok = Tokens::of(ui).ok;
+    let changed = shell::kit::switch_setting_with(ui, head, &mut on, &format!("{label} on {name}"), ok).changed();
+    *mode = if on { audio::PlaybackMode::BitPerfect } else { audio::PlaybackMode::Normal };
+    changed
 }
 
 #[cfg(test)]

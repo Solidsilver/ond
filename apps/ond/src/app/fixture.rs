@@ -814,6 +814,23 @@ pub(super) fn set_aside_snapshot(snap: &offline::Snapshot) -> offline::Snapshot 
     offline::Snapshot { set_aside: Some(aside), version: snap.version + 1, ..snap.clone() }
 }
 
+/// Every setting that shows others on, each device open and the list of
+/// downloads set aside, so Settings shows every control it has.
+pub(super) fn every_setting_on(app: &mut OndApp) {
+    let mut p = app.output.prefs().clone();
+    p.replay_gain = crate::playback::RgMode::Auto;
+    p.quality = crate::playback::QualityMode::Auto;
+    app.apply(Action::Output(OutputAction::Playback(p)));
+    let open: Vec<String> = app.output.devices().0.iter().map(|d| d.uid.clone()).collect();
+    app.ui.output_open.extend(open);
+    app.prefs.edit(|s| {
+        s.waveform = true;
+        s.device_hidden.insert("zoom".into());
+        s.queue.clear = crate::queue::ClearWhat::ALL[1];
+    });
+    app.downloads.snap = Arc::new(set_aside_snapshot(&app.downloads.snap));
+}
+
 /// Scrolls the wheel by `dy` points over `at`, a little at a time.
 pub(super) fn wheel(h: &mut Harness<'_, Option<OndApp>>, at: Pos2, dy: f32, steps: usize) {
     h.hover_at(at);

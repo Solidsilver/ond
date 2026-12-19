@@ -26,6 +26,12 @@
 //! actions, rows and targets at least [`TOUCH`] tall, a visible More button
 //! for each menu, and no text that names a key. At the desktop's size
 //! nothing here draws.
+//!
+//! In the Player's queue each track up next has a handle that carries it
+//! (see `queue_drag`); anywhere else on a row a drag scrolls. In Settings a
+//! switch takes its whole row, choices and sliders go under their name where
+//! they'd crowd it, and the machine is "this device"
+//! ([`shell::kit::machine`]).
 
 use super::view_ctx::ViewCtx;
 use super::{Action, OndApp, Overlay, QueueTab, WindowAction, settings_page};

@@ -193,12 +193,27 @@ pub(super) enum Lead {
     Cover,
 }
 
+/// What a song's touch row ends with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Tail {
+    /// Its length, then its More button.
+    Length,
+    /// Its More button, then the handle it's carried by, which leave no room
+    /// for the length.
+    Grip,
+}
+
 impl super::view_ctx::ViewCtx<'_> {
     /// A song in a touch list: the number or cover, the title over the
     /// artist, the download mark, a heart when it's loved, and the length.
     /// The caller plays it on a tap and gives it its More menu
     /// ([`shell::kit::row_more`]).
     pub(super) fn touch_song(&mut self, ui: &mut Ui, tr: &Track, lead: Lead, playing: bool, dots: &[SourceColor]) -> TrackRow {
+        self.touch_song_to(ui, tr, lead, Tail::Length, playing, dots)
+    }
+
+    /// [`touch_song`](Self::touch_song) ending with `tail`.
+    pub(super) fn touch_song_to(&mut self, ui: &mut Ui, tr: &Track, lead: Lead, tail: Tail, playing: bool, dots: &[SourceColor]) -> TrackRow {
         let row = TrackRow::touch(ui);
         let loved = self.favorites.is_on(crate::favorites::StarKind::Song, &tr.id);
         if ui.is_rect_visible(row.rect) {
@@ -220,9 +235,14 @@ impl super::view_ctx::ViewCtx<'_> {
                 }
             };
             let mut end = row.touch_end();
-            let time = ui.painter().layout_no_wrap(length(tr), FontId::proportional(12.0), t.muted);
-            end -= time.size().x;
-            ui.painter().galley(pos2(end, row.cy() - time.size().y / 2.0), time, t.muted);
+            match tail {
+                Tail::Length => {
+                    let time = ui.painter().layout_no_wrap(length(tr), FontId::proportional(12.0), t.muted);
+                    end -= time.size().x;
+                    ui.painter().galley(pos2(end, row.cy() - time.size().y / 2.0), time, t.muted);
+                }
+                Tail::Grip => end -= shell::kit::TOUCH_TARGET,
+            }
             if loved {
                 end -= 18.0;
                 icons::paint(ui.painter(), Rect::from_center_size(pos2(end + 5.0, row.cy()), vec2(11.0, 11.0)), Icon::HeartFilled, t.accent);

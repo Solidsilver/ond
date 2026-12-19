@@ -8,6 +8,7 @@ use crate::app::onboarding::Onboard;
 use crate::app::phone::{PhoneAction, PlayerTab};
 use crate::app::session::LoginForm;
 use crate::app::settings_page::Section;
+use crate::app::sources::FolderForm;
 use shell::kit::OnboardingStep;
 
 const PHONE: egui::Vec2 = vec2(360.0, 720.0);
@@ -34,7 +35,14 @@ fn phone_snapshots() {
                     if app.downloads.snap.free_bytes != Some(180_000_000_000) {
                         std::sync::Arc::make_mut(&mut app.downloads.snap).free_bytes = Some(180_000_000_000);
                     }
-                    whole_window(ui, |ui| if app.signing_in() { app.login_ui(ui) } else { app.main_ui(ui) });
+                    whole_window(ui, |ui| {
+                        if app.signing_in() {
+                            app.phone_frame(ui.ctx());
+                            app.login_ui(ui)
+                        } else {
+                            app.main_ui(ui)
+                        }
+                    });
                     shell::csd::overlay(ui.ctx(), app.bar_h());
                 },
                 None,
@@ -166,9 +174,21 @@ fn upright(h: &mut Harness<'_, Option<OndApp>>, s: &Shooter) {
         app_mut(h).actions.push(Action::OpenSettings(section));
         s.shoot(h, &format!("phone-settings-{}", section.label().to_lowercase()));
     }
-    reset(h, vec2(360.0, 1800.0), Route::Recent);
-    app_mut(h).actions.push(Action::OpenSettings(Section::Output));
-    s.shoot(h, "phone-settings-output-long");
+    // Each section whole, with every setting that shows others on.
+    for section in app_mut(h).sections() {
+        settings_on(h, vec2(360.0, 1900.0), section);
+        s.shoot(h, &format!("phone-settings-{}-whole", section.label().to_lowercase()));
+        app_mut(h).ui.output_open.clear();
+    }
+    settings_on(h, PHONE, Section::Offline);
+    h.get_by_label("No limit").click();
+    s.shoot(h, "phone-settings-limit-menu");
+    settings_on(h, vec2(360.0, 1000.0), Section::Output);
+    app_mut(h).ui.output_open = std::iter::once("umc".to_owned()).collect();
+    h.run_steps(2);
+    h.get_all_by_label("Devices").last().expect("the device's group").click();
+    s.shoot(h, "phone-settings-group-menu");
+    settings_off(h);
 
     reset(h, PHONE, Route::Recent);
     app_mut(h).actions.push(Action::OpenPalette);
@@ -188,6 +208,58 @@ fn upright(h: &mut Harness<'_, Option<OndApp>>, s: &Shooter) {
         app_mut(h).onboarding = Some(Onboard { step, ..Default::default() });
         s.shoot(h, &format!("phone-{name}"));
     }
+    for (name, busy) in [("folder-form", false), ("folder-form-scanning", true)] {
+        reset(h, PHONE, Route::Recent);
+        let folders = FolderForm { folders: vec!["/home/demo/Music".into(), "/run/media/demo/card/Lossless".into()], busy, ..Default::default() };
+        let step = OnboardingStep::Form(crate::app::onboarding::FOLDER);
+        app_mut(h).onboarding = Some(Onboard { adding: true, step, folders, ..Default::default() });
+        s.shoot(h, &format!("phone-{name}"));
+    }
+
+    reset(h, PHONE, Route::Recent);
+    carry(h, s, "phone-player-queue-carried", 2.4);
+}
+
+/// Settings at `section`, with every setting that shows others on.
+fn settings_on(h: &mut Harness<'_, Option<OndApp>>, size: egui::Vec2, section: Section) {
+    reset(h, size, Route::Recent);
+    every_setting_on(app_mut(h));
+    app_mut(h).actions.push(Action::OpenSettings(section));
+    h.run_steps(3);
+}
+
+/// Back to the fixture's, for the scenes after.
+fn settings_off(h: &mut Harness<'_, Option<OndApp>>) {
+    let app = app_mut(h);
+    app.ui.output_open.clear();
+    app.actions.push(Action::Output(OutputAction::Playback(Default::default())));
+    app.prefs.edit(|s| {
+        s.waveform = false;
+        s.device_hidden.clear();
+        s.queue = Default::default();
+    });
+    let snap = offline::Snapshot { set_aside: None, version: app.downloads.snap.version + 1, ..(*app.downloads.snap).clone() };
+    app.downloads.snap = std::sync::Arc::new(snap);
+    h.run_steps(2);
+}
+
+/// The queue with its first track carried `rows` down, the finger still on
+/// it; let go off the picture.
+fn carry(h: &mut Harness<'_, Option<OndApp>>, s: &Shooter, name: &str, rows: f32) {
+    open(h, PlayerTab::Queue);
+    let first = app_mut(h).player.queue.upcoming[0].track.title.clone();
+    let from = h.get_by_label(&format!("Drag to move {first}")).rect().center();
+    let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    h.event(egui::Event::PointerMoved(from));
+    h.event(button(from, true));
+    h.run_steps(2);
+    let to = from + vec2(0.0, rows * shell::kit::TOUCH_ROW_H);
+    h.event(egui::Event::PointerMoved(to));
+    h.run_steps(2);
+    s.shoot(h, name);
+    h.event(button(to, false));
+    h.event(egui::Event::PointerGone);
+    h.run_steps(2);
 }
 
 /// A server and a folder shown together.
@@ -209,6 +281,19 @@ fn sources(h: &mut Harness<'_, Option<OndApp>>, s: &Shooter) {
     reset(h, PHONE, Route::Recent);
     app_mut(h).actions.push(Action::OpenSettings(Section::Sources));
     s.shoot(h, "phone-sources-settings-sources");
+    h.get_by_label_contains("Music folder, ").click();
+    s.shoot(h, "phone-sources-settings-menu");
+    egui::Popup::close_all(&h.ctx);
+    let question = Overlay::SignOutSource { account: crate::test_tracks::account() };
+    app_mut(h).ui.overlay = Some(question);
+    s.shoot(h, "phone-question");
+    app_mut(h).ui.overlay = None;
+    reset(h, SIDEWAYS, Route::Recent);
+    app_mut(h).actions.push(Action::Phone(PhoneAction::Settings));
+    h.run_steps(2);
+    h.get_by_label_contains("All sources").click();
+    s.shoot(h, "phone-landscape-sources-switcher");
+    egui::Popup::close_all(&h.ctx);
 }
 
 fn sideways(h: &mut Harness<'_, Option<OndApp>>, s: &Shooter) {
@@ -224,6 +309,14 @@ fn sideways(h: &mut Harness<'_, Option<OndApp>>, s: &Shooter) {
     reset(h, SIDEWAYS, Route::Recent);
     app_mut(h).actions.push(Action::Phone(PhoneAction::Settings));
     s.shoot(h, "phone-landscape-settings");
+    for section in app_mut(h).sections() {
+        // As tall as the compact layout gets, to show more of each.
+        settings_on(h, vec2(720.0, 419.0), section);
+        s.shoot(h, &format!("phone-landscape-settings-{}", section.label().to_lowercase()));
+    }
+    settings_off(h);
+    reset(h, SIDEWAYS, Route::Recent);
+    carry(h, s, "phone-landscape-player-queue-carried", 1.4);
     reset(h, SIDEWAYS, Route::Recent);
     app_mut(h).actions.push(Action::OpenPalette);
     s.shoot(h, "phone-landscape-search");

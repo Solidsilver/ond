@@ -17,23 +17,27 @@ pub use shell::kit::{DownloadMark as Mark, download_mark as mark};
 /// Storage caps offered in the limit menu, in GB.
 const LIMITS: [u64; 6] = [10, 25, 50, 100, 250, 500];
 
+/// How much room downloads take on this `machine` ([`shell::kit::machine`]):
 /// "4.2 GB on this computer · 180 GB free", or "Nothing downloaded yet · 180 GB free".
-pub(super) fn storage_used(snap: &Snapshot) -> String {
-    let mut text = if snap.used_bytes == 0 { "Nothing downloaded yet".to_owned() } else { format!("{} on this computer", crate::fmt::bytes(snap.used_bytes)) };
+pub(super) fn storage_used(snap: &Snapshot, machine: &str) -> String {
+    let mut text = if snap.used_bytes == 0 { "Nothing downloaded yet".to_owned() } else { format!("{} on this {machine}", crate::fmt::bytes(snap.used_bytes)) };
     if let Some(free) = snap.free_bytes {
         text.push_str(&format!(" · {} free", crate::fmt::bytes(free)));
     }
     text
 }
 
-/// The storage limit's choices, as radio items in a menu.
+/// The storage limit's choices in a menu: radio items, or on a touch screen
+/// rows with a check.
 pub(super) fn limit_choices(ui: &mut Ui, current: Option<u64>, actions: &mut Vec<Action>) {
-    if ui.radio(current.is_none(), "No limit").clicked() {
+    let touch = shell::kit::touch(ui.ctx());
+    let choice = |ui: &mut Ui, on: bool, label: &str| if touch { shell::kit::check_row(ui, label, on) } else { ui.radio(on, label).clicked() };
+    if choice(ui, current.is_none(), "No limit") {
         actions.push(Action::Offline(OfflineAction::SetLimit(None)));
     }
     for gb in LIMITS {
         let bytes = gb * 1_000_000_000;
-        if ui.radio(current == Some(bytes), format!("{gb} GB")).clicked() {
+        if choice(ui, current == Some(bytes), &format!("{gb} GB")) {
             actions.push(Action::Offline(OfflineAction::SetLimit(Some(bytes))));
         }
     }
@@ -61,11 +65,22 @@ pub(super) fn set_aside_text(a: &SetAside) -> (&'static str, String) {
 pub(super) fn set_aside_notice(ui: &mut Ui, snap: &Snapshot, actions: &mut Vec<Action>, place: &str) {
     let Some(a) = &snap.set_aside else { return };
     let t = Tokens::of(ui);
+    let button = |ui: &mut Ui, text: &str, red: bool| match (shell::kit::touch(ui.ctx()), red) {
+        (false, false) => secondary(ui, text),
+        (false, true) => danger(ui, text),
+        (true, false) => shell::kit::secondary_sized(ui, text, vec2(0.0, shell::kit::TOUCH_TARGET)),
+        (true, true) => shell::kit::danger_sized(ui, text, vec2(0.0, shell::kit::TOUCH_TARGET)),
+    };
     let confirm_id = egui::Id::unique("set-aside-confirm").with(place);
     let mut confirming = ui.data(|d| d.get_temp::<bool>(confirm_id).unwrap_or(false)) && !a.removing;
     // Outlined, not filled: the buttons inside are filled with `field`.
     egui::Frame::new().stroke(egui::Stroke::new(1.0, t.hairline)).corner_radius(8).inner_margin(egui::Margin::same(14)).show(ui, |ui| {
-        ui.set_max_width(560.0);
+        let width = ui.available_width().min(560.0);
+        if shell::kit::touch(ui.ctx()) {
+            ui.set_width(width);
+        } else {
+            ui.set_max_width(width);
+        }
         let (title, body) = set_aside_text(a);
         ui.label(egui::RichText::new(title).font(FontId::new(13.0, semibold())).color(t.text));
         ui.add_space(2.0);
@@ -78,26 +93,26 @@ pub(super) fn set_aside_notice(ui: &mut Ui, snap: &Snapshot, actions: &mut Vec<A
             ui.add(egui::Label::new(egui::RichText::new(ask).size(12.0).color(t.text)).wrap());
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if danger(ui, "Delete").clicked() {
+                if button(ui, "Delete", true).clicked() {
                     actions.push(Action::Offline(OfflineAction::RemoveSetAside));
                     confirming = false;
                 }
                 ui.add_space(4.0);
-                if secondary(ui, "Cancel").clicked() {
+                if button(ui, "Cancel", false).clicked() {
                     confirming = false;
                 }
             });
         } else {
             ui.horizontal(|ui| {
                 if a.unknown > 0 {
-                    if secondary(ui, &format!("Show in {}", crate::folder::FILE_MANAGER)).clicked() {
+                    if button(ui, &format!("Show in {}", crate::folder::FILE_MANAGER), false).clicked() {
                         actions.push(Action::Offline(OfflineAction::RevealSetAside));
                     }
                     ui.add_space(4.0);
-                    if secondary(ui, "Remove them…").clicked() {
+                    if button(ui, "Remove them…", false).clicked() {
                         confirming = true;
                     }
-                } else if secondary(ui, "Dismiss").clicked() {
+                } else if button(ui, "Dismiss", false).clicked() {
                     // Nothing to delete but the unreadable list itself.
                     actions.push(Action::Offline(OfflineAction::RemoveSetAside));
                 }
@@ -249,7 +264,7 @@ impl ViewCtx<'_> {
         let t = Tokens::of(ui);
         let touch = shell::kit::touch(ui.ctx());
         if touch {
-            ui.add(egui::Label::new(egui::RichText::new(storage_used(snap)).size(13.0).color(t.muted)).wrap());
+            ui.add(egui::Label::new(egui::RichText::new(storage_used(snap, shell::kit::machine(ui.ctx()))).size(13.0).color(t.muted)).wrap());
         }
         let button = |ui: &mut Ui, text: &str| {
             if touch { shell::kit::menu_label_sized(ui, text, t.text, shell::kit::TOUCH_TARGET) } else { link(ui, text, FontId::proportional(12.0), t.muted) }
@@ -258,7 +273,11 @@ impl ViewCtx<'_> {
             ui.spacing_mut().item_spacing.x = 0.0;
             // Before the first download the empty state below already says
             // so; only the free space is worth a line then.
-            let used = if snap.used_bytes == 0 { snap.free_bytes.map(|free| format!("{} free", crate::fmt::bytes(free))) } else { Some(storage_used(snap)) };
+            let used = if snap.used_bytes == 0 {
+                snap.free_bytes.map(|free| format!("{} free", crate::fmt::bytes(free)))
+            } else {
+                Some(storage_used(snap, shell::kit::machine(ui.ctx())))
+            };
             if let Some(used) = used.filter(|_| !touch) {
                 ui.label(egui::RichText::new(used).size(12.0).color(t.muted));
                 ui.label(egui::RichText::new("  ·  ").size(12.0).color(t.muted));

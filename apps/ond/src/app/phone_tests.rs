@@ -24,7 +24,14 @@ fn window(dir: &Path, size: Vec2, step: f32, setup: impl FnOnce(&mut OndApp)) ->
     let mut h = Harness::builder().with_size(size).with_os(egui::os::OperatingSystem::Mac).with_step_dt(step).build_ui_state(
         |ui, app: &mut Option<OndApp>| {
             if let Some(app) = app {
-                whole_window(ui, |ui| if app.signing_in() { app.login_ui(ui) } else { app.main_ui(ui) });
+                whole_window(ui, |ui| {
+                    if app.signing_in() {
+                        app.phone_frame(ui.ctx());
+                        app.login_ui(ui)
+                    } else {
+                        app.main_ui(ui)
+                    }
+                });
             }
         },
         None,
@@ -79,7 +86,8 @@ fn fits(h: &App, what: &str) {
         if rect.width() <= 0.0 || matches!(role, Role::Window | Role::GenericContainer | Role::Unknown) {
             continue;
         }
-        let label = node.accesskit_node().label().unwrap_or_default();
+        let node = node.accesskit_node();
+        let label = node.label().or(node.value()).unwrap_or_default();
         assert!(rect.left() >= -0.5 && rect.right() <= width + 0.5, "{what}: {role:?} “{label}” at {rect:?} in a window {width} wide");
     }
     h.check_accessibility();
@@ -491,4 +499,470 @@ fn a_folder_of_music_has_no_tab_it_cannot_fill_and_settings_reaches_the_sources(
     h.run_steps(3);
     let visible = Rect::from_min_size(Pos2::ZERO, PHONE);
     assert!(visible.contains_rect(h.get_by_role_and_label(Role::Tab, "Home").rect()));
+}
+
+/// The Player's queue, open at a phone's `size` and settled, paused.
+fn queue_open(dir: &Path, size: Vec2) -> App {
+    let mut h = window(dir, size, FRAME, paused);
+    app_mut(&mut h).apply(Action::Phone(PhoneAction::Show(PlayerTab::Queue)));
+    settle(&mut h);
+    h
+}
+
+fn titles(h: &App) -> Vec<String> {
+    state(h).player.queue.upcoming.iter().map(|i| i.track.title.clone()).collect()
+}
+
+fn uids(h: &App) -> Vec<u64> {
+    state(h).player.queue.upcoming.iter().map(|i| i.uid).collect()
+}
+
+fn grip(h: &App, title: &str) -> Rect {
+    h.get_by_role_and_label(Role::Button, &format!("Drag to move {title}")).rect()
+}
+
+/// How far the queue's list is scrolled, by where a heading of it is.
+fn heading_y(h: &App) -> Option<f32> {
+    h.query_by_label_contains("You added, ").map(|n| n.rect().top())
+}
+
+#[test]
+fn a_handle_carries_its_row_and_letting_go_moves_it() {
+    let dir = tempfile::tempdir().unwrap();
+    for size in [PHONE, SIDEWAYS] {
+        let mut h = queue_open(dir.path(), size);
+        let before = titles(&h);
+        let (from, step) = (grip(&h, &before[0]), shell::kit::TOUCH_ROW_H);
+        assert!(from.width() >= TOUCH && from.height() >= TOUCH, "{from:?}");
+        let playing = state(&h).player.queue.current.as_ref().unwrap().uid;
+        // Picked up by the press, before it goes anywhere.
+        touch(&mut h, from.center(), egui::TouchPhase::Start);
+        h.run_steps(1);
+        assert!(state(&h).ui.queue_ui.lift.is_some());
+        let to = from.center() + vec2(-60.0, step);
+        touch(&mut h, to, egui::TouchPhase::Move);
+        h.run_steps(2);
+        // It's under the finger, the next has closed up over it, and the
+        // queue itself waits.
+        assert!((grip(&h, &before[0]).center().y - to.y).abs() < 1.0);
+        assert!((grip(&h, &before[1]).center().y - from.center().y).abs() < 1.0);
+        assert_eq!(titles(&h), before);
+        lift(&mut h, to);
+        assert_eq!(titles(&h)[..2], [before[1].clone(), before[0].clone()], "{size}");
+        assert_eq!(titles(&h)[2..], before[2..]);
+        assert_eq!(state(&h).player.queue.current.as_ref().unwrap().uid, playing, "nothing played");
+        settle(&mut h);
+        *h.state_mut() = None;
+    }
+}
+
+#[test]
+fn a_row_carried_into_another_group_splits_it_as_the_desktops_drag_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = queue_open(dir.path(), PHONE);
+    let before = uids(&h);
+    let name = titles(&h);
+    let (from, to) = (grip(&h, &name[0]).center(), grip(&h, &name[3]).center());
+    press_and_drag(&mut h, from, to);
+    lift(&mut h, to);
+    assert_eq!(uids(&h)[..4], [before[1], before[2], before[3], before[0]]);
+    // It's still what the user added, in a group of its own.
+    let queue = &state(&h).player.queue;
+    assert_eq!(queue.upcoming[3].source, crate::queue::Source::Added);
+    assert!(queue.added_is_split());
+}
+
+#[test]
+fn a_tap_on_a_handle_moves_and_plays_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = queue_open(dir.path(), PHONE);
+    let (before, name) = (uids(&h), titles(&h));
+    let at = grip(&h, &name[1]).center();
+    tap(&mut h, at);
+    settle(&mut h);
+    assert_eq!(uids(&h), before);
+    assert!(state(&h).ui.queue_ui.lift.is_none());
+    // Held long enough for a long press, too.
+    touch(&mut h, at, egui::TouchPhase::Start);
+    h.run_steps(90);
+    assert!(h.query_by_label("Move to top").is_none());
+    lift(&mut h, at);
+    assert_eq!(uids(&h), before);
+}
+
+#[test]
+fn a_cancelled_or_lost_touch_puts_the_row_back_and_lets_go() {
+    let dir = tempfile::tempdir().unwrap();
+    for how in ["cancelled", "pointer gone", "focus lost", "Player closed"] {
+        let mut h = queue_open(dir.path(), PHONE);
+        let (before, name) = (uids(&h), titles(&h));
+        let (from, to) = (grip(&h, &name[0]).center(), grip(&h, &name[3]).center());
+        press_and_drag(&mut h, from, to);
+        assert!(state(&h).ui.queue_ui.lift.is_some());
+        match how {
+            // As egui-winit passes on a touch the compositor takes over: no release.
+            "cancelled" => {
+                let touch =
+                    egui::Event::Touch { device_id: egui::TouchDeviceId(0), id: egui::TouchId(0), phase: egui::TouchPhase::Cancel, pos: to, force: None };
+                h.event(touch);
+                h.event(egui::Event::PointerGone);
+            }
+            "pointer gone" => h.event(egui::Event::PointerGone),
+            "focus lost" => h.event(egui::Event::WindowFocused(false)),
+            _ => app_mut(&mut h).apply(Action::Phone(PhoneAction::ClosePlayer)),
+        }
+        h.run_steps(1);
+        if how != "Player closed" {
+            assert!(state(&h).ui.queue_ui.lift.is_none(), "{how}");
+        }
+        settle(&mut h);
+        app_mut(&mut h).apply(Action::Phone(PhoneAction::Show(PlayerTab::Queue)));
+        settle(&mut h);
+        // A late release does nothing, and the next carry works.
+        lift(&mut h, to);
+        assert_eq!(uids(&h), before, "{how}");
+        assert!(state(&h).ui.queue_ui.lift.is_none(), "{how}");
+        press_and_drag(&mut h, from, from + vec2(0.0, shell::kit::TOUCH_ROW_H));
+        lift(&mut h, from + vec2(0.0, shell::kit::TOUCH_ROW_H));
+        assert_eq!(uids(&h)[..2], [before[1], before[0]], "{how}");
+        *h.state_mut() = None;
+    }
+}
+
+#[test]
+fn the_queue_moving_on_under_a_carried_row_moves_the_right_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = queue_open(dir.path(), PHONE);
+    let (before, name) = (uids(&h), titles(&h));
+    // The one over it starts playing while it's held still over its own place.
+    let from = grip(&h, &name[1]).center();
+    press_and_drag(&mut h, from, from + vec2(0.0, 6.0));
+    app_mut(&mut h).player.queue.advance();
+    h.run_steps(2);
+    let (a, b) = (grip(&h, &name[2]).center(), grip(&h, &name[3]).center());
+    touch(&mut h, (a + b.to_vec2()) / 2.0 + vec2(0.0, 10.0), egui::TouchPhase::Move);
+    h.run_steps(2);
+    lift(&mut h, (a + b.to_vec2()) / 2.0 + vec2(0.0, 10.0));
+    let after = uids(&h);
+    assert_eq!(after.len(), before.len() - 1);
+    assert_eq!(after.iter().position(|u| *u == before[1]), Some(1), "{after:?} {before:?}");
+
+    // The carried one itself starts playing: there's nothing left to move.
+    let (before, name) = (uids(&h), titles(&h));
+    let from = grip(&h, &name[0]).center();
+    press_and_drag(&mut h, from, from + vec2(0.0, 100.0));
+    app_mut(&mut h).player.queue.advance();
+    h.run_steps(1);
+    assert!(state(&h).ui.queue_ui.lift.is_none());
+    touch(&mut h, from + vec2(0.0, 200.0), egui::TouchPhase::Move);
+    h.run_steps(1);
+    lift(&mut h, from + vec2(0.0, 200.0));
+    assert_eq!(uids(&h), before[1..]);
+
+    // Nor when the queue empties under it.
+    let name = titles(&h);
+    let from = grip(&h, &name[0]).center();
+    press_and_drag(&mut h, from, from + vec2(0.0, 60.0));
+    app_mut(&mut h).player.queue.upcoming.clear();
+    h.run_steps(2);
+    lift(&mut h, from);
+    settle(&mut h);
+    assert!(uids(&h).is_empty() && state(&h).ui.queue_ui.lift.is_none());
+}
+
+#[test]
+fn a_row_held_at_the_lists_edge_scrolls_it_until_the_end_and_then_rests() {
+    let dir = tempfile::tempdir().unwrap();
+    for size in [PHONE, SIDEWAYS] {
+        let mut h = queue_open(dir.path(), size);
+        // The last group unfolds, so there's a list to go through.
+        app_mut(&mut h).ui.queue_ui.open.insert("playlist:pl-0".into(), true);
+        for group in state(&h).player.queue.groups().map(|g| g.source.key()).collect::<Vec<_>>() {
+            app_mut(&mut h).ui.queue_ui.open.insert(group, true);
+        }
+        settle(&mut h);
+        let (before, name) = (uids(&h), titles(&h));
+        let from = grip(&h, &name[0]).center();
+        let foot = h.get_by_label_contains("Then: ").rect().top() - 20.0;
+        let start = heading_y(&h).unwrap();
+        press_and_drag(&mut h, from, pos2(from.x, foot));
+        // With the finger still, the list keeps coming.
+        h.run_steps(6);
+        assert!(h.ctx.has_requested_repaint());
+        assert!(heading_y(&h).is_none_or(|y| y < start - 10.0));
+        h.run_steps(400);
+        // At the end of the list: nothing more to ask for.
+        assert!(!h.ctx.has_requested_repaint(), "{size}");
+        // Back over the middle, it rests too, wherever it is.
+        let middle = (from.y + foot) / 2.0;
+        touch(&mut h, pos2(from.x, foot), egui::TouchPhase::Move);
+        h.run_steps(2);
+        lift(&mut h, pos2(from.x, foot));
+        settle(&mut h);
+        assert_eq!(uids(&h).last(), Some(&before[0]), "{size}: carried past everything");
+        // And back up: released half way, it stops at once.
+        let last = titles(&h).last().unwrap().clone();
+        let from = grip(&h, &last).center();
+        touch(&mut h, from, egui::TouchPhase::Start);
+        h.run_steps(2);
+        touch(&mut h, pos2(from.x, middle), egui::TouchPhase::Move);
+        h.run_steps(3);
+        assert!(!h.ctx.has_requested_repaint(), "clear of the edges");
+        lift(&mut h, pos2(from.x, middle));
+        settle(&mut h);
+        *h.state_mut() = None;
+    }
+}
+
+#[test]
+fn picking_up_the_last_row_in_view_does_not_scroll() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = queue_open(dir.path(), PHONE);
+    let name = titles(&h);
+    let foot = h.get_by_label_contains("Then: ").rect().top();
+    let grips = name.iter().filter_map(|n| h.query_by_label(&format!("Drag to move {n}")).map(|g| g.rect()));
+    let low = grips.filter(|r| r.center().y < foot - 24.0).last().unwrap();
+    let start = heading_y(&h);
+    touch(&mut h, low.center(), egui::TouchPhase::Start);
+    h.run_steps(60);
+    assert_eq!(heading_y(&h), start);
+    assert!(!h.ctx.has_requested_repaint());
+    lift(&mut h, low.center());
+    assert_eq!(titles(&h), name);
+}
+
+#[test]
+fn a_handles_drag_is_neither_the_back_swipe_nor_the_pull_down() {
+    let dir = tempfile::tempdir().unwrap();
+    for size in [PHONE, SIDEWAYS] {
+        let mut h = queue_open(dir.path(), size);
+        h.input_mut().viewports.entry(egui::ViewportId::ROOT).or_default().maximized = Some(true);
+        h.run_steps(3);
+        let name = titles(&h);
+        let route = state(&h).ui.nav.current().clone();
+        for by in [vec2(0.0, PULL_CLOSE + 80.0), vec2(-200.0, 4.0), vec2(0.0, -300.0)] {
+            let from = grip(&h, &name[0]).center();
+            press_and_drag(&mut h, from, from + by);
+            lift(&mut h, from + by);
+            settle(&mut h);
+            assert!(state(&h).ui.phone.frame.player(), "{by} at {size}");
+            assert_eq!(state(&h).ui.nav.current(), &route);
+            fill_queue(app_mut(&mut h));
+            paused(app_mut(&mut h));
+            h.ctx.data_mut(|d| d.remove_by_type::<egui::scroll_area::State>());
+            settle(&mut h);
+        }
+        *h.state_mut() = None;
+    }
+}
+
+#[test]
+fn a_rows_menu_moves_it_a_step_for_whoever_cannot_drag() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = queue_open(dir.path(), PHONE);
+    let (before, name) = (uids(&h), titles(&h));
+    let open = |h: &mut App, title: &str| {
+        h.get_by_label(&format!("More for {title}")).click();
+        h.run_steps(4);
+    };
+    open(&mut h, &name[0]);
+    assert!(h.query_by_label("Move up").is_none(), "the first has nowhere up to go");
+    h.get_by_label("Move down").click();
+    h.run_steps(4);
+    assert_eq!(uids(&h)[..2], [before[1], before[0]]);
+    open(&mut h, &name[0]);
+    h.get_by_label("Move up").click();
+    h.run_steps(4);
+    assert_eq!(uids(&h), before);
+}
+
+/// Every control drawn is a thumb's target: 44 points either way, but for
+/// the width of one among several sharing a row (a segment, a short word).
+fn thumb_sized(h: &App, what: &str) {
+    const CONTROLS: [Role; 11] = [
+        Role::Button,
+        Role::Switch,
+        Role::CheckBox,
+        Role::RadioButton,
+        Role::Slider,
+        Role::SpinButton,
+        Role::TextInput,
+        Role::PasswordInput,
+        Role::Link,
+        Role::MenuItem,
+        Role::ListBoxOption,
+    ];
+    let mut seen = 0;
+    for node in h.query_all(egui_kittest::kittest::by()) {
+        let role = node.accesskit_node().role();
+        if !CONTROLS.contains(&role) {
+            continue;
+        }
+        let Some(at) = node.accesskit_node().bounding_box() else { continue };
+        let (w, tall) = ((at.x1 - at.x0) as f32, (at.y1 - at.y0) as f32);
+        let label = node.accesskit_node().label().unwrap_or_default();
+        seen += 1;
+        assert!(tall >= TOUCH - 0.01 && w >= TOUCH - 0.01, "{what}: {role:?} “{label}” is {w} by {tall}");
+    }
+    assert!(seen > 0, "{what}: nothing to press");
+}
+
+/// As [`thumb_sized`], and nothing runs off the side or says "computer".
+fn made_for_a_phone(h: &App, what: &str) {
+    thumb_sized(h, what);
+    fits(h, what);
+    assert!(h.query_by_label_contains("this computer").is_none(), "{what}: a phone is a device");
+}
+
+#[test]
+fn every_setting_is_a_thumbs_target() {
+    for size in [PHONE, SIDEWAYS] {
+        for source in ["a server", "a folder", "two sources"] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut h = window(dir.path(), size, 0.25, |app| match source {
+                "a folder" => use_folder(app),
+                "two sources" => two_sources(app),
+                _ => {}
+            });
+            every_setting_on(app_mut(&mut h));
+            app_mut(&mut h).apply(Action::Phone(PhoneAction::Settings));
+            h.run_steps(3);
+            made_for_a_phone(&h, &format!("Settings for {source} at {size}"));
+            for section in state(&h).sections() {
+                app_mut(&mut h).apply(Action::OpenSettings(section));
+                h.run_steps(3);
+                made_for_a_phone(&h, &format!("{} for {source} at {size}", section.label()));
+            }
+            *h.state_mut() = None;
+        }
+    }
+}
+
+#[test]
+fn the_menus_settings_open_are_thumb_sized_and_stay_in_the_window() {
+    let dir = tempfile::tempdir().unwrap();
+    for size in [PHONE, SIDEWAYS] {
+        let mut h = window(dir.path(), size, 0.25, two_sources);
+        every_setting_on(app_mut(&mut h));
+        let inside = |h: &App, label: &str| {
+            let at = h.get_by_label(label).rect();
+            assert!(Rect::from_min_size(Pos2::ZERO, size).contains_rect(at), "{label} at {at:?} in {size}");
+        };
+        app_mut(&mut h).apply(Action::OpenSettings(settings_page::Section::Offline));
+        h.run_steps(3);
+        h.get_by_role_and_label(Role::Button, "No limit").scroll_to_me();
+        h.run_steps(4);
+        h.get_by_role_and_label(Role::Button, "No limit").click();
+        h.run_steps(4);
+        made_for_a_phone(&h, &format!("the storage limit's menu at {size}"));
+        inside(&h, "10 GB");
+        egui::Popup::close_all(&h.ctx);
+
+        app_mut(&mut h).apply(Action::Phone(PhoneAction::Settings));
+        h.run_steps(3);
+        h.get_by_label_contains("All sources").click();
+        h.run_steps(4);
+        made_for_a_phone(&h, &format!("the sources' menu at {size}"));
+        inside(&h, "Include Music folder");
+        // Its box takes it out without picking it alone.
+        h.get_by_label("Include Music folder").click();
+        h.run_steps(4);
+        assert!(state(&h).session.scope.chip_selected(local_account()));
+        *h.state_mut() = None;
+    }
+}
+
+#[test]
+fn the_source_chips_are_thumb_sized() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = phone(dir.path(), two_sources);
+    for route in [Route::Albums, Route::Songs, Route::Playlists] {
+        reset(&mut h, PHONE, route);
+        let mut seen = 0;
+        for name in ["All sources", "Home server", "Music folder"] {
+            let rect = h.get_by_role_and_label(Role::Button, name).rect();
+            assert!(rect.height() >= TOUCH && rect.width() >= TOUCH, "{name} {rect:?}");
+            seen += 1;
+        }
+        assert_eq!(seen, 3);
+    }
+}
+
+#[test]
+fn signing_in_and_adding_a_folder_are_thumb_sized() {
+    use shell::kit::OnboardingStep;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = phone(dir.path(), |_| {});
+    for size in [PHONE, SIDEWAYS] {
+        for busy in [false, true] {
+            for (step, adding) in [
+                (OnboardingStep::Kinds, false),
+                (OnboardingStep::Kinds, true),
+                (OnboardingStep::Form(0), true),
+                (OnboardingStep::Form(onboarding::FOLDER), true),
+            ] {
+                reset(&mut h, size, Route::Recent);
+                let app = app_mut(&mut h);
+                app.login = Some(session::LoginForm { busy, closable: true, ..Default::default() });
+                let folders = sources::FolderForm { folders: vec!["/home/demo/Music".into()], busy, ..Default::default() };
+                app.onboarding = Some(onboarding::Onboard { step, adding, folders, ..Default::default() });
+                h.run_steps(3);
+                // Phones aren't computers here either.
+                made_for_a_phone(&h, &format!("{step:?}, adding {adding}, busy {busy}, at {size}"));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_tap_anywhere_on_a_settings_row_flips_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = phone(dir.path(), |_| {});
+    app_mut(&mut h).apply(Action::OpenSettings(settings_page::Section::Playback));
+    h.run_steps(3);
+    let on = state(&h).prefs.get(|s| s.scrobble);
+    let row = h.get_by_role_and_label(Role::Switch, "Scrobble plays").rect();
+    assert!(row.width() > 300.0, "{row:?}");
+    tap(&mut h, row.left_center() + vec2(12.0, 0.0));
+    h.run_steps(2);
+    assert_eq!(state(&h).prefs.get(|s| s.scrobble), !on);
+}
+
+#[test]
+fn scrolling_a_settings_page_over_a_slider_leaves_its_value_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = phone(dir.path(), |_| {});
+    every_setting_on(app_mut(&mut h));
+    app_mut(&mut h).apply(Action::OpenSettings(settings_page::Section::Appearance));
+    h.run_steps(3);
+    let slider = |h: &App| h.get_by_role_and_label(Role::Slider, "Thickness").rect();
+    h.get_by_role_and_label(Role::Slider, "Thickness").scroll_to_me();
+    h.run_steps(20);
+    let width = |h: &App| state(h).prefs.get(|s| s.waveform_bars.width);
+    let before = width(&h);
+
+    // A finger going down from near its far end, a little crooked, moves the page.
+    let from = slider(&h).right_center() - vec2(12.0, 0.0);
+    press_and_drag(&mut h, from, from + vec2(-8.0, 90.0));
+    let moved = slider(&h).center().y - from.y;
+    lift(&mut h, from + vec2(-8.0, 90.0));
+    assert_eq!(width(&h), before);
+    assert!(moved > 60.0, "the page followed the finger by {moved}");
+
+    // So does the wheel.
+    h.run_steps(20);
+    let at = slider(&h);
+    wheel(&mut h, at.center(), -60.0, 4);
+    assert_eq!(width(&h), before);
+    assert!(slider(&h).top() < at.top() - 20.0, "the wheel scrolls the page");
+
+    // Sideways is the slider's, and so is a tap.
+    h.run_steps(20);
+    let at = slider(&h);
+    press_and_drag(&mut h, at.center(), at.right_center() + vec2(-2.0, 10.0));
+    lift(&mut h, at.right_center() + vec2(-2.0, 10.0));
+    assert_eq!(width(&h), *crate::visuals::waveform::Bars::WIDTHS.end());
+    let start = slider(&h).left_center() + vec2(2.0, 0.0);
+    tap(&mut h, start);
+    assert_eq!(width(&h), *crate::visuals::waveform::Bars::WIDTHS.start());
 }

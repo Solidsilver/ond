@@ -91,6 +91,7 @@ impl RedeApp {
                 cancel: self.onboarding.is_some() && self.session.signed_in(),
                 waiting,
                 form_height,
+                target: 0.0,
             };
             if let Some(event) = kit::onboarding(ui, &sheet, |ui, _| self.login_form(ui, compact)) {
                 self.actions.push(Action::Onboarding(event));
