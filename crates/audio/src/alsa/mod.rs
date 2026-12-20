@@ -24,7 +24,7 @@ mod pulse;
 mod pwdefault;
 mod reserve;
 
-use crate::device::{DeviceEvent, DeviceInfo, PlayingOn};
+use crate::device::{DeviceEvent, DeviceInfo, DeviceKind, PlayingOn};
 use crate::output::{CpalBackend, OutputBackend, OutputError, RingInput, StreamFormat, alsa_card_of};
 use crate::signal::DeviceCaps;
 use crate::{PlaybackMode, Status};
@@ -63,6 +63,11 @@ pub struct AlsaBackend {
     shared: CpalBackend,
     /// Knows which output the sound server plays us on.
     server: pulse::Watcher,
+    /// The shared stream was opened with the buffer Bluetooth needs.
+    roomy: bool,
+    /// The next one is to be, wherever the server says it would play: with
+    /// our stream closed it names the default output, not the one we were on.
+    make_room: bool,
     name: String,
     /// The user's choice, by UID. `None` follows the system default.
     selected: Option<String>,
@@ -98,6 +103,8 @@ impl AlsaBackend {
         Self {
             shared: CpalBackend::default(),
             server: pulse::Watcher::start(),
+            roomy: false,
+            make_room: false,
             name: "ALSA".into(),
             selected: None,
             mode: PlaybackMode::Normal,
@@ -167,6 +174,10 @@ impl AlsaBackend {
             Err(ReserveError::Refused { owner }) => Err(format!("{} won't release {}", owner.unwrap_or_else(|| "the sound server".into()), pcm.card_name)),
             Err(ReserveError::Other(e)) => Err(format!("reserving {}: {e}", pcm.card_name)),
         }
+    }
+
+    fn on_bluetooth(&self) -> bool {
+        self.server.playing_on().is_some_and(|on| on.kind == DeviceKind::Bluetooth)
     }
 
     fn release_claim(&mut self) {
@@ -376,11 +387,16 @@ impl OutputBackend for AlsaBackend {
     }
 
     /// The stream in use doesn't fit the mode: exclusive in Normal mode, or
-    /// shared in bit-perfect mode before it was tried.
+    /// shared in bit-perfect mode before it was tried. Or the server has moved
+    /// it to Bluetooth and its buffer is too small for that.
     fn wants_reopen(&mut self) -> bool {
         match self.out {
             Some(Out::Exclusive { .. }) => self.mode == PlaybackMode::Normal,
-            Some(Out::Shared) => self.mode == PlaybackMode::BitPerfect && self.why_shared.is_none() && self.resolve().is_some(),
+            Some(Out::Shared) if self.mode == PlaybackMode::BitPerfect && self.why_shared.is_none() && self.resolve().is_some() => true,
+            Some(Out::Shared) => {
+                self.make_room = !self.roomy && self.on_bluetooth() && CpalBackend::can_be_roomy();
+                self.make_room
+            }
             None => false,
         }
     }
@@ -449,6 +465,8 @@ impl OutputBackend for AlsaBackend {
         }
         self.server.look_again();
         self.shared.route_to_card(self.shared_card());
+        self.roomy = std::mem::take(&mut self.make_room) || self.on_bluetooth();
+        self.shared.set_roomy(self.roomy);
         self.shared.open(format, input, status)?;
         self.out = Some(Out::Shared);
         Ok(())

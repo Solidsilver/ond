@@ -553,7 +553,9 @@ pub trait OutputBackend: Send {
     /// The open stream no longer fits the mode and the backend can't switch it
     /// in place (ALSA: exclusive hardware vs. the sound server), or switching
     /// it failed (CoreAudio: the unit wouldn't start again): the engine starts
-    /// the track over where it is. Asked after each [`set_mode`](Self::set_mode).
+    /// the track over where it is. Asked after each [`set_mode`](Self::set_mode),
+    /// and when [`playing_on`](Self::playing_on) changes (a stream whose
+    /// buffer is too small for the Bluetooth it was moved to).
     fn wants_reopen(&mut self) -> bool {
         false
     }
@@ -610,15 +612,49 @@ pub(crate) struct CpalBackend {
     /// The sound server is bringing the card's output back (we just handed
     /// it the card): wait for it until then rather than play elsewhere.
     card_returning: Option<Instant>,
+    /// See [`set_roomy`](Self::set_roomy).
+    roomy: bool,
 }
 
 impl Default for CpalBackend {
     fn default() -> Self {
-        Self { name: "cpal".into(), ctl: None, drained: Arc::new(AtomicBool::new(false)), health: Arc::default(), card: None, card_returning: None }
+        Self {
+            name: "cpal".into(),
+            ctl: None,
+            drained: Arc::new(AtomicBool::new(false)),
+            health: Arc::default(),
+            card: None,
+            card_returning: None,
+            roomy: false,
+        }
     }
 }
 
+/// Half the buffer of a [roomy](CpalBackend::set_roomy) stream: the callback
+/// fills this much at a time, with as much again still to play. Both halves
+/// fit in the [`PREBUFFER_SECS`] a ring starts with.
+const ROOMY_PERIOD: Duration = Duration::from_millis(150);
+
 impl CpalBackend {
+    /// Opens streams with a larger buffer from now on. Bluetooth takes its
+    /// audio in bursts, after the radio or the phone's CPU was late, and runs
+    /// through the default buffer (some 60 ms ahead of the callback on a
+    /// phone). The price is that a pause or a seek is heard later, so it's
+    /// only for where it's needed.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(crate) fn set_roomy(&mut self, roomy: bool) {
+        self.roomy = roomy;
+    }
+
+    /// Whether [`set_roomy`](Self::set_roomy) does anything: PipeWire picks
+    /// its own buffers.
+    pub(crate) fn can_be_roomy() -> bool {
+        #[cfg(target_os = "linux")]
+        return cpal::default_host().id() == cpal::HostId::Alsa;
+        #[cfg(not(target_os = "linux"))]
+        false
+    }
+
     /// Plays through ALSA card `card` (by index) from the next `open`, or the
     /// default output with `None`. A card the sound server doesn't offer falls
     /// back to the default.
@@ -709,10 +745,10 @@ impl OutputBackend for CpalBackend {
         // until told to close.
         // The wait for a returning card holds until a stream opens, so a retry
         // after a failed open waits for the card too instead of playing elsewhere.
-        let (card, returning) = (self.card, self.card_returning);
+        let place = Place { card: self.card, returning: self.card_returning, roomy: self.roomy && Self::can_be_roomy() };
         let handle = thread::Builder::new()
             .name("audio-output".into())
-            .spawn(move || match start_stream(format, input, status, drained, card, returning, Watch { closing: closing_in, health }) {
+            .spawn(move || match start_stream(format, input, status, drained, place, Watch { closing: closing_in, health }) {
                 Ok((stream, device)) => {
                     let _ = ready_tx.send(Ok(device));
                     let _ = ctl_rx.recv();
@@ -761,6 +797,13 @@ impl OutputBackend for CpalBackend {
     }
 }
 
+/// Where a stream opens (see [`output_device`]), and with which buffer.
+struct Place {
+    card: Option<u32>,
+    returning: Option<Instant>,
+    roomy: bool,
+}
+
 /// What a stream's callbacks share with the backend besides the audio.
 struct Watch {
     /// We're closing it: its errors from here on are no news.
@@ -773,12 +816,11 @@ fn start_stream(
     input: RingInput,
     status: Arc<Status>,
     drained: Arc<AtomicBool>,
-    card: Option<u32>,
-    returning: Option<Instant>,
+    place: Place,
     watch: Watch,
 ) -> Result<(cpal::Stream, String), OutputError> {
     let dev_err = |e: cpal::Error| OutputError::Device(e.to_string());
-    let device = output_device(card, returning).ok_or(OutputError::NoDevice)?;
+    let device = output_device(place.card, place.returning).ok_or(OutputError::NoDevice)?;
     let device_name = device.description().map(|d| d.name().to_owned()).unwrap_or_else(|_| "default".into());
 
     let range = device
@@ -795,7 +837,11 @@ fn start_stream(
         })
         .ok_or(OutputError::Unsupported { rate: format.sample_rate, channels: format.channels })?;
     let sample_format = range.sample_format();
-    let config: StreamConfig = range.with_sample_rate(format.sample_rate).into();
+    let period = place.roomy.then(|| period_for(range.buffer_size(), format.sample_rate)).flatten();
+    let mut config: StreamConfig = range.with_sample_rate(format.sample_rate).into();
+    if let Some(frames) = period {
+        config.buffer_size = cpal::BufferSize::Fixed(frames);
+    }
 
     // 16- and 24-bit integer formats get TPDF dither when samples are off their
     // grid; 32-bit integers are finer than the f32 samples themselves.
@@ -809,6 +855,15 @@ fn start_stream(
     .map_err(dev_err)?;
     stream.play().map_err(dev_err)?;
     Ok((stream, format!("{device_name} · {sample_format}")))
+}
+
+/// [`ROOMY_PERIOD`] in frames, if the device takes one that long.
+fn period_for(offers: &cpal::SupportedBufferSize, rate: u32) -> Option<u32> {
+    let frames = (ROOMY_PERIOD.as_secs_f64() * rate as f64) as u32;
+    match offers {
+        cpal::SupportedBufferSize::Range { min, max } => (*min..=*max).contains(&frames).then_some(frames),
+        cpal::SupportedBufferSize::Unknown => None,
+    }
 }
 
 fn build<T>(
@@ -830,9 +885,15 @@ where
     let mut dither = Tpdf::default();
     let Watch { closing, health } = watch;
     let fed = health.clone();
+    // The first silent buffer is asked for with the last of the audio still to
+    // play. By the second it has played, which matters when that's 150 ms.
+    let ends_after = if matches!(config.buffer_size, cpal::BufferSize::Fixed(_)) { 2 } else { 1 };
+    let mut silent = 0u32;
     let callback = move |out: &mut [T], _: &cpal::OutputCallbackInfo| {
         fed.fed();
-        if fill_converted(&mut input, out, &mut scratch, channels, rate, &status, device_bits, &mut dither) {
+        let ended = fill_converted(&mut input, out, &mut scratch, channels, rate, &status, device_bits, &mut dither);
+        silent = if ended { silent.saturating_add(1) } else { 0 };
+        if silent >= ends_after {
             drained.store(true, Ordering::Release);
         }
     };

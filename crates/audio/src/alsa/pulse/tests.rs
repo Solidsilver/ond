@@ -353,9 +353,10 @@ fn playing_through_a_real_server_that_moves_us_and_restarts() {
     };
     assert!(std::env::var("PULSE_SERVER").is_err(), "not on somebody's server");
     let dir = tempfile::tempdir().unwrap();
-    let null = |name: &str| format!("module-null-sink sink_name={name} sink_properties=device.description={name}");
+    // The server's names for its Bluetooth outputs start with "bluez".
+    let null = |sink: &str, name: &str| format!("module-null-sink sink_name={sink} sink_properties=device.description={name}");
     let start = || {
-        let (speaker, earbuds) = (null("Phone"), null("Earbuds"));
+        let (speaker, earbuds) = (null("Phone", "Phone"), null("bluez_sink.Earbuds", "Earbuds"));
         let args = ["-n", "--daemonize=yes", "--exit-idle-time=-1", "-L", "module-native-protocol-unix", "-L", &speaker, "-L", &earbuds];
         run("pulseaudio", &args);
         run("pactl", &["set-default-sink", "Phone"]);
@@ -388,15 +389,35 @@ fn playing_through_a_real_server_that_moves_us_and_restarts() {
     let position = || engine.status.source_position_secs();
     wait_until("it to play", || position() > 1.0);
 
-    let stream = run("pactl", &["list", "short", "sink-inputs"]);
-    let stream = stream.split_whitespace().next().expect("our stream at the server");
-    run("pactl", &["move-sink-input", stream, "Earbuds"]);
+    let stream = || run("pactl", &["list", "short", "sink-inputs"]).split_whitespace().next().expect("our stream at the server").to_owned();
+    // The most the server has waiting for it, over a second: its buffer's size, nearly.
+    let queued_ms = || {
+        let mut most = 0;
+        for _ in 0..40 {
+            let list = run("pactl", &["list", "sink-inputs"]);
+            let usec = list.lines().find_map(|l| l.trim().strip_prefix("Buffer Latency: ")?.strip_suffix(" usec")?.parse::<u64>().ok());
+            most = most.max(usec.expect("our stream's latency") / 1000);
+            thread::sleep(Duration::from_millis(25));
+        }
+        most
+    };
+    let before = queued_ms();
+    // As when earbuds connect: the default goes there, and we with it.
+    run("pactl", &["set-default-sink", "bluez_sink.Earbuds"]);
+    run("pactl", &["move-sink-input", &stream(), "bluez_sink.Earbuds"]);
     let took = wait_for("the output it was moved to", &plays_on("Earbuds"));
     println!("followed the move in {took:?}");
     assert!(took < Duration::from_secs(1));
+    let at = position();
+    wait_for("a stream with the room Bluetooth needs", &|e| matches!(e, Event::TrackStarted { restart: true, .. }));
+    wait_until("it to play on", || position() > at + 1.0);
+    let after = queued_ms();
+    println!("{before} ms queued at most before, {after} on Bluetooth");
+    assert!(after > before && (220..=400).contains(&after), "{before} ms, then {after}");
     engine.send(Do::Pause);
     wait_until("it to pause", || engine.status.state() == PlayState::Paused);
-    run("pactl", &["move-sink-input", stream, "Phone"]);
+    run("pactl", &["set-default-sink", "Phone"]);
+    run("pactl", &["move-sink-input", &stream(), "Phone"]);
     wait_for("the output while paused", &plays_on("Phone"));
     engine.send(Do::Resume);
 

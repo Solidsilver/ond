@@ -103,6 +103,10 @@ struct FakeBackend {
     lost: Arc<AtomicBool>,
     /// Opens to refuse, as with the sound server away.
     refuse: Arc<AtomicU64>,
+    /// Where the sound server says it plays, and whether the open stream's
+    /// buffer is too small for that (a new one's isn't).
+    plays_on: Arc<Mutex<Option<PlayingOn>>>,
+    cramped: Arc<AtomicBool>,
     /// The open ring's controls, as the device sees them.
     ring_ctl: Arc<Mutex<Option<Arc<RingCtl>>>>,
 }
@@ -138,6 +142,8 @@ impl FakeBackend {
             stalled: Arc::default(),
             lost: Arc::default(),
             refuse: Arc::default(),
+            plays_on: Arc::default(),
+            cramped: Arc::default(),
             ring_ctl: Arc::default(),
         }
     }
@@ -145,6 +151,7 @@ impl FakeBackend {
     fn stop_stream(&mut self) {
         self.open_dev = None;
         self.lost.store(false, Ordering::Relaxed);
+        self.cramped.store(false, Ordering::Relaxed);
         if let Some((stop, handle)) = self.stop.take() {
             stop.store(true, Ordering::Relaxed);
             let _ = handle.join();
@@ -271,6 +278,14 @@ impl OutputBackend for FakeBackend {
         });
         self.stop = Some((stop, handle));
         Ok(())
+    }
+
+    fn playing_on(&mut self) -> Option<PlayingOn> {
+        self.plays_on.lock().unwrap().clone()
+    }
+
+    fn wants_reopen(&mut self) -> bool {
+        self.cramped.load(Ordering::Relaxed)
     }
 
     fn stream_lost(&mut self) -> bool {
@@ -701,6 +716,40 @@ fn pausing_and_seeking_hold_while_the_output_is_away() {
     assert!((at - 40.0).abs() < 0.1, "at the target, not {at}");
     engine.send(Command::Resume);
     wait_until("it to play on", || engine.status.source_position_secs() > 40.5);
+    engine.send(Command::Shutdown);
+}
+
+#[test]
+fn a_move_to_an_output_that_needs_another_stream_carries_on_in_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = pcm(2 * 44_100 * 60, 0);
+    let backend = FakeBackend::new(caps(Some(24), 192_000));
+    let (plays_on, cramped, opens) = (backend.plays_on.clone(), backend.cramped.clone(), backend.opens.clone());
+    let earbuds = |name: &str| Some(PlayingOn { name: name.into(), kind: DeviceKind::Bluetooth });
+    let engine = spawn(EngineConfig { mode: PlaybackMode::Normal, buffer_secs: 0.1 }, Box::new(backend), None);
+    engine.send(Command::Play(file_source(&dir, "a", &a)));
+    events_until(&engine, |e| matches!(e, Event::TrackStarted { .. }));
+    wait_until("playback to get going", || engine.status.source_position_secs() >= 1.0);
+
+    cramped.store(true, Ordering::Relaxed);
+    *plays_on.lock().unwrap() = earbuds("one");
+    let seen = events_until(&engine, |e| matches!(e, Event::TrackStarted { .. }));
+    assert!(matches!(seen.last(), Some(Event::TrackStarted { restart: true, .. })), "the same play: {seen:?}");
+    assert_eq!(opens.load(Ordering::Relaxed), 2);
+    let at = engine.status.source_position_secs();
+    assert!(at >= 1.0, "carried on from where it was, not {at}");
+    wait_until("it to play on", || engine.status.source_position_secs() > at + 0.5);
+
+    // Paused, it stays so. And a stream that fits is left alone.
+    engine.send(Command::Pause);
+    wait_until("it to pause", || engine.status.state() == PlayState::Paused);
+    cramped.store(true, Ordering::Relaxed);
+    *plays_on.lock().unwrap() = earbuds("two");
+    wait_until("the new stream", || opens.load(Ordering::Relaxed) == 3);
+    assert_eq!(engine.status.state(), PlayState::Paused);
+    *plays_on.lock().unwrap() = earbuds("three");
+    events_until(&engine, |e| matches!(e, Event::PlayingOn(Some(on)) if on.name == "three"));
+    assert_eq!(opens.load(Ordering::Relaxed), 3);
     engine.send(Command::Shutdown);
 }
 

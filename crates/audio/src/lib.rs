@@ -564,8 +564,8 @@ impl Status {
 /// How often the engine checks on playback while something is happening.
 const TICK: Duration = Duration::from_millis(10);
 /// The longest a format change waits for the old stream's last buffer to play
-/// (normally one device period).
-const REOPEN_DRAIN_WAIT: Duration = Duration::from_millis(250);
+/// (normally one device period; two of 150 ms over Bluetooth on Linux).
+const REOPEN_DRAIN_WAIT: Duration = Duration::from_millis(500);
 /// The longest it sleeps while stopped or paused (it still notices devices
 /// coming and going). A command always wakes it at once.
 const IDLE_TICK: Duration = Duration::from_millis(250);
@@ -1316,6 +1316,14 @@ impl Engine {
         if on != self.playing_on.0 {
             self.playing_on.0 = on.clone();
             let _ = self.events.send(Event::PlayingOn(on));
+            if self.ring.is_some() && self.backend.wants_reopen() {
+                // A seek it was holding for is where playback was going.
+                let sought = self.held_seek.map(|(_, to)| to);
+                if let Some(mut resume) = self.take_position() {
+                    resume.at = sought.unwrap_or(resume.at);
+                    self.resume(resume);
+                }
+            }
         }
     }
 
