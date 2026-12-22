@@ -21,9 +21,10 @@
 //! down on its cover put it away. It slides up from the strip as it opens
 //! and back down as it goes, drawn over the page only while it moves;
 //! settled, it's in the page's place, as it always was. A swipe right from
-//! the page's left edge goes back, as phones do (the kit's `back_swipe`,
-//! with a chevron that follows the finger). The Player stays open while the window is briefly the desktop's size (a
-//! rotation, a resize); it just isn't drawn until the window is compact again.
+//! the page's left edge slides it away to go back, as phones do, showing the
+//! page it goes back to underneath (the kit's `back_swipe`). The Player
+//! stays open while the window is briefly the desktop's size (a rotation, a
+//! resize); it just isn't drawn until the window is compact again.
 //!
 //! A phone on its side ([`wide`]) has height to spare for nothing: the tabs
 //! and the strip share one bar, and the Player puts the cover beside its
@@ -134,9 +135,14 @@ impl RedeApp {
                 .frame(egui::Frame::new().fill(t.panel).inner_margin(egui::Margin::symmetric(STRIP_MARGIN_X, 0)))
                 .show(ui, |ui| self.view().phone_strip(ui));
         }
-        let page = egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(t.bg).inner_margin(egui::Margin { left: MARGIN_X, right: MARGIN_X, top: 8, bottom: 0 }))
-            .show(ui, |ui| {
+        let sliding = shown > 0.0 && self.player.book.is_some();
+        // Before the page, so a swipe takes the drag before its list does.
+        let parent = !sliding && !covered && !self.ui.panel.sheet && has_parent(&self.ui.nav, self.shown.phone_tabs);
+        let swipe = shell::phone::back_swipe(ui.ctx(), ui.available_rect_before_wrap(), parent);
+        let margin = egui::Margin { left: MARGIN_X, right: MARGIN_X, top: 8, bottom: 0 };
+        let page = egui::CentralPanel::default().frame(egui::Frame::new()).show(ui, |ui| {
+            shell::phone::under_page(ui, swipe, margin, t.bg, |ui| self.parent_page(ui));
+            shell::phone::over_page(ui, swipe, margin, t.bg, |ui| {
                 let within = ui.max_rect();
                 self.notice_bar(ui);
                 self.page(ui);
@@ -144,19 +150,28 @@ impl RedeApp {
                     self.view().sleep_notice(ui, within);
                 }
                 within
-            });
-        if shown > 0.0 && self.player.book.is_some() {
+            })
+        });
+        if sliding {
             let (margin, min_h) = column;
             shell::phone::sliding(ui, body, shown, margin, |ui| {
                 self.player_column(ui, min_h);
             });
-        } else {
-            let parent = !covered && !self.ui.panel.sheet && has_parent(&self.ui.nav, self.shown.phone_tabs);
-            if shell::phone::back_swipe(ui.ctx(), page.response.rect, parent) {
-                self.actions.push(Action::Back);
-            }
+        } else if swipe.back {
+            self.actions.push(Action::Back);
         }
         page.inner
+    }
+
+    /// The page Back goes to, as it was left, under the one a swipe is
+    /// taking away. Nothing it asks for is done.
+    fn parent_page(&mut self, ui: &mut Ui) {
+        self.ui.nav.back();
+        let asked = self.actions.len();
+        self.notice_bar(ui);
+        self.page(ui);
+        self.actions.truncate(asked);
+        self.ui.nav.forward();
     }
 
     /// The Player's margins round its column, and the least height the
@@ -722,15 +737,16 @@ mod tests {
         assert!(!state(&h).phone.player_open);
     }
 
-    /// A finger pressed at `from`, dragged to `to` over a frame, and lifted.
+    /// A finger pressed at `from`, dragged to `to` over a frame, held there
+    /// a moment (so it isn't a flick) and lifted, and the page let settle.
     fn swipe(h: &mut Harness<'static, Option<RedeApp>>, from: egui::Pos2, to: egui::Pos2) {
         h.event(egui::Event::PointerMoved(from));
         h.event(egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
         h.run_steps(1);
         h.event(egui::Event::PointerMoved(to));
-        h.run_steps(1);
+        h.run_steps(12);
         h.event(egui::Event::PointerButton { pos: to, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() });
-        h.run_steps(2);
+        h.run_steps(30);
     }
 
     #[test]
@@ -942,7 +958,8 @@ mod tests {
             app.go(Route::Library);
             app.go(book_route(0));
         });
-        swipe(&mut h, pos2(4.0, 300.0), pos2(4.0 + shell::kit::BACK_TRAVEL - 12.0, 300.0));
+        let commit = shell::kit::BACK_COMMIT * PHONE[0];
+        swipe(&mut h, pos2(4.0, 300.0), pos2(4.0 + commit - 12.0, 300.0));
         assert_eq!(state(&h).ui.nav.current(), &book_route(0), "short of the travel");
         swipe(&mut h, pos2(40.0, 300.0), pos2(200.0, 300.0));
         assert_eq!(state(&h).ui.nav.current(), &book_route(0), "from inside the page");

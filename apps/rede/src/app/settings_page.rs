@@ -454,7 +454,8 @@ impl RedeApp {
         // A swipe in from the left edge under the bar goes back, as in the
         // rest of the compact layout.
         let below_bar = Rect::from_min_max(pos2(screen.left(), screen.top() + super::BAR_H), screen.max);
-        if shell::kit::back_swipe(ctx, egui::Id::unique("rede-phone-settings-swipe"), below_bar, active && !egui::Popup::is_any_open(ctx)) {
+        let swipe = shell::kit::back_swipe(ctx, egui::Id::unique("rede-phone-settings-swipe"), below_bar, active && !egui::Popup::is_any_open(ctx));
+        if swipe.back {
             self.actions.push(Action::Settings(SettingsAction::Back));
         }
         // Above the page's panels, below popups (a row's menu, the accent
@@ -464,28 +465,48 @@ impl RedeApp {
             ui.set_clip_rect(screen);
             // Takes every press the rows don't, so none reaches the page.
             let _ = ui.allocate_rect(screen, Sense::click());
-            ui.painter().rect_filled(screen, 0.0, t.bg);
-            let bar = Rect::from_min_size(screen.min, vec2(screen.width(), super::BAR_H));
-            let title = if menu { "Settings" } else { tab.label() };
-            ui.scope_builder(UiBuilder::new().max_rect(bar), |ui| self.view().phone_settings_bar(ui, title, menu));
-            ui.painter().hline(screen.x_range(), bar.bottom(), egui::Stroke::new(1.0, t.hairline));
-            let body = Rect::from_min_max(pos2(screen.left(), bar.bottom() + 1.0), screen.max);
-            ui.scope_builder(UiBuilder::new().max_rect(body).layout(Layout::top_down(Align::Min)), |ui| {
-                // One scroll position for the list and one for each tab.
-                let salt = if menu { None } else { Some(tab) };
-                egui::ScrollArea::vertical().id_salt(("phone-settings", salt)).auto_shrink([false; 2]).show(ui, |ui| {
-                    egui::Frame::new().inner_margin(egui::Margin { left: MARGIN_X as i8, right: MARGIN_X as i8, top: 12, bottom: 24 }).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        let mut view = self.view();
-                        if menu {
-                            view.settings_menu(ui);
-                        } else {
-                            view.settings_tab(ui, tab);
-                            if tab == Tab::Appearance {
-                                view.tab_bar_settings(ui);
-                            }
-                        }
+            ui.scope_builder(UiBuilder::new().max_rect(screen), |ui| {
+                // A tab slides off the list; the list, off the page under
+                // Settings, which is already drawn.
+                if !menu {
+                    shell::phone::under_page(ui, swipe, egui::Margin::ZERO, t.bg, |ui| {
+                        let asked = self.actions.len();
+                        self.phone_settings_page(ui, true, tab);
+                        self.actions.truncate(asked);
                     });
+                } else if swipe.moving() {
+                    shell::kit::paint_swipe_shade(ui.painter(), screen, swipe.offset, ui.visuals().dark_mode);
+                }
+                shell::phone::over_page(ui, swipe, egui::Margin::ZERO, t.bg, |ui| self.phone_settings_page(ui, menu, tab));
+            });
+        });
+    }
+
+    /// One page of Settings in `ui`'s rect: its bar, then the list of tabs
+    /// (`menu`) or `tab`.
+    fn phone_settings_page(&mut self, ui: &mut Ui, menu: bool, tab: Tab) {
+        let t = Tokens::of(ui);
+        let screen = ui.max_rect();
+        let bar = Rect::from_min_size(screen.min, vec2(screen.width(), super::BAR_H));
+        let title = if menu { "Settings" } else { tab.label() };
+        ui.scope_builder(UiBuilder::new().max_rect(bar), |ui| self.view().phone_settings_bar(ui, title, menu));
+        ui.painter().hline(screen.x_range(), bar.bottom(), egui::Stroke::new(1.0, t.hairline));
+        let body = Rect::from_min_max(pos2(screen.left(), bar.bottom() + 1.0), screen.max);
+        ui.scope_builder(UiBuilder::new().max_rect(body).layout(Layout::top_down(Align::Min)), |ui| {
+            // One scroll position for the list and one for each tab.
+            let salt = if menu { None } else { Some(tab) };
+            egui::ScrollArea::vertical().id_salt(("phone-settings", salt)).auto_shrink([false; 2]).show(ui, |ui| {
+                egui::Frame::new().inner_margin(egui::Margin { left: MARGIN_X as i8, right: MARGIN_X as i8, top: 12, bottom: 24 }).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    let mut view = self.view();
+                    if menu {
+                        view.settings_menu(ui);
+                    } else {
+                        view.settings_tab(ui, tab);
+                        if tab == Tab::Appearance {
+                            view.tab_bar_settings(ui);
+                        }
+                    }
                 });
             });
         });

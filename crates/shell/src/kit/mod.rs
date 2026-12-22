@@ -41,8 +41,9 @@
 //!   between two ways in, a [`notice`] to read, and a [`folder_list`] (the
 //!   folders a source reads, each with a ×, and Choose folder…).
 //! - [`gestures`]: [`back_swipe`], a swipe in from the left edge that
-//!   goes back, with a chevron that follows the finger ([`BACK_EDGE`] and
-//!   [`BACK_TRAVEL`] are where it starts and how far it goes); and for a
+//!   slides the page away to go back ([`BACK_EDGE`] and [`BACK_COMMIT`] are
+//!   where it starts and how far it goes; [`under_rect`] and
+//!   [`paint_swipe_shade`] draw the page it uncovers); and for a
 //!   row carried along a list, the [`finger`] holding it and how fast the
 //!   list scrolls under it ([`edge_scroll`]).
 //! - [`logos`]: [`server_logo`], the bundled logo of the server a source

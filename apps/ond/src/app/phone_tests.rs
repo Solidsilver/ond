@@ -449,6 +449,28 @@ fn a_swipe_from_the_left_edge_goes_back_but_not_from_a_tab() {
 }
 
 #[test]
+fn a_swipe_back_slides_the_page_off_the_one_it_goes_back_to() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = phone(dir.path(), |app| {
+        app.ui.nav.go(Route::Library);
+        app.ui.nav.go(Route::Songs);
+    });
+    let library = |h: &App| h.query_all_by_label("Artists").count();
+    assert_eq!(library(&h), 0, "the Library isn't drawn under a page at rest");
+    let songs = h.get_by_label("Shuffle").rect().left();
+    press_and_drag(&mut h, pos2(4.0, 300.0), pos2(124.0, 320.0));
+    assert!(library(&h) > 0, "the Library shows under the page");
+    assert_eq!(h.get_by_label("Shuffle").rect().left(), songs + 120.0, "the page follows the finger");
+    // Back at the edge and let go: it slides home, and the Library goes.
+    press_and_drag(&mut h, pos2(124.0, 320.0), pos2(10.0, 320.0));
+    lift(&mut h, pos2(10.0, 320.0));
+    settle(&mut h);
+    assert_eq!(state(&h).ui.nav.current(), &Route::Songs);
+    assert_eq!(library(&h), 0);
+    assert_eq!(h.get_by_label("Shuffle").rect().left(), songs);
+}
+
+#[test]
 fn a_still_phone_asks_for_no_frames_with_the_player_open_or_closed() {
     let dir = tempfile::tempdir().unwrap();
     let mut h = window(dir.path(), PHONE, FRAME, paused);

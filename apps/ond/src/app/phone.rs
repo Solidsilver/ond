@@ -303,20 +303,37 @@ impl OndApp {
             }
         }
         let ctx = ui.ctx().clone();
+        let sliding = shown > 0.0 && loaded;
+        // Before the page, so a swipe takes the drag before its list does.
+        let swipe = shell::phone::back_swipe(&ctx, ui.available_rect_before_wrap(), !sliding && !covered && has_parent(&self.ui.nav));
+        let page_margin = egui::Margin { left: MARGIN_X, right: MARGIN_X, top: PAGE_TOP, bottom: 0 };
         let page = theme::with_tints(&ctx, self.ui.page_tints, || {
-            egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(t.bg).inner_margin(egui::Margin { left: MARGIN_X, right: MARGIN_X, top: PAGE_TOP, bottom: 0 }))
-                .show(ui, |ui| self.main_view(ui))
+            egui::CentralPanel::default().frame(egui::Frame::new()).show(ui, |ui| {
+                shell::phone::under_page(ui, swipe, page_margin, t.bg, |ui| self.parent_view(ui));
+                shell::phone::over_page(ui, swipe, page_margin, t.bg, |ui| self.main_view(ui));
+            })
         });
         self.ui.phone.toasts = Some(page.response.rect);
-        if shown > 0.0 && loaded {
+        if sliding {
             let mut view = self.view();
             shell::phone::sliding(ui, body, shown, margin, |ui| {
                 view.phone_player(ui);
             });
-        } else if shell::phone::back_swipe(&ctx, page.response.rect, !covered && has_parent(&self.ui.nav)) {
+        } else if swipe.back {
             self.actions.push(Action::Back);
         }
+    }
+
+    /// The page Back goes to, as it was left, under the one a swipe is
+    /// taking away. Nothing it asks for is done.
+    fn parent_view(&mut self, ui: &mut Ui) {
+        if !self.ui.nav.back() {
+            return;
+        }
+        let asked = self.actions.len();
+        self.main_view(ui);
+        self.actions.truncate(asked);
+        self.ui.nav.forward();
     }
 
     /// Settings as the whole window: the list of sections, or the one chosen.
@@ -328,7 +345,8 @@ impl OndApp {
         let popup = egui::Popup::is_any_open(ctx);
         let below_bar = Rect::from_min_max(pos2(screen.left(), screen.top() + BAR_H), screen.max);
         let escape = !popup && ctx.memory(|m| m.focused().is_none()) && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
-        if escape || shell::phone::back_swipe(ctx, below_bar, true) {
+        let swipe = shell::phone::back_swipe(ctx, below_bar, true);
+        if escape || swipe.back {
             self.actions.push(Action::Phone(PhoneAction::SettingsBack));
         }
         // Above the page's panels, below a row's menu.
@@ -336,28 +354,48 @@ impl OndApp {
             let t = Tokens::of(ui);
             ui.set_clip_rect(screen);
             let _ = ui.allocate_rect(screen, Sense::hover());
-            ui.painter().rect_filled(screen, 0.0, t.bg);
-            let bar = Rect::from_min_size(screen.min, vec2(screen.width(), BAR_H));
-            let (icon, label, title) =
-                if menu { ((Icon::Close, 12.0), "Close Settings", "Settings") } else { ((Icon::ChevronLeft, 16.0), "Back to Settings", section.label()) };
-            if ui.scope_builder(UiBuilder::new().max_rect(bar), |ui| shell::phone::cover_bar(ui, icon, label, title)).inner {
-                self.actions.push(Action::Phone(PhoneAction::SettingsBack));
-            }
-            ui.painter().hline(screen.x_range(), bar.bottom(), egui::Stroke::new(1.0, t.hairline));
-            let body = Rect::from_min_max(pos2(screen.left(), bar.bottom() + 1.0), screen.max);
-            self.ui.phone.toasts = Some(body);
-            ui.scope_builder(UiBuilder::new().max_rect(body).layout(Layout::top_down(Align::Min)), |ui| {
-                // A scroll position for the list, and one for each section.
-                let salt = (!menu).then_some(section);
-                egui::ScrollArea::vertical().id_salt(("phone-settings", salt)).auto_shrink(false).show(ui, |ui| {
-                    egui::Frame::new().inner_margin(egui::Margin { left: MARGIN_X, right: MARGIN_X, top: 12, bottom: 24 }).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        if menu {
-                            self.phone_settings_menu(ui, &sections);
-                        } else {
-                            self.settings_section(ui, section);
-                        }
+            ui.scope_builder(UiBuilder::new().max_rect(screen), |ui| {
+                // A section slides off the list; the list, off the page
+                // under Settings, which is already drawn.
+                if !menu {
+                    shell::phone::under_page(ui, swipe, egui::Margin::ZERO, t.bg, |ui| {
+                        let asked = self.actions.len();
+                        self.phone_settings_page(ui, true, section, &sections);
+                        self.actions.truncate(asked);
                     });
+                } else if swipe.moving() {
+                    shell::kit::paint_swipe_shade(ui.painter(), screen, swipe.offset, ui.visuals().dark_mode);
+                }
+                shell::phone::over_page(ui, swipe, egui::Margin::ZERO, t.bg, |ui| self.phone_settings_page(ui, menu, section, &sections));
+            });
+        });
+    }
+
+    /// One page of Settings in `ui`'s rect: its bar, then the list of
+    /// sections (`menu`) or `section`.
+    fn phone_settings_page(&mut self, ui: &mut Ui, menu: bool, section: settings_page::Section, sections: &[settings_page::Section]) {
+        let t = Tokens::of(ui);
+        let screen = ui.max_rect();
+        let bar = Rect::from_min_size(screen.min, vec2(screen.width(), BAR_H));
+        let (icon, label, title) =
+            if menu { ((Icon::Close, 12.0), "Close Settings", "Settings") } else { ((Icon::ChevronLeft, 16.0), "Back to Settings", section.label()) };
+        if ui.scope_builder(UiBuilder::new().max_rect(bar), |ui| shell::phone::cover_bar(ui, icon, label, title)).inner {
+            self.actions.push(Action::Phone(PhoneAction::SettingsBack));
+        }
+        ui.painter().hline(screen.x_range(), bar.bottom(), egui::Stroke::new(1.0, t.hairline));
+        let body = Rect::from_min_max(pos2(screen.left(), bar.bottom() + 1.0), screen.max);
+        self.ui.phone.toasts = Some(body);
+        ui.scope_builder(UiBuilder::new().max_rect(body).layout(Layout::top_down(Align::Min)), |ui| {
+            // A scroll position for the list, and one for each section.
+            let salt = (!menu).then_some(section);
+            egui::ScrollArea::vertical().id_salt(("phone-settings", salt)).auto_shrink(false).show(ui, |ui| {
+                egui::Frame::new().inner_margin(egui::Margin { left: MARGIN_X, right: MARGIN_X, top: 12, bottom: 24 }).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    if menu {
+                        self.phone_settings_menu(ui, sections);
+                    } else {
+                        self.settings_section(ui, section);
+                    }
                 });
             });
         });

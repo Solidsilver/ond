@@ -455,11 +455,67 @@ pub fn sliding(ui: &Ui, body: Rect, shown: f32, margin: egui::Margin, add: impl 
     );
 }
 
-/// A swipe in from the page's left edge goes back, as phones do, while
-/// there's a page to go back to (`parent`) and no menu is open over it.
-pub fn back_swipe(ctx: &Context, page: Rect, parent: bool) -> bool {
+/// A swipe in from the page's left edge slides it away to go back, as
+/// phones do, while there's a page to go back to (`parent`) and no menu is
+/// open over it. Call it before drawing the page in `page` (see
+/// [`kit::back_swipe`]).
+pub fn back_swipe(ctx: &Context, page: Rect, parent: bool) -> kit::BackSwipe {
     let parent = parent && !egui::Popup::is_any_open(ctx);
     kit::back_swipe(ctx, Id::unique("phone-swipe-back"), page, parent)
+}
+
+/// The id both [`under_page`] and [`over_page`] draw in: a page drawn under
+/// a swipe has the same ids it had over it, so it shows scrolled where it
+/// was left, and a page keeps its scroll as it starts to slide.
+const PAGE_SALT: &str = "phone-page";
+
+/// While a back swipe is under way, the page it goes back to, drawn by `add`
+/// beneath the one sliding off `ui`'s whole rect: inside `margin` on `bg`,
+/// coming in from the left, under a shade, and not taking presses. Nothing
+/// otherwise. Call it before [`over_page`], in the same `ui`.
+pub fn under_page(ui: &mut Ui, swipe: kit::BackSwipe, margin: egui::Margin, bg: egui::Color32, add: impl FnOnce(&mut Ui)) {
+    if !swipe.moving() {
+        return;
+    }
+    let zone = ui.max_rect();
+    let rect = kit::under_rect(zone, swipe.offset);
+    ui.painter().rect_filled(zone, 0.0, bg);
+    // A child that takes no room in `ui`: `ui`'s rect stays the page's.
+    let mut under = ui.new_child(UiBuilder::new().id_salt(PAGE_SALT).max_rect(rect - margin).layout(Layout::top_down(Align::Min)));
+    under.disable();
+    under.set_opacity(1.0);
+    under.set_clip_rect(zone);
+    without_clash_warnings(&ui.ctx().clone(), true, || add(&mut under));
+    kit::paint_swipe_shade(&ui.painter().with_clip_rect(zone), zone, swipe.offset, ui.visuals().dark_mode);
+}
+
+/// The page itself in `ui`'s whole rect, drawn by `add` inside `margin` on
+/// `bg`, and [`BackSwipe::offset`](kit::BackSwipe::offset) to the right
+/// while a swipe takes it away.
+pub fn over_page<R>(ui: &mut Ui, swipe: kit::BackSwipe, margin: egui::Margin, bg: egui::Color32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let zone = ui.max_rect();
+    let rect = zone.translate(vec2(swipe.offset, 0.0));
+    ui.painter().rect_filled(rect.intersect(zone), 0.0, bg);
+    without_clash_warnings(&ui.ctx().clone(), swipe.moving(), || {
+        ui.scope_builder(UiBuilder::new().id_salt(PAGE_SALT).max_rect(rect - margin).layout(Layout::top_down(Align::Min)), |ui| {
+            ui.set_clip_rect(ui.clip_rect().intersect(zone).intersect(rect));
+            add(ui)
+        })
+        .inner
+    })
+}
+
+/// Runs `f` with egui's warning about two widgets sharing an id off, when
+/// `quiet`: the pages over and under a swipe share theirs on purpose.
+pub fn without_clash_warnings<R>(ctx: &Context, quiet: bool, f: impl FnOnce() -> R) -> R {
+    if !quiet {
+        return f();
+    }
+    let was = ctx.options(|o| o.warn_on_id_clash);
+    ctx.options_mut(|o| o.warn_on_id_clash = false);
+    let out = f();
+    ctx.options_mut(|o| o.warn_on_id_clash = was);
+    out
 }
 
 #[cfg(test)]
