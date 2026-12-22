@@ -721,3 +721,36 @@ fn the_books_saved_time_survives_play_from_and_starts_over_for_another_book() {
     player.tick(&engine, now, false, &mut notes);
     assert_eq!(player.silence_saved, 0.5);
 }
+
+#[test]
+fn an_output_failure_pauses_the_book_where_it_is_and_play_tries_the_output_again() {
+    let engine = Fake::default();
+    let mut player = Player::default();
+    let now = Instant::now();
+    player.load(opened(true), 1.0, &engine, now).unwrap();
+    engine.state.set(PlayState::Playing);
+    engine.position.set(80.0);
+    let file = &player.book.as_ref().unwrap().files[0];
+    let (id, token) = (file.id.clone(), file.token);
+    let format = audio::StreamFormat { sample_rate: 44_100, channels: 2, bits_per_sample: Some(16) };
+    player.event(&Event::TrackStarted { track_id: id.clone(), token, format, gapless: false, restart: false }, &engine, now, &mut Vec::new());
+    let lost = Event::Error { kind: audio::ErrorKind::Output, track_id: Some(id), message: "audio device: connection refused".into() };
+    engine.state.set(PlayState::Paused);
+    let sent = engine.sent.borrow().len();
+    let mut notes = Vec::new();
+    player.event(&lost, &engine, now, &mut notes);
+    assert!(player.active && player.paused, "the book stays open, paused");
+    assert_eq!(player.position, 80.0);
+    assert_eq!(engine.sent.borrow().len(), sent, "nothing stopped");
+    assert!(notes.iter().any(|n| matches!(n, Note::Error(text) if text.contains("audio output"))));
+    assert!(notes.iter().any(|n| matches!(n, Note::Report { update, .. } if update.position.secs() == 80.0)));
+
+    // The engine kept the book: play asks it to try the output again.
+    player.control(Control::Toggle, 0.0, &engine, now, &mut notes);
+    assert!(matches!(engine.sent.borrow().last(), Some(Command::Resume)));
+    // It had nothing to keep: play starts the book again where it was, not at the top.
+    player.event(&lost, &engine, now, &mut notes);
+    engine.state.set(PlayState::Stopped);
+    player.control(Control::Toggle, 0.0, &engine, now, &mut notes);
+    assert!(engine.sent.borrow().iter().any(|c| matches!(c, Command::PlayFrom(_, at) if at.as_secs_f64() == 80.0)), "{:?}", engine.sent.borrow());
+}

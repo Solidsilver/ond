@@ -286,8 +286,12 @@ pub enum Command {
 pub enum ErrorKind {
     /// The file is missing, or its stream could not be fetched.
     Unavailable,
-    /// Decode, output, permission and other failures of an available file.
+    /// Decode, permission and other failures of an available file.
     Other,
+    /// The sound output failed or wouldn't open; the track is fine. When it
+    /// ends playback, the track waits paused where it was, and a resume (or
+    /// another output) carries on from there.
+    Output,
 }
 
 #[derive(Debug, Clone)]
@@ -703,8 +707,8 @@ struct OpenRing {
 
 /// When to try again after the stream died, one wait per try. The first is
 /// nearly at once: the server may be back (or only the stream was lost).
-/// Together they cover a sound server's restart; then playback stops with an
-/// error rather than go on trying.
+/// Together they cover a sound server's restart; then playback pauses with an
+/// error rather than go on trying, and tries again when resumed.
 #[cfg(not(test))]
 const REOPEN_WAITS: [Duration; 8] = [
     Duration::from_millis(100),
@@ -726,9 +730,9 @@ struct Recovery {
     tries: usize,
     /// When the last new stream opened.
     opened: Instant,
-    /// What to start again, and when. `None` while a try is under way or
-    /// its stream plays.
-    waiting: Option<(Resume, Instant)>,
+    /// What to start again, and when: on a resume when there's no time (the
+    /// tries ran out). `None` while a try is under way or its stream plays.
+    waiting: Option<(Resume, Option<Instant>)>,
 }
 
 /// Where to start a track over: from [`Engine::take_position`], or a seek
@@ -837,6 +841,10 @@ impl Engine {
                     // Playing once there's a stream.
                     let state = if self.ring.is_some() { PlayState::Playing } else { PlayState::Loading };
                     self.status.set_state(state);
+                    // Paused after the output's tries ran out: try it again now.
+                    if let Some((_, due @ None)) = self.recovery.as_mut().and_then(|r| r.waiting.as_mut()) {
+                        *due = Some(Instant::now());
+                    }
                 }
             }
             Command::Stop => {
@@ -879,7 +887,7 @@ impl Engine {
                     }
                 }
                 Err(e) => {
-                    let _ = self.events.send(Event::Error { kind: ErrorKind::Other, track_id: None, message: e.to_string() });
+                    let _ = self.events.send(Event::Error { kind: ErrorKind::Output, track_id: None, message: e.to_string() });
                 }
             },
             Command::DeviceModes(modes) => self.device_modes = modes,
@@ -963,7 +971,7 @@ impl Engine {
     /// Starts the stream again when it has died, and the track with it.
     fn poll_stream(&mut self) {
         if let Some(recovery) = &mut self.recovery {
-            if recovery.waiting.as_ref().is_some_and(|(_, due)| Instant::now() >= *due) {
+            if recovery.waiting.as_ref().is_some_and(|(_, due)| due.is_some_and(|due| Instant::now() >= due)) {
                 // Paused or not as it is by now.
                 let resume = self.take_position();
                 if let Some(recovery) = &mut self.recovery {
@@ -985,26 +993,33 @@ impl Engine {
     }
 
     /// Lets go of a stream that died or wouldn't open, to try again in a
-    /// moment; after the last try it stops, with `why` as the error. Until
-    /// then the track is loading (or paused) where it was.
+    /// moment. Until then the track is loading (or paused) where it was. After
+    /// the last try it pauses there, with `why` as the error, and lets go of
+    /// the device: the server may be gone for good, or another app took the
+    /// hardware. Nothing else is wrong with the track, so it isn't dropped.
     fn recover(&mut self, announced: bool, why: String) {
         let tries = self.recovery.as_ref().map_or(0, |r| r.tries);
         // A seek it was holding for is where playback was going.
         let sought = self.held_seek.map(|(_, to)| to);
         let Some(mut resume) = self.take_position() else { return self.stop() };
-        let Some(wait) = REOPEN_WAITS.get(tries) else {
-            let _ = self.events.send(Event::Error { kind: ErrorKind::Other, track_id: Some(resume.src.id), message: why });
-            return self.stop();
-        };
         resume.at = sought.unwrap_or(resume.at);
         resume.announced &= announced;
+        let wait = REOPEN_WAITS.get(tries);
         let total = self.status.total_frames.load(Ordering::Relaxed);
-        self.halt(true);
+        self.halt(wait.is_some());
         self.status.total_frames.store(total, Ordering::Relaxed);
         self.show_waiting_at(resume.at);
-        self.status.set_state(if resume.paused { PlayState::Paused } else { PlayState::Loading });
         let opened = Instant::now();
-        self.recovery = Some(Recovery { tries: tries + 1, opened, waiting: Some((resume, opened + *wait)) });
+        let Some(wait) = wait else {
+            let _ = self.events.send(Event::Error { kind: ErrorKind::Output, track_id: Some(resume.src.id.clone()), message: why });
+            resume.paused = true;
+            self.status.paused.store(true, Ordering::Relaxed);
+            self.status.set_state(PlayState::Paused);
+            self.recovery = Some(Recovery { tries: 0, opened, waiting: Some((resume, None)) });
+            return;
+        };
+        self.status.set_state(if resume.paused { PlayState::Paused } else { PlayState::Loading });
+        self.recovery = Some(Recovery { tries: tries + 1, opened, waiting: Some((resume, Some(opened + *wait))) });
     }
 
     /// The position shown while there's no stream to play from it.
@@ -1185,7 +1200,10 @@ impl Engine {
         let paused = state == PlayState::Paused;
         if let Some(t) = self.current() {
             let at = Duration::from_secs_f64(self.status.source_position_secs());
-            return Some(Resume { src: t.src.clone(), at, paused, announced: true });
+            // Decoded but with no stream yet (its first one wouldn't open), the
+            // UI hasn't heard of it either.
+            let announced = self.ring.is_some() || self.restarting;
+            return Some(Resume { src: t.src.clone(), at, paused, announced });
         }
         // The UI hasn't heard this track start, unless this session is itself
         // a restart of one it has.
@@ -1551,15 +1569,17 @@ impl Engine {
                 self.report_signal_path();
                 true
             }
-            Err(e) if self.recovery.is_some() => {
-                // The server may not be back yet.
+            // A format the device can't take won't change by waiting.
+            Err(e) if self.recovery.is_some() || !matches!(e, OutputError::Unsupported { .. }) => {
+                // The server may not be back yet, or be restarting just as a
+                // track starts.
                 tracing::info!("opening the output again: {e}");
                 self.recover(!reopened, e.to_string());
                 false
             }
             Err(e) => {
-                let track_id = self.current().map(|t| t.src.id.clone());
-                let _ = self.events.send(Event::Error { kind: ErrorKind::Other, track_id, message: e.to_string() });
+                let track_id = self.current().map(|t| t.src.id.clone()).or_else(|| self.opening.as_ref().map(|s| s.id.clone()));
+                let _ = self.events.send(Event::Error { kind: ErrorKind::Output, track_id, message: e.to_string() });
                 self.stop();
                 false
             }

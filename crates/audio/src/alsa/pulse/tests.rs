@@ -440,6 +440,29 @@ fn playing_through_a_real_server_that_moves_us_and_restarts() {
     let at = position();
     wait_until("it to play on", || position() > at + 1.0);
     assert!(at >= before - 0.5 && at < before + 3.0, "from {before}, not {at}");
+
+    // Now it's away past every try: the song waits, paused where it was,
+    // with the output to blame, and plays on when asked once the server's back.
+    let before = position();
+    run("pkill", &["-9", "-x", "pulseaudio"]);
+    let deadline = testkit::Deadline::within(Duration::from_secs(60));
+    let (kind, why) = loop {
+        match engine.events.recv_timeout(deadline.left()).expect("the engine gives up on the output") {
+            Event::Error { kind, message, .. } => break (kind, message),
+            event => assert!(!matches!(event, Event::Ended { .. }), "{event:?}"),
+        }
+    };
+    println!("gave up: {why}");
+    assert_eq!(kind, crate::ErrorKind::Output);
+    assert_eq!(engine.status.state(), PlayState::Paused);
+    let _ = std::fs::remove_file(runtime.join("pulse/pid"));
+    start();
+    engine.send(Do::Resume);
+    let deadline = testkit::Deadline::within(Duration::from_secs(20));
+    while !matches!(engine.events.recv_timeout(deadline.left()).expect("the song to start again"), Event::TrackStarted { restart: true, .. }) {}
+    let at = position();
+    wait_until("it to play on", || position() > at + 1.0);
+    assert!(at >= before - 0.5 && at < before + 3.0, "from {before}, not {at}");
     let began = Instant::now();
     engine.shutdown(Duration::from_secs(2));
     assert!(began.elapsed() < Duration::from_secs(1));

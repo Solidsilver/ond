@@ -770,22 +770,53 @@ fn stopping_while_the_output_is_away_gives_up_on_it() {
 }
 
 #[test]
-fn an_output_that_never_comes_back_is_an_error_not_a_loop() {
+fn an_output_that_never_comes_back_pauses_the_track_where_it_was_until_resumed() {
     let dir = tempfile::tempdir().unwrap();
     let (engine, lost, refuse, opens) = playing_on_a_mortal_stream(&dir);
     refuse.store(u64::MAX, Ordering::Relaxed);
     lost.store(true, Ordering::Relaxed);
     let deadline = Deadline::within(slack(REOPEN_WAITS.iter().sum::<Duration>() + WAIT));
-    let error = loop {
+    let (kind, track, error) = loop {
         match engine.events.recv_timeout(deadline.left()).expect("the engine gives up") {
-            Event::Error { message, .. } => break message,
+            Event::Error { kind, track_id, message } => break (kind, track_id, message),
             _ => continue,
         }
     };
     assert!(error.contains("connection refused"), "{error}");
-    wait_until("it to stop", || engine.status.state() == PlayState::Stopped);
+    assert_eq!(kind, ErrorKind::Output, "the output's fault, not the file's");
+    assert!(track.is_some_and(|t| t.contains("a")));
+    assert_eq!(engine.status.state(), PlayState::Paused, "not dropped");
     assert_eq!(u64::MAX - refuse.load(Ordering::Relaxed), REOPEN_WAITS.len() as u64, "one open a try");
-    assert_eq!(opens.load(Ordering::Relaxed), 1);
+    let at = engine.status.source_position_secs();
+    assert!(at >= 1.0, "the position stays, not {at}");
+    // No more tries until asked: the server may be gone for good.
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(u64::MAX - refuse.load(Ordering::Relaxed), REOPEN_WAITS.len() as u64);
+
+    // The server is back, and the user presses play.
+    refuse.store(0, Ordering::Relaxed);
+    engine.send(Command::Resume);
+    let seen = events_until(&engine, |e| matches!(e, Event::TrackStarted { .. }));
+    assert!(matches!(seen.last(), Some(Event::TrackStarted { restart: true, .. })), "the same play: {seen:?}");
+    assert_eq!(opens.load(Ordering::Relaxed), 2);
+    let now = engine.status.source_position_secs();
+    assert!((now - at).abs() < 0.5, "from where it was ({at}), not {now}");
+    wait_until("it to play on", || engine.status.source_position_secs() > at + 0.5);
+    engine.send(Command::Shutdown);
+}
+
+#[test]
+fn a_track_that_starts_while_the_output_is_away_waits_for_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = pcm(2 * 44_100 * 20, 0);
+    let backend = FakeBackend::new(caps(Some(24), 192_000));
+    backend.refuse.store(2, Ordering::Relaxed);
+    let engine = spawn(EngineConfig { mode: PlaybackMode::Normal, buffer_secs: 0.1 }, Box::new(backend), None);
+    engine.send(Command::Play(file_source(&dir, "a", &a)));
+    let seen = events_until(&engine, |e| matches!(e, Event::TrackStarted { .. }));
+    assert!(!seen.iter().any(|e| matches!(e, Event::Error { .. })), "{seen:?}");
+    assert!(matches!(seen.last(), Some(Event::TrackStarted { restart: false, .. })), "its first start: {seen:?}");
+    wait_until("it to play", || engine.status.source_position_secs() > 0.5);
     engine.send(Command::Shutdown);
 }
 

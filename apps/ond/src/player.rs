@@ -250,6 +250,14 @@ impl Player {
                     self.sent_next = None;
                 }
             }
+            // The sound output failed, not the song: the engine holds it paused
+            // where it was, and play tries the output again. No other copy, no
+            // skip and no server check would help.
+            audio::Event::Error { kind: audio::ErrorKind::Output, track_id, message } => {
+                self.pending_seek = None;
+                let retry = if track_id.is_some() { " Press play to try again." } else { "" };
+                cx.notes.push(Note::Error(format!("Couldn't play through the sound output ({message}).{retry}")));
+            }
             audio::Event::Error { track_id, message, kind } => {
                 let current = self.queue.current.as_ref().filter(|c| track_id.as_deref() == Some(crate::source::stream_name(&c.key).as_ref()));
                 if *kind == audio::ErrorKind::Unavailable {
@@ -1147,6 +1155,26 @@ mod tests {
         r.run(|p, cx| p.handle_engine(&error(Some("copy")), cx));
         r.run(|p, cx| p.handle_engine(&error(Some("a")), cx));
         assert_eq!(r.engine.played(), ["a", "copy", "copy", "a"]);
+    }
+
+    #[test]
+    fn an_output_failure_keeps_the_song_without_a_skip_another_copy_or_a_server_check() {
+        let mut r = Rig::new();
+        match_copies(&mut r, &["a", "copy"]);
+        r.run(|p, cx| p.queue_tracks(crate::test_tracks::account(), tracks(&["a", "b"]), source(), QueueAction::Play { start: 0 }, cx));
+        let lost = audio::Event::Error {
+            kind: audio::ErrorKind::Output,
+            track_id: Some(crate::test_tracks::key("a").to_string()),
+            message: "audio device: connection refused".into(),
+        };
+        r.run(|p, cx| p.handle_engine(&lost, cx));
+        assert_eq!(r.engine.played(), ["a"], "not skipped, and no other copy");
+        assert_eq!(r.player.queue.current.as_ref().map(|i| i.track.id.as_str()), Some("a"));
+        assert!(matches!(r.notes.as_slice(), [Note::Error(text)] if text.contains("sound output") && text.contains("play")), "{:?}", r.notes);
+        // The engine holds it paused: play asks it to try the output again.
+        r.engine.state.set(Some(PlayState::Paused));
+        r.run(|p, cx| p.play_pause(cx));
+        assert!(matches!(r.engine.sent.borrow().last(), Some(Command::Resume)));
     }
 
     #[test]

@@ -4,7 +4,7 @@
 
 use crate::timeline::{Timeline, normalize_speed};
 use accounts::ItemKey;
-use audio::{Command, EngineHandle, Event, PlayState, TrackSource};
+use audio::{Command, EngineHandle, ErrorKind, Event, PlayState, TrackSource};
 use sources::{Item, PlaySession, Position, ProgressUpdate, SessionTrack};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -296,6 +296,9 @@ impl Player {
                 if !self.active {
                     self.position = 0.0;
                     self.play_from(0.0, engine);
+                } else if engine.state() == PlayState::Stopped {
+                    // Paused by an output that wouldn't play it, with nothing kept.
+                    self.play_from(self.position - rewind, engine);
                 } else if rewind > 0.0 {
                     self.seek(self.position - rewind, engine);
                     self.report(false, false, notes);
@@ -457,6 +460,19 @@ impl Player {
                     self.active = false;
                     self.paused = true;
                 }
+            }
+            // The output, not the book: the engine holds the book paused where it
+            // was (or has nothing, when the device can't take its format), and
+            // play tries again. Nothing about the book or its download changes.
+            Event::Error { kind: ErrorKind::Output, message, .. } => {
+                tracing::warn!("audio output: {message}");
+                self.account_time(engine, now);
+                if !self.paused {
+                    self.paused = true;
+                    self.paused_at = Some(now);
+                    self.report(false, false, notes);
+                }
+                notes.push(Note::Error("Couldn't reach the audio output. Press play to try again.".into()));
             }
             Event::Error { track_id: Some(id), message, .. } if book.files.iter().any(|f| f.id == *id) => {
                 // The toast stays short; the engine's reason goes to the log so a
