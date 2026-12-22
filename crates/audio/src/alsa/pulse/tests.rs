@@ -428,10 +428,21 @@ fn playing_through_a_real_server_that_moves_us_and_restarts() {
     assert!(after > before && (220..=400).contains(&after), "{before} ms, then {after}");
     engine.send(Do::Pause);
     wait_until("it to pause", || engine.status.state() == PlayState::Paused);
+    // Paused a while, it stops asking for audio: the server corks the
+    // stream, and may let its output sleep. Nothing of ours runs meanwhile.
+    let corked = || run("pactl", &["list", "sink-inputs"]).lines().any(|l| l.trim() == "Corked: yes");
+    wait_until("the paused stream to be corked", corked);
+    let cpu = cpu_ticks();
+    thread::sleep(Duration::from_secs(2));
+    println!("{} ticks of CPU in 2 s paused", cpu_ticks() - cpu);
+    assert!(cpu_ticks() - cpu < 10, "a suspended stream costs nothing");
     run("pactl", &["set-default-sink", "Phone"]);
     run("pactl", &["move-sink-input", &stream(), "Phone"]);
     wait_for("the output while paused", &plays_on("Phone"));
+    let at = position();
     engine.send(Do::Resume);
+    wait_until("it to play on from where it was", || !corked() && position() > at + 0.5);
+    assert!(position() - at < 3.0, "from {at}, not {}", position());
 
     // The server dies under it, and is away for a second and a half.
     let before = position();

@@ -587,6 +587,16 @@ pub trait OutputBackend: Send {
     }
     /// True once the input is done and every sample has been handed to the device.
     fn drained(&self) -> bool;
+    /// Stops the device asking for audio while playback is paused, keeping
+    /// the stream and everything queued for it. A paused stream that keeps
+    /// asking plays silence, which keeps the sound hardware (and on a phone
+    /// the sound server and the CPU) awake. True if it stopped; false leaves
+    /// it as it was. The engine [wakes](Self::wake) it before anything else.
+    fn suspend(&mut self) -> bool {
+        false
+    }
+    /// Starts a [suspended](Self::suspend) stream asking for audio again.
+    fn wake(&mut self) {}
     /// Stops the stream. When this returns, the callback will not run again.
     fn close(&mut self);
     /// Stops the stream like [`close`](Self::close) because another `open`
@@ -603,9 +613,10 @@ pub trait OutputBackend: Send {
 /// verify bit-perfect output.
 pub(crate) struct CpalBackend {
     name: String,
-    /// Tells the stream's thread to close; the flag is set first, so the
-    /// stream ending under us isn't reported as an error.
-    ctl: Option<(Sender<()>, JoinHandle<()>, Arc<AtomicBool>)>,
+    /// Tells the stream's thread what to do; the flag is set before it's
+    /// told to close, so the stream ending under us isn't reported as an
+    /// error.
+    ctl: Option<(Sender<StreamCtl>, JoinHandle<()>, Arc<AtomicBool>)>,
     drained: Arc<AtomicBool>,
     /// The open stream's.
     health: Arc<Health>,
@@ -631,6 +642,14 @@ impl Default for CpalBackend {
             roomy: false,
         }
     }
+}
+
+/// What the engine asks of a cpal stream, on the thread it lives on.
+enum StreamCtl {
+    /// Stop asking for audio, saying whether it did.
+    Pause(Sender<bool>),
+    Play,
+    Close,
 }
 
 /// Half the buffer of a [roomy](CpalBackend::set_roomy) stream: the callback
@@ -740,7 +759,7 @@ impl OutputBackend for CpalBackend {
         let drained = self.drained.clone();
         self.health = Arc::default();
         let health = self.health.clone();
-        let (ctl_tx, ctl_rx) = bounded::<()>(1);
+        let (ctl_tx, ctl_rx) = bounded::<StreamCtl>(4);
         let (ready_tx, ready_rx) = bounded(1);
         let closing = Arc::new(AtomicBool::new(false));
         let closing_in = closing.clone();
@@ -754,7 +773,24 @@ impl OutputBackend for CpalBackend {
             .spawn(move || match start_stream(format, input, status, drained, place, Watch { closing: closing_in, health }) {
                 Ok((stream, device)) => {
                     let _ = ready_tx.send(Ok(device));
-                    let _ = ctl_rx.recv();
+                    // Until told to close, or the backend is gone.
+                    while let Ok(ctl) = ctl_rx.recv() {
+                        match ctl {
+                            StreamCtl::Pause(done) => {
+                                let paused = stream.pause();
+                                if let Err(e) = &paused {
+                                    tracing::debug!("the output can't pause, so it plays silence: {e}");
+                                }
+                                let _ = done.send(paused.is_ok());
+                            }
+                            StreamCtl::Play => {
+                                if let Err(e) = stream.play() {
+                                    tracing::warn!("the output wouldn't play again: {e}");
+                                }
+                            }
+                            StreamCtl::Close => break,
+                        }
+                    }
                     drop(stream);
                 }
                 Err(e) => {
@@ -788,10 +824,22 @@ impl OutputBackend for CpalBackend {
         self.drained.load(Ordering::Acquire)
     }
 
+    fn suspend(&mut self) -> bool {
+        let Some((ctl, ..)) = &self.ctl else { return false };
+        let (done_tx, done_rx) = bounded(1);
+        ctl.send(StreamCtl::Pause(done_tx)).is_ok() && done_rx.recv().unwrap_or(false)
+    }
+
+    fn wake(&mut self) {
+        if let Some((ctl, ..)) = &self.ctl {
+            let _ = ctl.send(StreamCtl::Play);
+        }
+    }
+
     fn close(&mut self) {
         if let Some((ctl, handle, closing)) = self.ctl.take() {
             closing.store(true, Ordering::Release);
-            let _ = ctl.send(());
+            let _ = ctl.send(StreamCtl::Close);
             // Dropping the stream stops the device callback; joining makes that a
             // guarantee for the caller (no stale callback after close returns).
             let _ = handle.join();

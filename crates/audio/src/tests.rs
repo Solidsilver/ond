@@ -99,6 +99,10 @@ struct FakeBackend {
     /// While set, the device stops asking for audio (a stuck or starved
     /// device): nothing is played and no flush is serviced.
     stalled: Arc<AtomicBool>,
+    /// The engine has suspended the stream (it asks for no audio), and how
+    /// many times it has.
+    suspended: Arc<AtomicBool>,
+    suspends: Arc<AtomicU64>,
     /// Set by a test: the open stream has died (closing it clears this).
     lost: Arc<AtomicBool>,
     /// Opens to refuse, as with the sound server away.
@@ -142,6 +146,8 @@ impl FakeBackend {
             dropped: Arc::default(),
             volume: None,
             stalled: Arc::default(),
+            suspended: Arc::default(),
+            suspends: Arc::default(),
             lost: Arc::default(),
             refuse: Arc::default(),
             out_of_reach: Arc::default(),
@@ -155,6 +161,7 @@ impl FakeBackend {
         self.open_dev = None;
         self.lost.store(false, Ordering::Relaxed);
         self.cramped.store(false, Ordering::Relaxed);
+        self.suspended.store(false, Ordering::Relaxed);
         if let Some((stop, handle)) = self.stop.take() {
             stop.store(true, Ordering::Relaxed);
             let _ = handle.join();
@@ -244,6 +251,7 @@ impl OutputBackend for FakeBackend {
         self.open_dev = self.target().map(|d| d.uid);
         *self.ring_ctl.lock().unwrap() = Some(input.ctl.clone());
         let stalled = self.stalled.clone();
+        let suspended = self.suspended.clone();
         let stop = Arc::new(AtomicBool::new(false));
         let drained = Arc::new(AtomicBool::new(false));
         self.drained = drained.clone();
@@ -269,7 +277,7 @@ impl OutputBackend for FakeBackend {
                     played.lock().unwrap().extend(buf.iter().filter(|s| **s != 0.0));
                 }
                 rendered = false;
-                if stalled.load(Ordering::Relaxed) {
+                if stalled.load(Ordering::Relaxed) || suspended.load(Ordering::Relaxed) {
                     continue;
                 }
                 let (ended, heap_calls) = heap_calls_in(|| input.fill_for_device(&mut buf, channels, format.sample_rate, &status, device_bits, &mut dither));
@@ -289,6 +297,16 @@ impl OutputBackend for FakeBackend {
 
     fn playing_on(&mut self) -> Option<PlayingOn> {
         self.plays_on.lock().unwrap().clone()
+    }
+
+    fn suspend(&mut self) -> bool {
+        self.suspends.fetch_add(1, Ordering::Relaxed);
+        self.suspended.store(true, Ordering::Relaxed);
+        true
+    }
+
+    fn wake(&mut self) {
+        self.suspended.store(false, Ordering::Relaxed);
     }
 
     fn wants_reopen(&mut self) -> bool {
@@ -809,6 +827,43 @@ fn an_output_that_never_comes_back_pauses_the_track_where_it_was_until_resumed()
     let now = engine.status.source_position_secs();
     assert!((now - at).abs() < 0.5, "from where it was ({at}), not {now}");
     wait_until("it to play on", || engine.status.source_position_secs() > at + 0.5);
+    engine.send(Command::Shutdown);
+}
+
+#[test]
+fn a_track_paused_a_while_suspends_the_output_and_plays_on_from_the_same_sample() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = pcm(2 * 44_100 * 60, 0);
+    let backend = FakeBackend::new(caps(Some(24), 192_000));
+    let (opens, suspended, suspends) = (backend.opens.clone(), backend.suspended.clone(), backend.suspends.clone());
+    let engine = spawn(EngineConfig { mode: PlaybackMode::Normal, buffer_secs: 0.1 }, Box::new(backend), None);
+    engine.send(Command::Play(file_source(&dir, "a", &a)));
+    events_until(&engine, |e| matches!(e, Event::TrackStarted { .. }));
+    wait_until("playback to get going", || engine.status.source_position_secs() >= 1.0);
+
+    // A short pause doesn't suspend, and a playing stream never does.
+    engine.send(Command::Pause);
+    thread::sleep(SUSPEND_AFTER / 3);
+    engine.send(Command::Resume);
+    thread::sleep(SUSPEND_AFTER * 2);
+    assert_eq!(suspends.load(Ordering::Relaxed), 0);
+
+    engine.send(Command::Pause);
+    wait_until("the paused stream to be suspended", || suspended.load(Ordering::Relaxed));
+    assert_eq!(engine.status.state(), PlayState::Paused);
+    let at = engine.status.source_position_secs();
+    // A seek wakes it: the flush needs the callback.
+    engine.send(Command::Seek(Duration::from_secs(20)));
+    events_until(&engine, |e| matches!(e, Event::Seeked { .. }));
+    assert!((engine.status.source_position_secs() - 20.0).abs() < 0.5, "moved while paused, from {at}");
+    wait_until("suspended again once still", || suspended.load(Ordering::Relaxed));
+    assert_eq!(suspends.load(Ordering::Relaxed), 2);
+
+    engine.send(Command::Resume);
+    wait_until("it to play on", || engine.status.source_position_secs() > 20.5);
+    assert!(!suspended.load(Ordering::Relaxed), "woken");
+    assert_eq!(opens.load(Ordering::Relaxed), 1, "the same stream, not another");
+    assert_eq!(engine.status.state(), PlayState::Playing);
     engine.send(Command::Shutdown);
 }
 

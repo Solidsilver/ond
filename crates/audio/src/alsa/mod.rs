@@ -483,6 +483,18 @@ impl OutputBackend for AlsaBackend {
         }
     }
 
+    /// Only a shared stream: an exclusive one plays on (silence, while
+    /// paused), as the card's own stream would.
+    fn suspend(&mut self) -> bool {
+        matches!(self.out, Some(Out::Shared)) && self.shared.suspend()
+    }
+
+    fn wake(&mut self) {
+        if matches!(self.out, Some(Out::Shared)) {
+            self.shared.wake();
+        }
+    }
+
     /// Stops playing. In bit-perfect mode the card stays reserved a little
     /// while, for the next track; in Normal mode it goes back now.
     fn close(&mut self) {

@@ -674,6 +674,8 @@ pub fn spawn(config: EngineConfig, backend: Box<dyn OutputBackend>, cache: Optio
                 device_volume: (None, Instant::now()),
                 playing_on: (None, Instant::now()),
                 recovery: None,
+                paused_since: None,
+                suspended: false,
             }
             .run(cmd_rx);
             // The engine (and its backend) is gone: the device is released.
@@ -728,6 +730,13 @@ const REOPEN_WAITS: [Duration; 8] = [
 const REOPEN_WAITS: [Duration; 8] = [Duration::from_millis(200); 8];
 /// A new stream that has lasted this long ends the count of tries.
 const REOPEN_HELD: Duration = Duration::from_secs(10);
+/// How long a paused track's stream goes on asking for audio (and playing
+/// silence) before it's [suspended](OutputBackend::suspend), so the device
+/// can sleep. A pause shorter than this resumes without a wake.
+#[cfg(not(test))]
+const SUSPEND_AFTER: Duration = Duration::from_secs(5);
+#[cfg(test)]
+const SUSPEND_AFTER: Duration = Duration::from_millis(300);
 
 /// Getting the output back after its stream died.
 struct Recovery {
@@ -792,6 +801,11 @@ struct Engine {
     playing_on: (Option<PlayingOn>, Instant),
     /// The stream died lately.
     recovery: Option<Recovery>,
+    /// Since when the track has been paused with a stream open, or `None`
+    /// once the stream is suspended (see [`Engine::suspend_while_paused`]).
+    paused_since: Option<Instant>,
+    /// The stream is suspended.
+    suspended: bool,
 }
 
 impl Engine {
@@ -806,6 +820,7 @@ impl Engine {
                 }
                 Err(RecvTimeoutError::Timeout) => wait = next_wait(wait, self.status.state()),
             }
+            self.suspend_while_paused();
             self.poll_stream();
             self.poll_session();
             self.poll_fetch();
@@ -820,6 +835,12 @@ impl Engine {
     }
 
     fn handle(&mut self, cmd: Command) {
+        // Whatever comes may need the callback (a seek's flush, a resume) or
+        // close the stream: it asks for audio again first, and is suspended
+        // again once it has been still a while.
+        if !matches!(cmd, Command::Pause) {
+            self.wake();
+        }
         match cmd {
             Command::Play(src) => {
                 // A new queue: whatever the old one had lined up doesn't follow this track.
@@ -972,6 +993,33 @@ impl Engine {
         self.halt(false);
     }
 
+    /// Suspends the stream once the track has been paused with it open for
+    /// [`SUSPEND_AFTER`]. The session goes on (a download, the next track's
+    /// prefetch) and the ring keeps what it has, so a resume carries on at
+    /// once, from the same sample.
+    fn suspend_while_paused(&mut self) {
+        let idle = self.status.state() == PlayState::Paused && self.ring.is_some() && !self.suspended;
+        match self.paused_since {
+            Some(since) if idle && since.elapsed() >= SUSPEND_AFTER => {
+                self.paused_since = None;
+                self.suspended = self.backend.suspend();
+                if self.suspended {
+                    tracing::debug!("paused a while: the output stops asking for audio");
+                }
+            }
+            Some(_) if idle => {}
+            _ => self.paused_since = idle.then(Instant::now),
+        }
+    }
+
+    /// Starts a suspended stream asking for audio again.
+    fn wake(&mut self) {
+        if std::mem::take(&mut self.suspended) {
+            self.backend.wake();
+        }
+        self.paused_since = None;
+    }
+
     /// Starts the stream again when it has died, and the track with it.
     fn poll_stream(&mut self) {
         if let Some(recovery) = &mut self.recovery {
@@ -1049,6 +1097,7 @@ impl Engine {
         }
         // Synchronous: no callback runs after this. With the decoder silenced
         // too, the counters below stay reset.
+        self.suspended = false;
         if reopen {
             self.backend.close_for_reopen();
         } else {
@@ -1546,6 +1595,7 @@ impl Engine {
         }
         // Close first so the old callback can't touch the counters set below.
         // (The device itself may stay claimed: it's reopened right away.)
+        self.suspended = false;
         self.backend.close_for_reopen();
         self.out_seq = first_seq;
         self.status.track_seq.store(first_seq, Ordering::Release);
