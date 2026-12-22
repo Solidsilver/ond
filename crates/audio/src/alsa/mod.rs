@@ -467,7 +467,7 @@ impl OutputBackend for AlsaBackend {
         self.shared.route_to_card(self.shared_card());
         self.roomy = std::mem::take(&mut self.make_room) || self.on_bluetooth();
         self.shared.set_roomy(self.roomy);
-        self.shared.open(format, input, status)?;
+        self.shared.open(format, input, status).map_err(|e| if pulse::left_behind() { OutputError::OutOfReach } else { e })?;
         self.out = Some(Out::Shared);
         Ok(())
     }

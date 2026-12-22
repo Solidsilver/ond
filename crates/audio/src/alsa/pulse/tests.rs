@@ -330,6 +330,18 @@ fn our_stream_is_told_from_another_flatpaks_with_the_same_process_id() {
 }
 
 #[test]
+fn a_socket_the_server_has_replaced_since_the_sandbox_began_is_out_of_reach() {
+    // As a Flatpak sandbox's table reads before and after PulseAudio restarts.
+    let live = "1167 1085 0:66 /pulse/native /run/flatpak/pulse/native ro,nosuid,nodev,relatime master:468 - tmpfs tmpfs rw,mode=700";
+    let gone = "1167 1085 0:66 /pulse/native//deleted /run/flatpak/pulse/native ro,nosuid,nodev,relatime master:468 - tmpfs tmpfs rw,mode=700";
+    let other = "1166 1085 0:102 /bindfileIEfjfb//deleted /run/flatpak/pulse/config ro,nosuid,nodev,relatime - tmpfs tmpfs rw";
+    let socket = Path::new("/run/flatpak/pulse/native");
+    assert!(!mounted_and_gone(&format!("{other}\n{live}"), socket));
+    assert!(mounted_and_gone(&format!("{other}\n{gone}"), socket));
+    assert!(!mounted_and_gone(gone, Path::new("/run/user/1000/pulse/native")), "outside a sandbox nothing is mounted there");
+}
+
+#[test]
 fn only_a_server_on_this_machine_is_looked_for() {
     let path = |s: &str| local_socket(s).map(|p| p.to_string_lossy().into_owned());
     assert_eq!(path("unix:/run/flatpak/pulse/native").as_deref(), Some("/run/flatpak/pulse/native"));

@@ -29,7 +29,7 @@ use pulseaudio::protocol::{
 };
 use std::io::{BufReader, Cursor, Read};
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -396,6 +396,27 @@ fn socket_paths() -> Vec<PathBuf> {
     }
     let runtime = var("PULSE_RUNTIME_PATH").map(PathBuf::from).or_else(|| Some(PathBuf::from(var("XDG_RUNTIME_DIR")?).join("pulse")));
     runtime.into_iter().map(|dir| dir.join("native")).collect()
+}
+
+/// The server restarted after this app's sandbox was set up, so every
+/// connection is refused until the app starts again. Flatpak mounts the
+/// server's socket file, not its folder (where it keeps a link), and a
+/// restarted server makes a new file: the sandbox keeps the old one, and its
+/// mount table says the file it mounted is gone.
+pub(crate) fn left_behind() -> bool {
+    let Ok(table) = std::fs::read_to_string("/proc/self/mountinfo") else { return false };
+    socket_paths().iter().any(|path| mounted_and_gone(&table, path))
+}
+
+/// Whether `table` (a `/proc/self/mountinfo`) mounts at `path` a file that
+/// has since been deleted.
+fn mounted_and_gone(table: &str, path: &Path) -> bool {
+    let Some(path) = path.to_str() else { return false };
+    table.lines().any(|line| {
+        let mut fields = line.split(' ').skip(3);
+        let (root, at) = (fields.next(), fields.next());
+        at == Some(path) && root.is_some_and(|root| root.ends_with("//deleted"))
+    })
 }
 
 /// `unix:/run/…` or `/run/…`, with or without `{machine id}` in front.

@@ -754,3 +754,18 @@ fn an_output_failure_pauses_the_book_where_it_is_and_play_tries_the_output_again
     player.control(Control::Toggle, 0.0, &engine, now, &mut notes);
     assert!(engine.sent.borrow().iter().any(|c| matches!(c, Command::PlayFrom(_, at) if at.as_secs_f64() == 80.0)), "{:?}", engine.sent.borrow());
 }
+
+#[test]
+fn a_sound_server_out_of_reach_asks_for_a_reopen_and_keeps_the_place() {
+    let engine = Fake::default();
+    let mut player = Player::default();
+    let now = Instant::now();
+    player.load(opened(true), 1.0, &engine, now).unwrap();
+    let id = player.book.as_ref().unwrap().files[0].id.clone();
+    let gone = Event::Error { kind: audio::ErrorKind::OutputOutOfReach, track_id: Some(id), message: "the sound server restarted".into() };
+    let mut notes = Vec::new();
+    player.event(&gone, &engine, now, &mut notes);
+    assert!(player.active && player.paused);
+    assert!(notes.iter().any(|n| matches!(n, Note::Error(text) if text.contains("reopen Rede"))));
+    assert!(notes.iter().any(|n| matches!(n, Note::Report { close: false, .. })), "the place is saved for the next start");
+}

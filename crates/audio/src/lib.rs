@@ -292,6 +292,10 @@ pub enum ErrorKind {
     /// ends playback, the track waits paused where it was, and a resume (or
     /// another output) carries on from there.
     Output,
+    /// The sound server restarted after a sandboxed app (a Flatpak) started,
+    /// and the app can't reach the new one until it starts again: no retry
+    /// helps, so none is made. The track waits paused, as for `Output`.
+    OutputOutOfReach,
 }
 
 #[derive(Debug, Clone)]
@@ -988,7 +992,7 @@ impl Engine {
         }
         if self.ring.is_some() && self.backend.stream_lost() {
             tracing::info!("the output's stream died; opening another");
-            self.recover(true, "the sound output stopped".into());
+            self.recover(true, "the sound output stopped".into(), false);
         }
     }
 
@@ -997,21 +1001,23 @@ impl Engine {
     /// the last try it pauses there, with `why` as the error, and lets go of
     /// the device: the server may be gone for good, or another app took the
     /// hardware. Nothing else is wrong with the track, so it isn't dropped.
-    fn recover(&mut self, announced: bool, why: String) {
+    /// An output [out of reach](ErrorKind::OutputOutOfReach) gets no tries.
+    fn recover(&mut self, announced: bool, why: String, out_of_reach: bool) {
         let tries = self.recovery.as_ref().map_or(0, |r| r.tries);
         // A seek it was holding for is where playback was going.
         let sought = self.held_seek.map(|(_, to)| to);
         let Some(mut resume) = self.take_position() else { return self.stop() };
         resume.at = sought.unwrap_or(resume.at);
         resume.announced &= announced;
-        let wait = REOPEN_WAITS.get(tries);
+        let wait = if out_of_reach { None } else { REOPEN_WAITS.get(tries) };
         let total = self.status.total_frames.load(Ordering::Relaxed);
         self.halt(wait.is_some());
         self.status.total_frames.store(total, Ordering::Relaxed);
         self.show_waiting_at(resume.at);
         let opened = Instant::now();
         let Some(wait) = wait else {
-            let _ = self.events.send(Event::Error { kind: ErrorKind::Output, track_id: Some(resume.src.id.clone()), message: why });
+            let kind = if out_of_reach { ErrorKind::OutputOutOfReach } else { ErrorKind::Output };
+            let _ = self.events.send(Event::Error { kind, track_id: Some(resume.src.id.clone()), message: why });
             resume.paused = true;
             self.status.paused.store(true, Ordering::Relaxed);
             self.status.set_state(PlayState::Paused);
@@ -1574,7 +1580,7 @@ impl Engine {
                 // The server may not be back yet, or be restarting just as a
                 // track starts.
                 tracing::info!("opening the output again: {e}");
-                self.recover(!reopened, e.to_string());
+                self.recover(!reopened, e.to_string(), matches!(e, OutputError::OutOfReach));
                 false
             }
             Err(e) => {

@@ -258,6 +258,11 @@ impl Player {
                 let retry = if track_id.is_some() { " Press play to try again." } else { "" };
                 cx.notes.push(Note::Error(format!("Couldn't play through the sound output ({message}).{retry}")));
             }
+            // Only a new start of the app reaches the restarted sound server.
+            audio::Event::Error { kind: audio::ErrorKind::OutputOutOfReach, .. } => {
+                self.pending_seek = None;
+                cx.notes.push(Note::Error("The sound server restarted. Quit and reopen Ond to hear it again.".into()));
+            }
             audio::Event::Error { track_id, message, kind } => {
                 let current = self.queue.current.as_ref().filter(|c| track_id.as_deref() == Some(crate::source::stream_name(&c.key).as_ref()));
                 if *kind == audio::ErrorKind::Unavailable {

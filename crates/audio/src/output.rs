@@ -45,6 +45,9 @@ pub enum OutputError {
     Unsupported { rate: u32, channels: u16 },
     #[error("audio device: {0}")]
     Device(String),
+    /// See [`ErrorKind::OutputOutOfReach`](crate::ErrorKind::OutputOutOfReach).
+    #[error("the sound server restarted, and can't be reached until the app starts again")]
+    OutOfReach,
 }
 
 /// Control shared between the decoder, the engine and the realtime callback of

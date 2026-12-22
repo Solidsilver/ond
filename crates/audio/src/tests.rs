@@ -103,6 +103,8 @@ struct FakeBackend {
     lost: Arc<AtomicBool>,
     /// Opens to refuse, as with the sound server away.
     refuse: Arc<AtomicU64>,
+    /// Opens fail as in a sandbox whose sound server restarted.
+    out_of_reach: Arc<AtomicBool>,
     /// Where the sound server says it plays, and whether the open stream's
     /// buffer is too small for that (a new one's isn't).
     plays_on: Arc<Mutex<Option<PlayingOn>>>,
@@ -142,6 +144,7 @@ impl FakeBackend {
             stalled: Arc::default(),
             lost: Arc::default(),
             refuse: Arc::default(),
+            out_of_reach: Arc::default(),
             plays_on: Arc::default(),
             cramped: Arc::default(),
             ring_ctl: Arc::default(),
@@ -229,6 +232,10 @@ impl OutputBackend for FakeBackend {
         self.stop_stream();
         if !self.caps.supports(format.sample_rate, format.channels) {
             return Err(OutputError::Unsupported { rate: format.sample_rate, channels: format.channels });
+        }
+        if self.out_of_reach.load(Ordering::Relaxed) {
+            self.refuse.fetch_add(1, Ordering::Relaxed);
+            return Err(OutputError::OutOfReach);
         }
         if self.refuse.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1)).is_ok() {
             return Err(OutputError::Device("connection refused".into()));
@@ -802,6 +809,28 @@ fn an_output_that_never_comes_back_pauses_the_track_where_it_was_until_resumed()
     let now = engine.status.source_position_secs();
     assert!((now - at).abs() < 0.5, "from where it was ({at}), not {now}");
     wait_until("it to play on", || engine.status.source_position_secs() > at + 0.5);
+    engine.send(Command::Shutdown);
+}
+
+#[test]
+fn a_sound_server_out_of_reach_gets_no_tries_and_the_track_waits_paused() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = pcm(2 * 44_100 * 60, 0);
+    let backend = FakeBackend::new(caps(Some(24), 192_000));
+    let (lost, tries, out_of_reach) = (backend.lost.clone(), backend.refuse.clone(), backend.out_of_reach.clone());
+    let engine = spawn(EngineConfig { mode: PlaybackMode::Normal, buffer_secs: 0.1 }, Box::new(backend), None);
+    engine.send(Command::Play(file_source(&dir, "a", &a)));
+    events_until(&engine, |e| matches!(e, Event::TrackStarted { .. }));
+    wait_until("playback to get going", || engine.status.source_position_secs() >= 1.0);
+    out_of_reach.store(true, Ordering::Relaxed);
+    lost.store(true, Ordering::Relaxed);
+    let seen = events_until(&engine, |e| matches!(e, Event::Error { .. }));
+    assert!(matches!(seen.last(), Some(Event::Error { kind: ErrorKind::OutputOutOfReach, track_id: Some(_), .. })), "{seen:?}");
+    assert_eq!(tries.load(Ordering::Relaxed), 1, "one open, no more");
+    assert_eq!(engine.status.state(), PlayState::Paused);
+    assert!(engine.status.source_position_secs() >= 1.0);
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(tries.load(Ordering::Relaxed), 1, "it doesn't keep trying");
     engine.send(Command::Shutdown);
 }
 

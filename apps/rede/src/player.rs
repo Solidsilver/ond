@@ -464,7 +464,7 @@ impl Player {
             // The output, not the book: the engine holds the book paused where it
             // was (or has nothing, when the device can't take its format), and
             // play tries again. Nothing about the book or its download changes.
-            Event::Error { kind: ErrorKind::Output, message, .. } => {
+            Event::Error { kind: kind @ (ErrorKind::Output | ErrorKind::OutputOutOfReach), message, .. } => {
                 tracing::warn!("audio output: {message}");
                 self.account_time(engine, now);
                 if !self.paused {
@@ -472,7 +472,12 @@ impl Player {
                     self.paused_at = Some(now);
                     self.report(false, false, notes);
                 }
-                notes.push(Note::Error("Couldn't reach the audio output. Press play to try again.".into()));
+                // Out of reach, only a new start of Rede reaches the restarted
+                // sound server; the position is saved for it.
+                notes.push(Note::Error(match kind {
+                    ErrorKind::OutputOutOfReach => "The sound server restarted. Close and reopen Rede to hear it again.".into(),
+                    _ => "Couldn't reach the audio output. Press play to try again.".into(),
+                }));
             }
             Event::Error { track_id: Some(id), message, .. } if book.files.iter().any(|f| f.id == *id) => {
                 // The toast stays short; the engine's reason goes to the log so a
