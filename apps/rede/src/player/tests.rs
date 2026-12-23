@@ -168,6 +168,25 @@ fn a_long_pause_rewinds_on_resume_and_short_pauses_do_not() {
 }
 
 #[test]
+fn a_pause_the_phone_slept_through_still_rewinds() {
+    use std::cell::Cell;
+    thread_local!(static SLEPT: Cell<u64> = const { Cell::new(0) });
+    // A minute awake on either side of the night; earlier sleep isn't this pause's.
+    for (slept, expected) in [(8 * 3600, 70.0), (0, 75.0)] {
+        let engine = Fake::default();
+        SLEPT.set(7_000);
+        let mut player = Player { asleep: || Duration::from_secs(SLEPT.get()), ..Player::default() };
+        let now = Instant::now();
+        player.load(opened(true), 1.0, &engine, now).unwrap();
+        let mut notes = Vec::new();
+        player.control(Control::Toggle, 5.0, &engine, now, &mut notes);
+        SLEPT.set(7_000 + slept);
+        player.control(Control::Toggle, 5.0, &engine, now + Duration::from_secs(60), &mut notes);
+        assert_eq!(player.position, expected, "slept {slept} s");
+    }
+}
+
+#[test]
 fn a_seek_during_a_long_pause_resumes_at_the_chosen_chapter() {
     let engine = Fake::default();
     let mut player = Player::default();

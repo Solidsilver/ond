@@ -113,7 +113,10 @@ pub struct Player {
     pending: bool,
     refreshed: bool,
     serial: u64,
-    paused_at: Option<Instant>,
+    /// When it was paused, and how long the system had slept by then.
+    paused_at: Option<(Instant, Duration)>,
+    /// [`shell::clock::asleep`], or a test's own.
+    asleep: fn() -> Duration,
     last_tick: Instant,
     listened: Duration,
     audible: bool,
@@ -141,6 +144,7 @@ impl Default for Player {
             refreshed: false,
             serial: 0,
             paused_at: None,
+            asleep: shell::clock::asleep,
             last_tick: Instant::now(),
             listened: Duration::ZERO,
             audible: false,
@@ -292,7 +296,7 @@ impl Player {
         }
         match control {
             Control::Toggle if self.paused || !self.active => {
-                let rewind = if self.paused_at.is_some_and(|at| now.saturating_duration_since(at) > Duration::from_secs(300)) { rewind } else { 0.0 };
+                let rewind = if self.paused_for(now) > Duration::from_secs(300) { rewind } else { 0.0 };
                 if !self.active {
                     self.position = 0.0;
                     self.play_from(0.0, engine);
@@ -310,7 +314,7 @@ impl Player {
             }
             Control::Toggle => {
                 self.paused = true;
-                self.paused_at = Some(now);
+                self.paused_at = Some((now, (self.asleep)()));
                 engine.send(Command::Pause);
                 self.report(false, false, notes);
             }
@@ -361,6 +365,12 @@ impl Player {
                 self.report(false, false, notes);
             }
         }
+    }
+
+    /// How long it has been paused. A phone sleeps through most of a long
+    /// pause, and `Instant` with it, so that time is added back.
+    fn paused_for(&self, now: Instant) -> Duration {
+        self.paused_at.map_or(Duration::ZERO, |(at, slept)| now.saturating_duration_since(at) + (self.asleep)().saturating_sub(slept))
     }
 
     pub fn sleep_remaining(&self, now: Instant) -> Option<f64> {
@@ -414,7 +424,7 @@ impl Player {
         // and the next resume agree about the half-heard tail.
         engine.send(Command::Pause);
         self.paused = true;
-        self.paused_at = Some(now);
+        self.paused_at = Some((now, (self.asleep)()));
         self.seek(self.position - self.sleep_rewind, engine);
         self.report(false, false, notes);
         self.cancel_sleep(engine);
@@ -469,7 +479,7 @@ impl Player {
                 self.account_time(engine, now);
                 if !self.paused {
                     self.paused = true;
-                    self.paused_at = Some(now);
+                    self.paused_at = Some((now, (self.asleep)()));
                     self.report(false, false, notes);
                 }
                 // Out of reach, only a new start of Rede reaches the restarted

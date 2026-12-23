@@ -2,8 +2,12 @@
 //! Wed 1:10 AM" over Rede's chapters. The hour follows the system's 12- or
 //! 24-hour convention where an app asks for it ([`uses_24_hour`]); the
 //! formatting itself is pure, so tests pin both.
+//!
+//! And how long the system has slept ([`asleep`]), for a wait that has to
+//! count it.
 
 use chrono::{NaiveDateTime, NaiveTime, TimeDelta};
+use std::time::Duration;
 
 /// `at` as "4:22 PM", or "16:22" with `h24`.
 pub fn time_of_day(at: NaiveTime, h24: bool) -> String {
@@ -17,6 +21,35 @@ pub fn after(now: NaiveDateTime, offset: f64, h24: bool) -> String {
     let at = now + TimeDelta::seconds(offset.max(0.0).round() as i64);
     let time = time_of_day(at.time(), h24);
     if at.date() == now.date() { time } else { format!("{} {time}", at.format("%a")) }
+}
+
+/// How long the system has been suspended since it started, in all. `Instant`
+/// stops meanwhile on Linux and macOS, so a span measured with it is short by
+/// what this grew over the span. Zero where `Instant` keeps counting (Windows)
+/// or the system doesn't say.
+pub fn asleep() -> Duration {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        #[cfg(target_os = "linux")]
+        let (awake, all) = (libc::CLOCK_MONOTONIC, libc::CLOCK_BOOTTIME);
+        #[cfg(target_os = "macos")]
+        let (awake, all) = (libc::CLOCK_UPTIME_RAW, libc::CLOCK_MONOTONIC_RAW);
+        // In this order the moment between the two reads can only add to the
+        // answer, never take it below zero.
+        let awake = read(awake);
+        read(all).saturating_sub(awake)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    Duration::ZERO
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn read(clock: libc::clockid_t) -> Duration {
+    let mut at = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: `at` is a valid timespec to write to. A clock the kernel doesn't
+    // have leaves it at zero.
+    unsafe { libc::clock_gettime(clock, &mut at) };
+    Duration::new(u64::try_from(at.tv_sec).unwrap_or(0), u32::try_from(at.tv_nsec).unwrap_or(0))
 }
 
 /// Whether the system shows times of day on a 24-hour clock. Read once:
@@ -78,6 +111,14 @@ mod tests {
         assert_eq!(after(at(3, 22, 30), 160.0 * 60.0, false), "Wed 1:10 AM");
         assert_eq!(after(at(3, 22, 30), 160.0 * 60.0, true), "Wed 01:10");
         assert_eq!(after(at(3, 22, 30), -5.0, false), "10:30 PM", "nothing left ends now");
+    }
+
+    #[test]
+    fn time_asleep_does_not_grow_while_awake() {
+        let before = asleep();
+        std::thread::sleep(Duration::from_millis(50));
+        let grew = asleep().saturating_sub(before);
+        assert!(grew < Duration::from_millis(40), "a wait while awake counted as sleep: {grew:?}");
     }
 
     #[test]
