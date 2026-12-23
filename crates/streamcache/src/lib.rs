@@ -56,6 +56,11 @@ pub const DEFAULT_MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 /// The first wait before a download retries, doubling after each failure.
 pub const RETRY: Duration = Duration::from_millis(250);
 
+/// How long a download that has begun keeps trying to reach the server again.
+/// Wi-Fi takes a few seconds to come back when a phone wakes, and longer on
+/// the way from one network to another.
+pub const OUTAGE: Duration = Duration::from_secs(60);
+
 /// How often a blocked reader re-checks its abort flag.
 const POLL: Duration = Duration::from_millis(50);
 
@@ -70,6 +75,11 @@ pub struct CacheConfig {
     /// The first wait before retrying a failed or short response; it doubles
     /// on each further failure (250 ms by default).
     pub retry: Duration,
+    /// How long a download that has begun goes on trying a server it can't
+    /// reach before it fails ([`OUTAGE`] by default). One that never got an
+    /// answer fails after a few tries, so that playing something while
+    /// offline says so soon.
+    pub outage: Duration,
     /// Keeps the server's error replies out of the cache: a download whose
     /// body it flags fails instead of completing, and a small file it flags
     /// is deleted at startup. The default keeps every body.
@@ -78,7 +88,7 @@ pub struct CacheConfig {
 
 impl CacheConfig {
     pub fn new(dir: impl Into<PathBuf>) -> Self {
-        Self { dir: dir.into(), max_bytes: DEFAULT_MAX_BYTES, read_timeout: READ_TIMEOUT, retry: RETRY, reply_check: ReplyCheck::default() }
+        Self { dir: dir.into(), max_bytes: DEFAULT_MAX_BYTES, read_timeout: READ_TIMEOUT, retry: RETRY, outage: OUTAGE, reply_check: ReplyCheck::default() }
     }
 }
 
@@ -510,6 +520,7 @@ impl Inner {
             self.cfg.dir.join(format!("{name}.{}.part", self.seq.fetch_add(1, Ordering::Relaxed))),
             self.cfg.dir.join(name),
             self.cfg.retry,
+            self.cfg.outage,
         ));
         dl.holders.store(1, Ordering::Relaxed);
         idx.active.insert(name.to_owned(), dl.clone());
