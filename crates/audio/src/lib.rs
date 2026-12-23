@@ -138,7 +138,7 @@ pub use signal::{BitPerfectStatus, DeviceCaps, GainState, RateRange, SignalPath,
 pub(crate) use signal::{adjust, assess, choose_rate};
 use streamcache::{CacheKey, StreamCache};
 
-use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
+use crossbeam_channel::{Receiver, Select, Sender, TryRecvError, unbounded};
 use decode::{DecoderMsg, Session};
 use replaygain::{TrackGains, applied_gain};
 use std::collections::HashMap;
@@ -569,11 +569,15 @@ impl Status {
     }
 }
 
-/// How often the engine checks on playback while something is happening.
+/// How often the engine checks on playback while something is about to happen
+/// that only the callback sees: a track boundary, the end, a stall's end.
 const TICK: Duration = Duration::from_millis(10);
 /// The longest a format change waits for the old stream's last buffer to play
 /// (normally one device period; two of 150 ms over Bluetooth on Linux).
 const REOPEN_DRAIN_WAIT: Duration = Duration::from_millis(500);
+/// How often it checks while a track simply plays. What the decoder has to say
+/// wakes it at once, and a phone with its screen off sleeps in between.
+const STEADY_TICK: Duration = Duration::from_millis(200);
 /// The longest it sleeps while stopped or paused (it still notices devices
 /// coming and going). A command always wakes it at once.
 const IDLE_TICK: Duration = Duration::from_millis(250);
@@ -582,11 +586,14 @@ const DEVICE_VOLUME_EVERY: Duration = Duration::from_millis(500);
 /// How often the output in use is looked at (the backend knows it already).
 const PLAYING_ON_EVERY: Duration = Duration::from_millis(200);
 
-/// The next wait after a quiet one: back to `TICK` while playing or loading,
-/// otherwise doubling up to `IDLE_TICK`, so a stopped engine barely wakes.
-fn next_wait(wait: Duration, state: PlayState) -> Duration {
+/// The next wait after a quiet one: `TICK` while loading or when a track is
+/// playing towards something (see [`Engine::imminent`]), `STEADY_TICK` while
+/// it simply plays, otherwise doubling up to `IDLE_TICK`, so a stopped engine
+/// barely wakes.
+fn next_wait(wait: Duration, state: PlayState, imminent: bool) -> Duration {
     match state {
         PlayState::Stopped | PlayState::Paused => (wait * 2).min(IDLE_TICK),
+        PlayState::Playing if !imminent => STEADY_TICK,
         _ => TICK,
     }
 }
@@ -812,13 +819,14 @@ impl Engine {
     fn run(mut self, commands: Receiver<Command>) {
         let mut wait = TICK;
         loop {
-            match commands.recv_timeout(wait) {
-                Ok(Command::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
+            self.sleep(&commands, wait);
+            match commands.try_recv() {
+                Ok(Command::Shutdown) | Err(TryRecvError::Disconnected) => break,
                 Ok(cmd) => {
                     self.handle(cmd);
                     wait = TICK;
                 }
-                Err(RecvTimeoutError::Timeout) => wait = next_wait(wait, self.status.state()),
+                Err(TryRecvError::Empty) => wait = next_wait(wait, self.status.state(), self.imminent()),
             }
             self.suspend_while_paused();
             self.poll_stream();
@@ -832,6 +840,24 @@ impl Engine {
         if let Some(cache) = &self.cache {
             cache.cancel_all();
         }
+    }
+
+    /// Waits for a command or the decoder, `wait` at most.
+    fn sleep(&self, commands: &Receiver<Command>, wait: Duration) {
+        let mut select = Select::new();
+        select.recv(commands);
+        // A finished decoder's channel is closed, which reads as ready for good.
+        if let Some(session) = self.session.as_ref().filter(|s| !s.finished()) {
+            select.recv(session.msgs());
+        }
+        let _ = select.ready_timeout(wait);
+    }
+
+    /// The output is on its way to something only polling shows, because the
+    /// callback can't send anything: the next track, whose first samples are
+    /// already queued, the end of the last one, or a stream not open yet.
+    fn imminent(&self) -> bool {
+        self.ring.is_none() || self.tracks.len() as u64 > self.out_seq + 1 || self.session.as_ref().is_none_or(Session::finished)
     }
 
     fn handle(&mut self, cmd: Command) {

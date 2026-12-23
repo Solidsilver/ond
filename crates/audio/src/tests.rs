@@ -1123,16 +1123,18 @@ fn the_same_track_twice_is_told_apart_and_restarts_are_flagged() {
 
 #[test]
 fn an_idle_engine_backs_off_and_a_busy_one_does_not() {
-    use crate::{IDLE_TICK, TICK, next_wait};
+    use crate::{IDLE_TICK, STEADY_TICK, TICK, next_wait};
     let mut wait = TICK;
     for _ in 0..10 {
-        wait = next_wait(wait, PlayState::Stopped);
+        wait = next_wait(wait, PlayState::Stopped, true);
     }
     assert_eq!(wait, IDLE_TICK, "stopped: wakes at most four times a second");
-    assert_eq!(next_wait(IDLE_TICK, PlayState::Paused), IDLE_TICK);
+    assert_eq!(next_wait(IDLE_TICK, PlayState::Paused, true), IDLE_TICK);
     for state in [PlayState::Playing, PlayState::Loading, PlayState::Buffering] {
-        assert_eq!(next_wait(IDLE_TICK, state), TICK, "{state:?}: back to the fast tick");
+        assert_eq!(next_wait(IDLE_TICK, state, true), TICK, "{state:?}: back to the fast tick");
     }
+    assert_eq!(next_wait(TICK, PlayState::Playing, false), STEADY_TICK, "mid-track there is nothing to hurry for");
+    assert_eq!(next_wait(TICK, PlayState::Buffering, false), TICK, "a stall is watched closely");
 }
 
 #[test]

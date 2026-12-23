@@ -426,6 +426,9 @@ fn playing_through_a_real_server_that_moves_us_and_restarts() {
     let after = queued_ms();
     println!("{before} ms queued at most before, {after} on Bluetooth");
     assert!(after > before && (220..=400).contains(&after), "{before} ms, then {after}");
+    // Mid-song, the engine and the decoder leave the CPU asleep between bursts.
+    let playing = wakeups(Duration::from_secs(3));
+    println!("wakeups a second while playing: {playing:?}");
     engine.send(Do::Pause);
     wait_until("it to pause", || engine.status.state() == PlayState::Paused);
     // Paused a while, it stops asking for audio: the server corks the
@@ -433,9 +436,12 @@ fn playing_through_a_real_server_that_moves_us_and_restarts() {
     let corked = || run("pactl", &["list", "sink-inputs"]).lines().any(|l| l.trim() == "Corked: yes");
     wait_until("the paused stream to be corked", corked);
     let cpu = cpu_ticks();
-    thread::sleep(Duration::from_secs(2));
-    println!("{} ticks of CPU in 2 s paused", cpu_ticks() - cpu);
+    let paused = wakeups(Duration::from_secs(2));
+    println!("{} ticks of CPU in 2 s paused; wakeups a second: {paused:?}", cpu_ticks() - cpu);
     assert!(cpu_ticks() - cpu < 10, "a suspended stream costs nothing");
+    for (name, most) in [("audio-engine", 15.0), ("audio-decode", 15.0)] {
+        assert!(playing[name] < most && paused[name] < most, "{name}: {} a second playing, {} paused", playing[name], paused[name]);
+    }
     run("pactl", &["set-default-sink", "Phone"]);
     run("pactl", &["move-sink-input", &stream(), "Phone"]);
     wait_for("the output while paused", &plays_on("Phone"));
@@ -490,6 +496,24 @@ fn playing_through_a_real_server_that_moves_us_and_restarts() {
     engine.shutdown(Duration::from_secs(2));
     assert!(began.elapsed() < Duration::from_secs(1));
     let _ = std::process::Command::new("pkill").args(["-x", "pulseaudio"]).status();
+}
+
+/// How often each of our threads woke in a second, over `span`.
+fn wakeups(span: Duration) -> std::collections::BTreeMap<String, f64> {
+    let count = || {
+        let mut all = std::collections::BTreeMap::<String, u64>::new();
+        for task in std::fs::read_dir("/proc/self/task").unwrap().flatten() {
+            let Ok(status) = std::fs::read_to_string(task.path().join("status")) else { continue };
+            let field = |name: &str| status.lines().find_map(|l| l.strip_prefix(name)).map(str::trim);
+            if let (Some(name), Some(n)) = (field("Name:"), field("voluntary_ctxt_switches:")) {
+                *all.entry(name.to_owned()).or_default() += n.parse::<u64>().unwrap();
+            }
+        }
+        all
+    };
+    let before = count();
+    thread::sleep(span);
+    count().into_iter().map(|(name, n)| (name.clone(), n.saturating_sub(before.get(&name).copied().unwrap_or(0)) as f64 / span.as_secs_f64())).collect()
 }
 
 fn cpu_ticks() -> u64 {

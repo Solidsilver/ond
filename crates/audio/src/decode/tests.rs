@@ -609,13 +609,23 @@ fn a_seek_interrupts_a_push_on_a_frame_boundary() {
     let (cancel, seek) = (AtomicBool::new(false), AtomicBool::new(true));
     // Half a stereo frame is in: the other half goes in before the push gives way.
     let mut pushed = 3;
-    assert!(matches!(push_all(&mut p, &[0.5; 8], 2, &mut pushed, &cancel, &seek), Push::Interrupted));
+    assert!(matches!(push_all(&mut p, &[0.5; 8], 2, &mut pushed, TOP_UP_LEAST, &cancel, &seek), Push::Interrupted));
     assert_eq!((pushed, c.slots()), (4, 1));
-    assert!(matches!(push_all(&mut p, &[0.5; 8], 2, &mut pushed, &cancel, &seek), Push::Interrupted));
+    assert!(matches!(push_all(&mut p, &[0.5; 8], 2, &mut pushed, TOP_UP_LEAST, &cancel, &seek), Push::Interrupted));
     assert_eq!(pushed, 4, "on a boundary it stops at once");
     seek.store(false, Ordering::Relaxed);
-    assert!(matches!(push_all(&mut p, &[0.5; 8], 2, &mut pushed, &cancel, &seek), Push::Done));
+    assert!(matches!(push_all(&mut p, &[0.5; 8], 2, &mut pushed, TOP_UP_LEAST, &cancel, &seek), Push::Done));
     assert_eq!(pushed, 12);
+}
+
+#[test]
+fn a_full_ring_is_topped_up_in_bursts_that_leave_most_of_it_queued() {
+    let format = StreamFormat { sample_rate: 48_000, channels: 2, bits_per_sample: None };
+    // The app's two seconds, and a test's or a tiny ring's.
+    assert_eq!(top_up(2 * 96_000, format), Duration::from_millis(250));
+    assert_eq!(top_up(96_000, format), Duration::from_millis(125));
+    assert_eq!(top_up(16, format), TOP_UP_LEAST);
+    assert_eq!(top_up(60 * 96_000, format), TOP_UP_MOST);
 }
 
 #[test]
@@ -824,6 +834,7 @@ fn speech_bench(ring: usize) -> Bench {
         format: StreamFormat { sample_rate: 1000, channels: 1, bits_per_sample: Some(16) },
         src_rate: 1000,
         samples,
+        top_up: TOP_UP_LEAST,
         markers,
         segments,
         done: Arc::default(),
