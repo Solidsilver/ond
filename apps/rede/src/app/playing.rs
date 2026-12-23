@@ -4,7 +4,7 @@
 use super::{Action, RedeApp};
 use crate::failure::Failure;
 use crate::listening::{Event, Request};
-use crate::player::{Control, Live, Note};
+use crate::player::{Control, Live, Note, Watch};
 use std::time::{Duration, Instant, SystemTime};
 
 /// How long a resume waits for the server before playing from the local
@@ -273,7 +273,7 @@ impl RedeApp {
         if let Control::Sleep(Some(crate::sleep::Choice::Minutes(minutes))) = control {
             self.prefs.edit(|s| s.playback.sleep_minutes = minutes.clamp(5, 120));
         }
-        self.sleep_wake.store(self.player.sleep.is_some(), std::sync::atomic::Ordering::Relaxed);
+        self.watch_sleep();
         if let Control::Speed(speed) = control {
             let speed = crate::timeline::normalize_speed(speed);
             self.prefs.edit(|s| s.playback.speed = speed);
@@ -282,6 +282,12 @@ impl RedeApp {
         self.playback_notes(notes);
         self.remove_stopped_downloads();
         self.send_activity();
+    }
+
+    /// Tells the reporting clock how closely the sleep timer needs it to look.
+    fn watch_sleep(&self) {
+        let watch = Watch::of(self.player.sleep_remaining(Instant::now()));
+        *self.sleep_wake.lock().unwrap_or_else(|e| e.into_inner()) = watch;
     }
 
     fn playback_notes(&mut self, notes: Vec<Note>) {
@@ -294,7 +300,7 @@ impl RedeApp {
             self.bridge.artwork(source.clone(), book.key.to_string(), cover.clone());
         }
 
-        self.sleep_wake.store(self.player.sleep.is_some(), std::sync::atomic::Ordering::Relaxed);
+        self.watch_sleep();
         for note in notes {
             match note {
                 Note::Report { update, close } => {

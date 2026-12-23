@@ -335,7 +335,7 @@ pub struct RedeApp {
     /// When a resume pull has waited long enough to play from the local
     /// position instead.
     resume_deadline: Option<Instant>,
-    sleep_wake: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    sleep_wake: std::sync::Arc<std::sync::Mutex<crate::player::Watch>>,
     positions: progress::Positions,
     stream_dir: std::path::PathBuf,
     downloads: crate::downloads::State,

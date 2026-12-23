@@ -523,6 +523,28 @@ impl Player {
     }
 }
 
+/// What a sleep timer needs of the clock below.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Watch {
+    /// No timer is set.
+    #[default]
+    Off,
+    Waiting,
+    /// Close enough to its end to fade the volume.
+    Fading,
+}
+impl Watch {
+    /// For a timer with `left` seconds to go. It says fading a little before
+    /// the ten seconds the fade takes, so a slow pulse can't miss its start.
+    pub fn of(left: Option<f64>) -> Self {
+        match left {
+            None => Self::Off,
+            Some(left) if left <= 12.0 => Self::Fading,
+            Some(_) => Self::Waiting,
+        }
+    }
+}
+
 /// The engine event forwarder owns this clock so reporting does not depend
 /// on painted frames. State changes also wake accounting across buffer holds.
 pub struct ReportClock {
@@ -535,10 +557,18 @@ impl ReportClock {
         Self { state: PlayState::Stopped, last: now, pulse: now }
     }
 
-    pub fn poll_for(&mut self, state: PlayState, now: Instant, timer: bool) -> Option<bool> {
+    /// How often to look. Steady playback changes nothing that the engine
+    /// doesn't send an event for, and each look wakes a phone whose screen is
+    /// off; a stall and a fade need a closer eye.
+    pub fn pace(state: PlayState, timer: Watch) -> Duration {
+        let close = matches!(state, PlayState::Loading | PlayState::Buffering) || timer == Watch::Fading;
+        Duration::from_millis(if close { 100 } else { 500 })
+    }
+
+    pub fn poll_for(&mut self, state: PlayState, now: Instant, timer: Watch) -> Option<bool> {
         let report = self.poll(state, now);
         let running = matches!(state, PlayState::Playing | PlayState::Buffering);
-        if report.is_some() || ((running || timer) && now.saturating_duration_since(self.pulse) >= Duration::from_millis(100)) {
+        if report.is_some() || ((running || timer != Watch::Off) && now.saturating_duration_since(self.pulse) >= Self::pace(state, timer)) {
             self.pulse = now;
             Some(report.unwrap_or(false))
         } else {

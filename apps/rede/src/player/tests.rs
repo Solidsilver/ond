@@ -560,7 +560,7 @@ fn a_fade_scales_from_the_listeners_level_and_returns_to_it() {
     for tenth in 0..=3000 {
         let at = now + Duration::from_millis(tenth * 100);
         engine.position.set(20.0 + tenth as f64 / 100.0);
-        if let Some(report) = clock.poll_for(engine.state(), at, player.sleep.is_some()) {
+        if let Some(report) = clock.poll_for(engine.state(), at, Watch::of(player.sleep_remaining(at))) {
             player.tick(&engine, at, report, &mut notes);
         }
         // Five seconds left: half of the fade, on half the level.
@@ -591,7 +591,7 @@ fn a_hidden_timer_fades_for_ten_seconds_and_saves_before_the_half_heard_tail() {
     for tenth in 0..=3000 {
         let at = now + Duration::from_millis(tenth * 100);
         engine.position.set(20.0 + tenth as f64 / 100.0);
-        if let Some(report) = clock.poll_for(engine.state(), at, player.sleep.is_some()) {
+        if let Some(report) = clock.poll_for(engine.state(), at, Watch::of(player.sleep_remaining(at))) {
             player.tick(&engine, at, report, &mut notes);
         }
         if tenth == 2950 {
@@ -665,9 +665,23 @@ fn one_more_chapter_waits_for_the_next_chapters_end_and_restores_a_fading_volume
 fn a_paused_timer_wakes_without_frames_and_goes_idle_after_cancelling() {
     let now = Instant::now();
     let mut clock = ReportClock::new(now);
-    clock.poll_for(PlayState::Paused, now, true);
-    assert_eq!(clock.poll_for(PlayState::Paused, now + Duration::from_millis(100), true), Some(false));
-    assert_eq!(clock.poll_for(PlayState::Paused, now + Duration::from_secs(60), false), None);
+    clock.poll_for(PlayState::Paused, now, Watch::Waiting);
+    assert_eq!(clock.poll_for(PlayState::Paused, now + Duration::from_millis(500), Watch::Waiting), Some(false));
+    assert_eq!(clock.poll_for(PlayState::Paused, now + Duration::from_secs(60), Watch::Off), None);
+}
+
+#[test]
+fn steady_playback_wakes_twice_a_second_and_a_stall_or_a_fade_ten_times() {
+    let pulses = |state, watch| {
+        let now = Instant::now();
+        let mut clock = ReportClock::new(now);
+        clock.poll_for(state, now, watch);
+        (1..=100).filter(|tenth| clock.poll_for(state, now + Duration::from_millis(tenth * 100), watch).is_some()).count()
+    };
+    assert_eq!(pulses(PlayState::Playing, Watch::Off), 20);
+    assert_eq!(pulses(PlayState::Playing, Watch::Waiting), 20);
+    assert_eq!(pulses(PlayState::Playing, Watch::Fading), 100);
+    assert_eq!(pulses(PlayState::Buffering, Watch::Off), 100);
 }
 
 pub fn load_for_metadata(player: &mut Player) {
