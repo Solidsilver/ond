@@ -393,9 +393,11 @@ impl RedeApp {
             Event::Reconciled(reconciled) => self.reconciled(reconciled),
             Event::Bookmarks(result) => match result {
                 Ok(rows) => self.bookmark_event(crate::bridge::BookmarkMsg::Updated(rows)),
-                Err(e) => self.show_failure(e),
+                Err(e) => self.background_failure(e),
             },
-            Event::Error(error) => self.show_failure(error),
+            // What the worker does by itself: pulls, and changes it keeps
+            // until the server has them.
+            Event::Error(error) => self.background_failure(error),
             _ => {}
         }
     }

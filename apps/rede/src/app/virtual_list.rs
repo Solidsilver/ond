@@ -24,7 +24,8 @@ impl<L: Hash + std::fmt::Debug + Copy> VirtualList<L> {
     /// Lays out the rows on screen, `body` drawing them (it's given the range
     /// of rows).
     pub fn show(self, ui: &mut Ui, body: impl FnOnce(&mut Ui, Range<usize>)) {
-        egui::ScrollArea::vertical().id_salt(self.list).auto_shrink(false).show_rows(ui, self.row_h, self.rows, |ui, range| body(ui, range));
+        let out = egui::ScrollArea::vertical().id_salt(self.list).auto_shrink(false).show_rows(ui, self.row_h, self.rows, |ui, range| body(ui, range));
+        shell::kit::note_scroll(ui.ctx(), out.state.clamped_offset().y);
     }
 }
 

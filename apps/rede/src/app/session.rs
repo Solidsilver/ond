@@ -453,11 +453,13 @@ impl RedeApp {
         self.bridge.sync(source, shelf);
     }
 
-    /// The sync's outcome. Only what the user can act on is said; a rate limit
-    /// and a network that went away are waited out quietly.
+    /// The sync's outcome. Only what the user can act on is said: a rate limit
+    /// is waited out quietly, and so is a network that went away until a few
+    /// tries have failed, unless the user asked for this one.
     pub(super) fn sync_done(&mut self, outcome: Outcome) {
         self.sync.running = false;
         self.sync.last = Some(Instant::now());
+        let asked = std::mem::take(&mut self.sync.asked);
         match outcome {
             Outcome::Done(report) => {
                 if self.sync.offline {
@@ -465,6 +467,11 @@ impl RedeApp {
                 }
                 let reconnect_server = self.sync.offline;
                 self.sync.offline = false;
+                self.sync.failed = 0;
+                self.sync.told = false;
+                if self.ui.notice.as_ref().is_some_and(|n| n.connection) {
+                    self.ui.notice = None;
+                }
                 if reconnect_server {
                     if self.server.admin.is_none()
                         && let Some(source) = self.session.source.clone()
@@ -488,6 +495,10 @@ impl RedeApp {
                     });
                 }
                 self.shown = super::PrefsView::read(&self.prefs);
+                if (asked || reconnect_server) && *self.ui.nav.current() == super::Route::Stats {
+                    self.stats.stale();
+                    self.load_stats();
+                }
             }
             Outcome::Busy { retry_after } => {
                 let wait = retry_after.unwrap_or(Duration::from_secs(60)).clamp(Duration::from_secs(5), Duration::from_secs(15 * 60));
@@ -495,11 +506,16 @@ impl RedeApp {
             }
             Outcome::SignedOut => self.signed_out_and_say(SIGNED_OUT),
             Outcome::Failed(f) => {
-                let network = f.is_network();
-                self.show_failure(f);
-                self.sync.offline = network;
-                if network {
-                    self.retry_in(Duration::from_secs(60));
+                if f.is_network() {
+                    self.sync.failed += 1;
+                    self.lost_connection(&f);
+                    self.retry_in(self.sync.reconnect_wait());
+                    if asked || (self.sync.worth_saying() && !self.sync.told) {
+                        self.say_unreachable();
+                    }
+                } else {
+                    self.show_failure(f);
+                    self.sync.offline = false;
                 }
             }
         }
@@ -511,7 +527,7 @@ impl RedeApp {
 
     /// Tries again in `wait`, drawing the window once when the time comes
     /// rather than every frame until then.
-    fn retry_in(&mut self, wait: Duration) {
+    pub(super) fn retry_in(&mut self, wait: Duration) {
         self.sync.retry_at = Some(Instant::now() + wait);
         self.ctx.request_repaint_after(wait);
     }

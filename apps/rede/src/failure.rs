@@ -10,6 +10,10 @@
 
 use std::fmt;
 
+/// What the app says when nothing answers. The request's own words ("error
+/// sending request") are for the log.
+pub const UNREACHABLE: &str = "Couldn't reach the server. Rede will keep trying.";
+
 /// What the app says when the saved login no longer works.
 pub const SIGNED_OUT: &str = "Signed out. Sign in again.";
 

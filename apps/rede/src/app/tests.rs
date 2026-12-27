@@ -299,19 +299,56 @@ fn a_signed_out_server_returns_to_the_sign_in_screen_saying_so() {
     assert!(!app.session.signed_in());
 }
 
+fn unanswered() -> crate::sync::Outcome {
+    crate::sync::Outcome::Failed(crate::failure::Failure::Network("error sending request".into()))
+}
+
 #[test]
-fn a_network_failure_is_shown_and_retried_quietly() {
+fn a_server_out_of_reach_is_mentioned_after_a_few_tries_and_until_one_gets_through() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut app = app(&ctx, dir.path(), BOOKS.len());
+    let mut waits = Vec::new();
+    for _ in 0..2 {
+        app.sync_done(unanswered());
+        assert!(app.sync.offline && app.ui.notice.is_none(), "a phone's network may still be waking up");
+        waits.push(app.sync.retry_at.unwrap());
+    }
+    assert!(waits[0] <= std::time::Instant::now() + std::time::Duration::from_secs(5), "the first tries come soon");
+    app.sync_done(unanswered());
+    assert_eq!(app.ui.notice.as_ref().map(|n| n.text.as_str()), Some(crate::failure::UNREACHABLE), "in plain words");
+    // Dismissed, it stays away for the rest of the outage.
+    app.ui.notice = None;
+    app.sync_done(unanswered());
+    assert!(app.ui.notice.is_none());
+    app.say_unreachable();
+    app.sync_done(crate::sync::Outcome::Done(crate::sync::Report::default()));
+    assert!(!app.sync.offline && app.ui.notice.is_none(), "and goes once the server answers");
+    // Another message isn't the connection's to take away.
+    app.show_error("Couldn't save the book.");
+    app.sync_done(crate::sync::Outcome::Done(crate::sync::Report::default()));
+    assert!(app.ui.notice.is_some());
+}
+
+#[test]
+fn a_sync_the_user_asked_for_says_at_once_that_it_failed() {
     let dir = tempfile::tempdir().unwrap();
     let ctx = egui::Context::default();
     let mut app = app(&ctx, dir.path(), BOOKS.len());
     app.sync.running = true;
-    app.sync_done(crate::sync::Outcome::Failed(crate::failure::Failure::Network("Couldn't reach the server.".into())));
-    assert_eq!(app.ui.notice.as_ref().map(|n| n.text.as_str()), Some("Couldn't reach the server."));
-    assert!(app.sync.retry_at.is_some());
-    // What failed on this computer isn't retried: nothing would change.
-    app.sync.retry_at = None;
+    app.apply(Action::SyncNow);
+    app.sync_done(unanswered());
+    assert_eq!(app.ui.notice.as_ref().map(|n| n.text.as_str()), Some(crate::failure::UNREACHABLE));
+    assert!(!app.sync.asked, "the retries are Rede's own");
+}
+
+#[test]
+fn a_failed_sync_on_this_computer_is_not_retried() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut app = app(&ctx, dir.path(), BOOKS.len());
     app.sync_done(crate::sync::Outcome::Failed(crate::failure::Failure::Local("Couldn't read the shelf: no room".into())));
-    assert!(app.sync.retry_at.is_none());
+    assert!(app.ui.notice.is_some() && app.sync.retry_at.is_none());
 }
 
 #[test]

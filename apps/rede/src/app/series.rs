@@ -171,7 +171,7 @@ impl ViewCtx<'_> {
         }
         let books: Vec<ItemSummary> = ids.iter().map(|&i| self.books.all()[i].clone()).collect();
         let listened: Vec<Listened> = books.iter().map(|b| self.listened(b)).collect();
-        egui::ScrollArea::vertical().id_salt(("series", name)).auto_shrink(false).show(ui, |ui| {
+        let out = egui::ScrollArea::vertical().id_salt(("series", name)).auto_shrink(false).show(ui, |ui| {
             let count = if books.len() == 1 { "1 book".to_owned() } else { format!("{} books", books.len()) };
             self.series_heading(ui, name, Some(count));
             let authors = authors(&books);
@@ -192,6 +192,7 @@ impl ViewCtx<'_> {
                 self.book_row(ui, row, tile, tile, Some(name));
             }
         });
+        shell::kit::note_scroll(ui.ctx(), out.state.clamped_offset().y);
     }
 
     fn series_heading(&self, ui: &mut Ui, name: &str, count: Option<String>) {

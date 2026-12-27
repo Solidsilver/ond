@@ -423,6 +423,12 @@ impl State {
         !self.loading && self.asked.is_none_or(|at| at.elapsed() >= FRESH_FOR)
     }
 
+    /// What's here may have changed: the page asks again whenever it was
+    /// asked last.
+    pub fn stale(&mut self) {
+        self.asked = None;
+    }
+
     pub fn asking(&mut self) {
         self.loading = true;
         self.asked = Some(Instant::now());

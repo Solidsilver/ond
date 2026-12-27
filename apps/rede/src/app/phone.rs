@@ -22,7 +22,8 @@
 //! and back down as it goes, drawn over the page only while it moves;
 //! settled, it's in the page's place, as it always was. A swipe right from
 //! the page's left edge slides it away to go back, as phones do, showing the
-//! page it goes back to underneath (the kit's `back_swipe`). The Player
+//! page it goes back to underneath (the kit's `back_swipe`). A pull down
+//! from a page's top syncs (the kit's `pull_refresh`). The Player
 //! stays open while the window is briefly the desktop's size (a rotation, a
 //! resize); it just isn't drawn until the window is compact again.
 //!
@@ -139,10 +140,18 @@ impl RedeApp {
         // Before the page, so a swipe takes the drag before its list does.
         let parent = !sliding && !covered && !self.ui.panel.sheet && has_parent(&self.ui.nav, self.shown.phone_tabs);
         let swipe = shell::phone::back_swipe(ui.ctx(), ui.available_rect_before_wrap(), parent);
+        // Server keeps itself up to date.
+        let syncs = self.session.source.is_some() && !matches!(self.ui.nav.current(), Route::Server(_));
+        let still = !sliding && !covered && !self.ui.panel.sheet && !swipe.moving();
+        let asked = self.sync.running && self.sync.asked;
+        let pull = shell::phone::pull_refresh(ui.ctx(), ui.available_rect_before_wrap(), syncs && still, asked);
+        if pull.refresh {
+            self.actions.push(Action::SyncNow);
+        }
         let margin = egui::Margin { left: MARGIN_X, right: MARGIN_X, top: 8, bottom: 0 };
         let page = egui::CentralPanel::default().frame(egui::Frame::new()).show(ui, |ui| {
             shell::phone::under_page(ui, swipe, margin, t.bg, |ui| self.parent_page(ui));
-            shell::phone::over_page(ui, swipe, margin, t.bg, |ui| {
+            let within = shell::phone::over_page(ui, swipe, margin, t.bg, |ui| {
                 let within = ui.max_rect();
                 self.notice_bar(ui);
                 self.page(ui);
@@ -150,7 +159,9 @@ impl RedeApp {
                     self.view().sleep_notice(ui, within);
                 }
                 within
-            })
+            });
+            shell::kit::paint_pull(ui, ui.max_rect(), pull);
+            within
         });
         if sliding {
             let (margin, min_h) = column;
@@ -747,6 +758,32 @@ mod tests {
         h.run_steps(12);
         h.event(egui::Event::PointerButton { pos: to, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() });
         h.run_steps(30);
+    }
+
+    #[test]
+    fn a_pull_down_from_a_pages_top_syncs() {
+        let dir = tempfile::tempdir().unwrap();
+        let account = account().id;
+        let client = abs::Client::new("http://127.0.0.1:9", abs::DeviceInfo::new("test", "0")).unwrap();
+        for route in [Route::Home, Route::Library, Route::Stats, Route::Book("book-0".into())] {
+            let mut h = window(dir.path(), PHONE, |app| {
+                app.session.source = Some(std::sync::Arc::new(sources::AbsSource::new(account, client.clone(), vec![])));
+                // Under way already: the pull joins it, and asks no server.
+                app.sync.running = true;
+                app.ui.nav.go(route.clone());
+            });
+            // On a touch screen; with a mouse a drag from a label selects it.
+            let touch = |phase| egui::Event::Touch { device_id: egui::TouchDeviceId(1), id: egui::TouchId(0), phase, pos: pos2(200.0, 300.0), force: None };
+            h.input_mut().events.extend([touch(egui::TouchPhase::Start), touch(egui::TouchPhase::End)]);
+            h.run_steps(2);
+            let from = pos2(180.0, 200.0);
+            swipe(&mut h, from, from + vec2(0.0, 60.0));
+            assert!(!state(&h).sync.asked, "{route:?}: too short");
+            swipe(&mut h, from, from + vec2(0.0, 200.0));
+            assert!(state(&h).sync.asked, "{route:?}");
+            assert_eq!(state(&h).ui.nav.current(), &route, "the pull opened nothing");
+            h.state_mut().take();
+        }
     }
 
     #[test]

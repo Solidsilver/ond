@@ -1226,6 +1226,26 @@ fn phone_scenes(s: &Shooter) {
     viewport.fullscreen = Some(true);
     viewport.maximized = None;
     scene(h, "phone-home", &|| at(Route::Home, true));
+    scene(h, "phone-home-unreachable", &|| {
+        let mut app = at(Route::Home, true);
+        app.say_unreachable();
+        app
+    });
+    // A pull down from the top, held where letting go refreshes.
+    *h.state_mut() = None;
+    *h.state_mut() = Some(at(Route::Home, true));
+    let client = abs::Client::new("http://127.0.0.1:9", abs::DeviceInfo::new("test", "0")).unwrap();
+    h.state_mut().as_mut().unwrap().session.source = Some(std::sync::Arc::new(sources::AbsSource::new(account().id, client, vec![])));
+    h.run_steps(3);
+    let from = egui::pos2(180.0, 200.0);
+    h.event(egui::Event::PointerMoved(from));
+    h.event(egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
+    h.run_steps(1);
+    h.event(egui::Event::PointerMoved(from + egui::vec2(0.0, 100.0)));
+    h.run_steps(2);
+    s.shoot(h, "phone-home-pull");
+    h.event(egui::Event::PointerGone);
+    h.run_steps(30);
     scene(h, "phone-series", &|| at(Route::AllSeries, true));
     scene(h, "phone-series-detail", &|| at(Route::Series("Hainish".into()), false));
     scene(h, "phone-downloads", &|| {
