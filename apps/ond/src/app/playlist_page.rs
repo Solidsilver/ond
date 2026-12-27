@@ -62,7 +62,7 @@ impl ViewCtx<'_> {
             if let Some(y) = super::alpha::take_jump(ui, "playlists") {
                 scroll = scroll.vertical_scroll_offset(y);
             }
-            scroll.show(ui, |ui| {
+            let out = scroll.show(ui, |ui| {
                 ui.set_max_width(rail.width());
                 ui.spacing_mut().item_spacing.y = 0.0;
                 if self.session.caps().playlists {
@@ -84,6 +84,7 @@ impl ViewCtx<'_> {
                 }
                 ui.add_space(12.0);
             });
+            shell::kit::note_scroll(ui.ctx(), out.state.clamped_offset().y);
         });
     }
 

@@ -449,6 +449,52 @@ fn a_swipe_from_the_left_edge_goes_back_but_not_from_a_tab() {
 }
 
 #[test]
+fn a_pull_down_from_any_pages_top_looks_for_a_server_thats_away() {
+    let dir = tempfile::tempdir().unwrap();
+    for route in pages() {
+        let mut h = phone(dir.path(), |app| {
+            app.session.online = false;
+            app.session.unreachable = true;
+            app.ui.nav.go(route.clone());
+        });
+        // Beside the letters down the right, which jump.
+        let from = pos2(120.0, 200.0);
+        let pull = |h: &mut App, by: f32| {
+            press_and_drag(h, from, from + vec2(4.0, by));
+            lift(h, from + vec2(4.0, by));
+        };
+        pull(&mut h, 60.0);
+        assert!(state(&h).ui.toasts.texts().is_empty(), "{route:?}: too short");
+        settle(&mut h);
+        pull(&mut h, 200.0);
+        assert_eq!(state(&h).ui.toasts.texts(), ["Reconnecting…"], "{route:?}");
+        assert_eq!(state(&h).ui.nav.current(), &route, "the pull opened nothing");
+        h.state_mut().take();
+    }
+}
+
+#[test]
+fn a_pull_down_a_scrolled_list_or_working_offline_by_choice_refreshes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = phone(dir.path(), |app| {
+        app.session.online = false;
+        app.session.unreachable = true;
+        app.ui.nav.go(Route::Songs);
+    });
+    let (low, high) = (pos2(120.0, 500.0), pos2(120.0, 200.0));
+    press_and_drag(&mut h, low, high);
+    lift(&mut h, high);
+    settle(&mut h);
+    press_and_drag(&mut h, high, high + vec2(0.0, 200.0));
+    lift(&mut h, high + vec2(0.0, 200.0));
+    assert!(state(&h).ui.toasts.texts().is_empty(), "the list's own drag");
+    let app = h.state_mut().as_mut().unwrap();
+    assert!(app.can_refresh());
+    app.session.work_offline = true;
+    assert!(!app.can_refresh());
+}
+
+#[test]
 fn a_swipe_back_slides_the_page_off_the_one_it_goes_back_to() {
     let dir = tempfile::tempdir().unwrap();
     let mut h = phone(dir.path(), |app| {

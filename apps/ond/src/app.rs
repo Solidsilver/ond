@@ -232,6 +232,9 @@ pub enum Action {
     NeedLyrics(Box<Track>),
     /// Re-read the library from the server (albums, then tracks).
     SyncNow,
+    /// The compact layout's pull down: sync what the page shows, or try a
+    /// server that's away.
+    Refresh,
     /// Load an album's or a playlist's tracks again (a failed load's Retry).
     Reload(ListKey),
     /// Stop the track sync that's running.
@@ -871,6 +874,7 @@ impl OndApp {
                     self.bridge.sync_source(&source);
                 }
             }
+            Action::Refresh => self.refresh(),
             Action::StopSync => self.bridge.cancel_sync(),
             Action::Reload(key) => match key {
                 ListKey::Album(id) => self.bridge.open_album(self.session.source.clone(), id),

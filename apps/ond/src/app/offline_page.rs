@@ -223,7 +223,7 @@ impl ViewCtx<'_> {
         }
 
         super::layout::into_gutter(ui, |ui| {
-            egui::ScrollArea::vertical().id_salt("offline").auto_shrink(false).content_margin(super::layout::gutter(ui)).show(ui, |ui| {
+            let out = egui::ScrollArea::vertical().id_salt("offline").auto_shrink(false).content_margin(super::layout::gutter(ui)).show(ui, |ui| {
                 let in_progress: Vec<&PinSummary> = snap.pins.iter().filter(|p| !p.complete()).collect();
                 if !in_progress.is_empty() {
                     self.in_progress(ui, &snap, &in_progress);
@@ -255,7 +255,8 @@ impl ViewCtx<'_> {
                     }
                 }
                 ui.add_space(24.0);
-            })
+            });
+            shell::kit::note_scroll(ui.ctx(), out.state.clamped_offset().y);
         });
     }
 

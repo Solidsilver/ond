@@ -23,7 +23,7 @@ impl ViewCtx<'_> {
         }
         self.scope_chips(ui);
         let caps = self.session.caps();
-        egui::ScrollArea::vertical().id_salt("library").auto_shrink(false).show(ui, |ui| {
+        let out = egui::ScrollArea::vertical().id_salt("library").auto_shrink(false).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             for (i, (label, route, icon)) in PLACES.into_iter().filter(|(_, r, _)| place_shown(r, caps)).enumerate() {
                 let sub = self.place_count(&route);
@@ -32,6 +32,7 @@ impl ViewCtx<'_> {
                 }
             }
         });
+        shell::kit::note_scroll(ui.ctx(), out.state.clamped_offset().y);
     }
 
     /// What a place holds, under its name: "412 albums". Nothing while the

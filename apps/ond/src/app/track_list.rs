@@ -168,7 +168,7 @@ impl ViewCtx<'_> {
         let h = opts.row_h(ui);
         // Rows sit flush: the scroll area places them by the same height.
         ui.spacing_mut().item_spacing.y = 0.0;
-        scroll.show_rows(ui, h, tracks.len(), |ui, range| {
+        let out = scroll.show_rows(ui, h, tracks.len(), |ui, range| {
             // The scroll bar stays at the window's edge; the rows stop short.
             ui.set_max_width(ui.available_width().min(shell::kit::LIST_W));
             if let Some((i, align)) = bring {
@@ -188,6 +188,7 @@ impl ViewCtx<'_> {
             }
             list.drop_line(ui, drop_at);
         });
+        shell::kit::note_scroll(ui.ctx(), out.state.clamped_offset().y);
     }
 
     /// When `tr` (at `i`) is the track asked to be revealed: selects it and

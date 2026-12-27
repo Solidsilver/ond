@@ -14,7 +14,9 @@
 //!   Player;
 //! - the Player over the page, with the queue and the lyrics as views of it.
 //!   A phone on its side puts the tabs and the strip on one bar, and the
-//!   cover (or the queue, or the lyrics) beside the controls.
+//!   cover (or the queue, or the lyrics) beside the controls;
+//! - a pull down from a page's top, which refreshes it
+//!   ([`refresh`](OndApp::refresh)).
 //!
 //! The Player and Mini window modes resize the window, which a phone can't
 //! do. So while the layout is compact whatever asks for one of them, for the
@@ -306,11 +308,17 @@ impl OndApp {
         let sliding = shown > 0.0 && loaded;
         // Before the page, so a swipe takes the drag before its list does.
         let swipe = shell::phone::back_swipe(&ctx, ui.available_rect_before_wrap(), !sliding && !covered && has_parent(&self.ui.nav));
+        let still = !sliding && !covered && !swipe.moving();
+        let pull = shell::phone::pull_refresh(&ctx, ui.available_rect_before_wrap(), still && self.can_refresh(), self.refreshing());
+        if pull.refresh {
+            self.actions.push(Action::Refresh);
+        }
         let page_margin = egui::Margin { left: MARGIN_X, right: MARGIN_X, top: PAGE_TOP, bottom: 0 };
         let page = theme::with_tints(&ctx, self.ui.page_tints, || {
             egui::CentralPanel::default().frame(egui::Frame::new()).show(ui, |ui| {
                 shell::phone::under_page(ui, swipe, page_margin, t.bg, |ui| self.parent_view(ui));
                 shell::phone::over_page(ui, swipe, page_margin, t.bg, |ui| self.main_view(ui));
+                shell::kit::paint_pull(ui, ui.max_rect(), pull);
             })
         });
         self.ui.phone.toasts = Some(page.response.rect);

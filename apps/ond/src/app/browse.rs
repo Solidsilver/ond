@@ -245,7 +245,7 @@ impl OndApp {
         }
         let heights: Vec<f32> = lines.iter().map(|l| if matches!(l, ArtistLine::Albums(_)) { row_h } else { CREDITED_HEAD_H }).collect();
         super::layout::into_gutter(ui, |ui| {
-            egui::ScrollArea::vertical().id_salt(("artist", name)).auto_shrink(false).content_margin(super::layout::gutter(ui)).show_viewport(
+            let out = egui::ScrollArea::vertical().id_salt(("artist", name)).auto_shrink(false).content_margin(super::layout::gutter(ui)).show_viewport(
                 ui,
                 |ui, viewport| {
                     ui.spacing_mut().item_spacing.y = 0.0;
@@ -270,7 +270,8 @@ impl OndApp {
                         });
                     });
                 },
-            )
+            );
+            shell::kit::note_scroll(ui.ctx(), out.state.clamped_offset().y);
         });
     }
 

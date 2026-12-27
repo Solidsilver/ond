@@ -274,7 +274,7 @@ impl ViewCtx<'_> {
         let analysing = analysis.runner.pending(self.session.account(), tracks.iter().map(|t| t.id.as_str()));
         let page = AlbumHeader { album, tracks, facts: &facts, analysing };
         super::layout::into_gutter(ui, |ui| {
-            egui::ScrollArea::vertical().id_salt(("album", id)).auto_shrink(false).content_margin(super::layout::gutter(ui)).show(ui, |ui| {
+            let out = egui::ScrollArea::vertical().id_salt(("album", id)).auto_shrink(false).content_margin(super::layout::gutter(ui)).show(ui, |ui| {
                 // Header, track list and Album details share one column width
                 // so the right edge aligns across the whole page on wide windows.
                 let col_w = ui.available_width().min(shell::kit::LIST_W);
@@ -292,7 +292,8 @@ impl ViewCtx<'_> {
                     self.album_details(ui, tracks, &facts, analysing > 0);
                     ui.add_space(24.0);
                 });
-            })
+            });
+            shell::kit::note_scroll(ui.ctx(), out.state.clamped_offset().y);
         });
     }
 

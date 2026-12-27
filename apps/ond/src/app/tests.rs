@@ -1765,6 +1765,21 @@ fn a_rescan_finds_a_song_added_to_the_folder() {
 }
 
 #[test]
+fn a_refresh_syncs_the_sources_on_show() {
+    let dir = tempfile::tempdir().unwrap();
+    let music = music_folder(dir.path());
+    let ctx = egui::Context::default();
+    let mut app = first_run(&ctx, dir.path(), music);
+    add_folder_from_the_sheet(&mut app);
+    until(&mut app, |a| a.data.tracks.all.len() == 3 && !a.refreshing());
+    assert!(app.can_refresh());
+    app.apply(Action::Refresh);
+    assert!(app.refreshing(), "the disc turns while it syncs");
+    until(&mut app, |a| !a.refreshing());
+    assert!(app.ui.toasts.texts().is_empty());
+}
+
+#[test]
 fn a_watched_folder_adds_and_removes_a_copied_song_without_rescan() {
     let dir = tempfile::tempdir().unwrap();
     let music = music_folder(dir.path());

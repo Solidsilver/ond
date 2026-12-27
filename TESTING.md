@@ -30,6 +30,7 @@ Frame times on a big library and the search index's keystroke latency:
 - [ ] On a Linux phone, start a long song or book that isn't downloaded, turn Wi-Fi off for 20 seconds while it's still loading, and turn it on again: the download finishes, with no error message.
 - [ ] On a Linux phone, leave Rede open and paused, let the phone sleep for some minutes, and wake it: no connection error shows while Wi-Fi comes back, and the books aren't faded a few seconds later. With the server really out of reach, "Couldn't reach the server" shows after about 15 seconds and goes by itself once the server is back.
 - [ ] On a Linux phone, pull down from the top of Home, Library, Downloads, Stats and a book in Rede: a disc follows the finger, its ring closes, and letting go syncs. Scrolled down, the same drag only scrolls.
+- [ ] The same in Ond on Home, Library, Favorites, Playlists, an album and a playlist: songs added on the server show up. With the server out of reach the pull says "Reconnecting…", and Ond is online again soon after the server is.
 - [ ] On a Linux phone with the screen off and music playing, `grep voluntary /proc/$(pidof Ond)/task/*/status` twice, ten seconds apart: `audio-engine` and `audio-decode` each woke under 15 times a second.
 - [ ] On a Linux phone, connect Bluetooth earbuds mid-track: playback moves to them and carries on from where it was, then plays half an hour with the screen off without gaps (the log has no new underruns). Pause answers within about a third of a second. At the end of the queue the last track's tail plays out.
 

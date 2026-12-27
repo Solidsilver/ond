@@ -50,6 +50,7 @@ impl<'a, L: Hash + std::fmt::Debug + Copy> VirtualList<'a, L> {
                 top = range.start * self.per_row;
                 body(ui, range);
             });
+            shell::kit::note_scroll(ui.ctx(), out.state.clamped_offset().y);
             if let Some(marks) = self.marks {
                 let per_row = self.per_row;
                 alpha::rail(ui, self.list, area, &out, marks, top, |i| i / per_row, self.row_h + row_spacing);
