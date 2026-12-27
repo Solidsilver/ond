@@ -1,6 +1,7 @@
 //! What a finger does that a pointer doesn't: [`back_swipe`], a drag in
 //! from the left edge that slides the page away to go back, as phones have
-//! it; and what carrying a row along a list takes: where the [`finger`]
+//! it; [`pull_refresh`], a pull down from the top of a page that asks for
+//! what's new; and what carrying a row along a list takes: where the [`finger`]
 //! holding it is, or that it's lost, and how fast the list scrolls under it
 //! near an edge ([`edge_scroll`]).
 //!
@@ -16,6 +17,11 @@
 //! app goes back; short of it, it slides home. A drag that goes up or down
 //! first is the list's. Only that last slide animates, and it stops on its
 //! own.
+//!
+//! A pull is read the same way, and starts only while the page is at its top
+//! (the page says so with [`note_scroll`]). The page stays put: a disc comes
+//! down over it, its arc closing as the finger goes, and letting go once it's
+//! closed refreshes. The disc then turns until the work is done.
 
 use egui::{Context, Id, Pos2, Rect, Vec2, vec2};
 
@@ -178,6 +184,170 @@ pub fn paint_swipe_shade(painter: &egui::Painter, zone: Rect, offset: f32, dark:
     let page = zone.translate(vec2(offset, 0.0));
     let shadow = egui::Shadow { offset: [0, 0], blur: 18, spread: 0, color: egui::Color32::from_black_alpha(if dark { 120 } else { 48 }) };
     painter.add(shadow.as_shape(page, 0));
+}
+
+/// How far down the disc comes before letting go refreshes, and where it waits
+/// while the work runs.
+const PULL_COMMIT: f32 = 60.0;
+/// The furthest it comes, and how much of the finger's travel it follows.
+const PULL_MAX: f32 = 84.0;
+const PULL_FOLLOW: f32 = 0.5;
+const PULL_DISC: f32 = 36.0;
+/// The disc turns at least this long, so a quick answer is seen to have
+/// happened, and at most this long, so one that never comes doesn't keep the
+/// window drawing.
+const PULL_SPIN_S: std::ops::Range<f64> = 0.5..20.0;
+const PULL_FRAME: std::time::Duration = std::time::Duration::from_millis(33);
+
+/// Where a pull to refresh is, this pass.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Pull {
+    /// How far down the disc is: 0 when there's none.
+    pub offset: f32,
+    /// The disc is turning: the refresh is running.
+    pub spinning: bool,
+    /// True on the one pass the finger let go far enough down: refresh.
+    pub refresh: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum PullPhase {
+    Pressed { start: Pos2 },
+    Refused,
+    Held { start_y: f32, offset: f32 },
+    Spinning { from: f32, start: f64 },
+    Settling { from: f32, start: f64 },
+}
+
+fn scroll_id() -> Id {
+    Id::unique("kit-page-scroll")
+}
+
+/// Says how far the page's list is scrolled, for [`pull_refresh`]. A page that
+/// says nothing doesn't scroll, so it's always at its top.
+pub fn note_scroll(ctx: &Context, offset: f32) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(scroll_id(), (pass + 1, offset)));
+}
+
+/// A pull down from anywhere in `zone` while the page in it is at its top,
+/// its progress kept under `id`. `busy` says the refresh it asked for is
+/// still running. Call it every pass, before the page, and [`paint_pull`]
+/// after; `enabled` false starts none and drops one under way.
+pub fn pull_refresh(ctx: &Context, id: Id, zone: Rect, enabled: bool, busy: bool) -> Pull {
+    use egui::{Event, PointerButton::Primary, TouchPhase};
+    let pass = ctx.cumulative_pass_nr();
+    let at_top = ctx.data(|d| d.get_temp::<(u64, f32)>(scroll_id())).is_none_or(|(next, offset)| next != pass || offset <= 0.5);
+    let last = ctx.data(|d| d.get_temp::<(u64, PullPhase)>(id)).filter(|(next, _)| *next == pass).map(|(_, phase)| phase);
+    let mut phase = last.filter(|_| enabled);
+    let control = ctx.dragged_id().filter(|d| *d != id).and_then(|d| ctx.read_response(d)).is_some_and(|r| r.sense.senses_click());
+    let mut out = Pull::default();
+    let now = ctx.input(|i| {
+        for event in &i.events {
+            phase = match (event, phase) {
+                (Event::PointerButton { button: Primary, pressed: true, pos, .. }, None | Some(PullPhase::Refused)) => {
+                    (enabled && at_top && zone.contains(*pos)).then_some(PullPhase::Pressed { start: *pos })
+                }
+                (Event::PointerMoved(at), Some(PullPhase::Pressed { start })) => {
+                    let d = *at - start;
+                    if d.length() < DECIDE {
+                        phase
+                    } else if d.y > 0.0 && d.y >= SIDEWAYS * d.x.abs() && !control {
+                        Some(PullPhase::Held { start_y: start.y, offset: pulled(d.y) })
+                    } else {
+                        Some(PullPhase::Refused)
+                    }
+                }
+                (Event::PointerMoved(at), Some(PullPhase::Held { start_y, .. })) => Some(PullPhase::Held { start_y, offset: pulled(at.y - start_y) }),
+                (Event::PointerButton { button: Primary, pressed: false, .. }, Some(PullPhase::Held { offset, .. })) => {
+                    if offset >= PULL_COMMIT {
+                        out.refresh = true;
+                        Some(PullPhase::Spinning { from: offset, start: i.time })
+                    } else {
+                        Some(PullPhase::Settling { from: offset, start: i.time })
+                    }
+                }
+                (Event::PointerButton { button: Primary, pressed: false, .. }, Some(PullPhase::Pressed { .. } | PullPhase::Refused)) => None,
+                (Event::PointerGone | Event::Touch { phase: TouchPhase::Cancel, .. } | Event::WindowFocused(false), Some(phase)) => match phase {
+                    PullPhase::Held { offset, .. } => Some(PullPhase::Settling { from: offset, start: i.time }),
+                    PullPhase::Pressed { .. } | PullPhase::Refused => None,
+                    phase => Some(phase),
+                },
+                _ => phase,
+            };
+        }
+        i.time
+    });
+    if let Some(PullPhase::Spinning { from, start }) = phase {
+        let turned = now - start;
+        if turned < PULL_SPIN_S.start || (busy && turned < PULL_SPIN_S.end) {
+            let p = (turned / SETTLE_S).clamp(0.0, 1.0) as f32;
+            out.offset = egui::lerp(from..=PULL_COMMIT, egui::emath::easing::cubic_out(p));
+            out.spinning = true;
+            ctx.request_repaint_after(PULL_FRAME);
+        } else {
+            phase = Some(PullPhase::Settling { from: PULL_COMMIT, start: now });
+        }
+    }
+    match phase {
+        Some(PullPhase::Held { offset, .. }) => {
+            // As a back swipe does: the list under it doesn't scroll or fling.
+            ctx.set_dragged_id(id);
+            out.offset = offset;
+        }
+        Some(PullPhase::Settling { from, start }) => {
+            let p = ((now - start) / SETTLE_S).clamp(0.0, 1.0) as f32;
+            if p < 1.0 {
+                out.offset = egui::lerp(from..=0.0, egui::emath::easing::cubic_out(p));
+                ctx.request_repaint();
+            } else {
+                phase = None;
+            }
+        }
+        _ => {}
+    }
+    ctx.data_mut(|d| match phase {
+        Some(phase) => {
+            d.insert_temp(id, (pass + 1, phase));
+        }
+        None => {
+            d.remove::<(u64, PullPhase)>(id);
+        }
+    });
+    out
+}
+
+/// Where the disc is once the finger has gone `travel` down.
+fn pulled(travel: f32) -> f32 {
+    (travel * PULL_FOLLOW).clamp(0.0, PULL_MAX)
+}
+
+/// The disc a pull brings down over the page in `zone`. Call it after the
+/// page is drawn.
+pub fn paint_pull(ui: &egui::Ui, zone: Rect, pull: Pull) {
+    if pull.offset <= 0.0 {
+        return;
+    }
+    let t = crate::theme::Tokens::of(ui);
+    let painter = ui.painter().with_clip_rect(zone.intersect(ui.clip_rect()));
+    let r = PULL_DISC / 2.0;
+    let disc = Rect::from_center_size(egui::pos2(zone.center().x, zone.top() + pull.offset - r), Vec2::splat(PULL_DISC));
+    let shadow = egui::Shadow { offset: [0, 2], blur: 10, spread: 0, color: egui::Color32::from_black_alpha(60) };
+    painter.add(shadow.as_shape(disc, r as u8));
+    painter.circle(disc.center(), r, t.panel, egui::Stroke::new(1.0, t.hairline));
+    if pull.spinning {
+        crate::icons::paint(&painter, Rect::from_center_size(disc.center(), Vec2::splat(18.0)), crate::icons::Icon::Spinner, t.accent);
+        return;
+    }
+    let done = (pull.offset / PULL_COMMIT).min(1.0);
+    let color = if done >= 1.0 { t.accent } else { t.muted };
+    let points = (0..=32)
+        .map(|k| {
+            let a = std::f32::consts::TAU * (done * k as f32 / 32.0 - 0.25);
+            disc.center() + 7.0 * Vec2::angled(a)
+        })
+        .collect();
+    painter.add(egui::Shape::line(points, egui::Stroke::new(2.0, color)));
 }
 
 /// A primary-button drag that doesn't take the press from a widget.
@@ -424,6 +594,106 @@ mod tests {
         let edge = pos2(4.0, 300.0);
         swipe(&mut h, edge, &[edge + vec2(3.0, 14.0), edge + vec2(W / 2.0, 20.0)], 10);
         assert_eq!(h.state().0, 0, "down first");
+    }
+
+    /// What [`pull_harness`] keeps: the refreshes asked for, whether one is
+    /// running, and the last pass's pull.
+    #[derive(Default)]
+    struct Pulls {
+        asked: u32,
+        busy: bool,
+        last: Pull,
+    }
+
+    fn pull_harness() -> egui_kittest::Harness<'static, Pulls> {
+        let mut h = egui_kittest::Harness::builder().with_size(vec2(W, 640.0)).with_step_dt(1.0 / 60.0).build_ui_state(
+            |ui, state: &mut Pulls| {
+                if ui.ctx().cumulative_frame_nr() == 0 {
+                    crate::theme::install(ui.ctx(), crate::theme::ThemePref::Light);
+                    ui.ctx().request_repaint();
+                    return;
+                }
+                let zone = ui.ctx().content_rect();
+                state.last = pull_refresh(ui.ctx(), Id::unique("pull"), zone, true, state.busy);
+                state.asked += u32::from(state.last.refresh);
+                let out = egui::ScrollArea::vertical().id_salt("list").auto_shrink(false).show(ui, |ui| {
+                    for i in 0..200 {
+                        ui.add(egui::Label::new(format!("Row {i}")).selectable(false));
+                    }
+                });
+                note_scroll(ui.ctx(), out.state.clamped_offset().y);
+                paint_pull(ui, zone, state.last);
+            },
+            Pulls::default(),
+        );
+        h.run_steps(2);
+        h
+    }
+
+    fn pull(h: &mut egui_kittest::Harness<'static, Pulls>, from: Pos2, to: Pos2) {
+        h.event(egui::Event::PointerMoved(from));
+        h.event(button(from, true));
+        h.step();
+        for at in line(from, to, 6) {
+            h.event(egui::Event::PointerMoved(at));
+            h.step();
+        }
+        h.event(button(to, false));
+        h.step();
+    }
+
+    #[test]
+    fn a_long_pull_from_the_top_refreshes_once_and_turns_until_the_work_is_done() {
+        let mut h = pull_harness();
+        h.state_mut().busy = true;
+        pull(&mut h, pos2(180.0, 100.0), pos2(190.0, 260.0));
+        assert_eq!(h.state().asked, 1);
+        h.run_steps(120);
+        assert!(h.state().last.spinning, "still running");
+        assert_eq!((h.state().asked, h.state().last.offset), (1, PULL_COMMIT));
+        h.state_mut().busy = false;
+        h.run_steps(30);
+        assert_eq!(h.state().last, Pull::default());
+        assert!(!h.ctx.has_requested_repaint(), "settled");
+    }
+
+    #[test]
+    fn a_refresh_that_never_ends_stops_drawing() {
+        let mut h = pull_harness();
+        h.state_mut().busy = true;
+        pull(&mut h, pos2(180.0, 100.0), pos2(180.0, 260.0));
+        h.run_steps((PULL_SPIN_S.end * 60.0) as usize + 30);
+        assert_eq!(h.state().last, Pull::default());
+        assert!(!h.ctx.has_requested_repaint());
+    }
+
+    #[test]
+    fn a_short_pull_a_sideways_one_and_a_cancelled_one_refresh_nothing() {
+        let mut h = pull_harness();
+        let from = pos2(180.0, 100.0);
+        pull(&mut h, from, from + vec2(0.0, 60.0));
+        assert!(h.state().last.offset > 0.0, "sliding back up");
+        h.run_steps(30);
+        assert_eq!(h.state().last, Pull::default());
+        pull(&mut h, from, from + vec2(150.0, 100.0));
+        h.run_steps(30);
+        h.input_mut().events.extend([button(from, true), egui::Event::PointerMoved(from + vec2(0.0, 200.0)), egui::Event::PointerGone]);
+        h.run_steps(30);
+        assert_eq!((h.state().asked, h.state().last), (0, Pull::default()));
+    }
+
+    #[test]
+    fn a_pull_in_a_list_scrolled_down_is_the_lists() {
+        let mut h = pull_harness();
+        let touch = |phase| egui::Event::Touch { device_id: egui::TouchDeviceId(1), id: egui::TouchId(0), phase, pos: pos2(200.0, 600.0), force: None };
+        h.input_mut().events.extend([touch(egui::TouchPhase::Start), touch(egui::TouchPhase::End)]);
+        h.run_steps(2);
+        let top = h.get_by_label("Row 0").rect().top();
+        pull(&mut h, pos2(180.0, 500.0), pos2(180.0, 200.0));
+        h.run_steps(120);
+        assert!(h.query_by_label("Row 0").is_none_or(|row| row.rect().top() < top - 100.0), "scrolled down");
+        pull(&mut h, pos2(180.0, 100.0), pos2(180.0, 300.0));
+        assert_eq!((h.state().asked, h.state().last), (0, Pull::default()));
     }
 
     #[test]

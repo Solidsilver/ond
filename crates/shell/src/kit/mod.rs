@@ -43,7 +43,9 @@
 //! - [`gestures`]: [`back_swipe`], a swipe in from the left edge that
 //!   slides the page away to go back ([`BACK_EDGE`] and [`BACK_COMMIT`] are
 //!   where it starts and how far it goes; [`under_rect`] and
-//!   [`paint_swipe_shade`] draw the page it uncovers); and for a
+//!   [`paint_swipe_shade`] draw the page it uncovers); [`pull_refresh`], a
+//!   pull down from a page's top to refresh it ([`note_scroll`] tells it
+//!   where the page is, [`paint_pull`] draws it); and for a
 //!   row carried along a list, the [`finger`] holding it and how fast the
 //!   list scrolls under it ([`edge_scroll`]).
 //! - [`logos`]: [`server_logo`], the bundled logo of the server a source

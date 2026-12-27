@@ -464,6 +464,14 @@ pub fn back_swipe(ctx: &Context, page: Rect, parent: bool) -> kit::BackSwipe {
     kit::back_swipe(ctx, Id::unique("phone-swipe-back"), page, parent)
 }
 
+/// A pull down from the page's top refreshes it, while no menu is open over
+/// it. `busy` while what it asked for runs. Call it before drawing the page in
+/// `page` (see [`kit::pull_refresh`]), and [`kit::paint_pull`] after.
+pub fn pull_refresh(ctx: &Context, page: Rect, enabled: bool, busy: bool) -> kit::Pull {
+    let enabled = enabled && !egui::Popup::is_any_open(ctx);
+    kit::pull_refresh(ctx, Id::unique("phone-pull-refresh"), page, enabled, busy)
+}
+
 /// The id both [`under_page`] and [`over_page`] draw in: a page drawn under
 /// a swipe has the same ids it had over it, so it shows scrolled where it
 /// was left, and a page keeps its scroll as it starts to slide.
