@@ -18,6 +18,7 @@ pub mod icons;
 pub mod inhibit;
 pub mod keys;
 pub mod kit;
+pub mod launch;
 pub mod now_playing;
 pub mod over_art;
 pub mod phone;

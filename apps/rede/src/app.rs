@@ -1115,7 +1115,8 @@ impl RedeApp {
 }
 
 impl eframe::App for RedeApp {
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        shell::launch::finish(frame);
         RedeApp::logic(self, ctx);
     }
 

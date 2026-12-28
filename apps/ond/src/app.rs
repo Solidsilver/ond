@@ -1257,7 +1257,8 @@ impl eframe::App for OndApp {
         }
     }
 
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        shell::launch::finish(frame);
         while let Ok(msg) = self.inbox.try_recv() {
             self.handle(msg);
         }

@@ -48,6 +48,11 @@ mod window;
 use shell::{chrome, csd, icons, theme};
 
 fn main() -> eframe::Result {
+    // SAFETY: nothing has started a thread yet.
+    let token = unsafe { shell::launch::take_token() };
+    if let Some(token) = token {
+        shell::launch::note(token);
+    }
     shell::updates::install::wait_for_predecessor().map_err(|error| eframe::Error::AppCreation(Box::new(error)))?;
     init_logging();
 

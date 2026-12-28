@@ -39,6 +39,8 @@ pub(crate) const MIN_SIZE: [f32; 2] = shell::phone::DESKTOP_MIN;
 pub(crate) const COMPACT_MIN: [f32; 2] = [360.0, 294.0];
 
 fn main() -> eframe::Result {
+    // SAFETY: nothing has started a thread yet.
+    let token = unsafe { shell::launch::take_token() };
     shell::updates::install::wait_for_predecessor().map_err(|error| eframe::Error::AppCreation(Box::new(error)))?;
     init_logging();
     #[cfg(target_os = "macos")]
@@ -46,10 +48,13 @@ fn main() -> eframe::Result {
     // A `rede://` link for a Rede already running goes to it, and this launch
     // ends before it opens a window, the keyring or a database.
     #[cfg(target_os = "linux")]
-    match openid::linux::start() {
+    match openid::linux::start(token.as_deref()) {
         openid::linux::Start::Forwarded => return Ok(()),
         openid::linux::Start::Lost => std::process::exit(1),
         openid::linux::Start::Run => {}
+    }
+    if let Some(token) = token {
+        shell::launch::note(token);
     }
     let (plan, zoom) = window();
     let options = eframe::NativeOptions {
