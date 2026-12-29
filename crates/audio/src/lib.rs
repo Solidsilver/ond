@@ -1016,7 +1016,7 @@ impl Engine {
 
     fn stop(&mut self) {
         self.recovery = None;
-        self.halt(false);
+        self.halt(false, Duration::ZERO);
     }
 
     /// Suspends the stream once the track has been paused with it open for
@@ -1085,9 +1085,8 @@ impl Engine {
         resume.announced &= announced;
         let wait = if out_of_reach { None } else { REOPEN_WAITS.get(tries) };
         let total = self.status.total_frames.load(Ordering::Relaxed);
-        self.halt(wait.is_some());
+        self.halt(wait.is_some(), resume.at);
         self.status.total_frames.store(total, Ordering::Relaxed);
-        self.show_waiting_at(resume.at);
         let opened = Instant::now();
         let Some(wait) = wait else {
             let kind = if out_of_reach { ErrorKind::OutputOutOfReach } else { ErrorKind::Output };
@@ -1113,7 +1112,9 @@ impl Engine {
     /// same device follows at once, so the backend may keep exclusive access
     /// (see [`OutputBackend::close_for_reopen`]). If that session never opens a
     /// stream, it ends in a plain [`stop`](Self::stop), which lets go.
-    fn halt(&mut self, reopen: bool) {
+    /// The position shown is `at` from here until the next stream's: it's
+    /// never zero in between, or an app saving it then would lose the place.
+    fn halt(&mut self, reopen: bool, at: Duration) {
         self.held_seek = None;
         self.opening = None;
         // From here on the old decode thread leaves `Status` alone (it may
@@ -1134,8 +1135,7 @@ impl Engine {
         self.out_seq = 0;
         self.status.set_state(PlayState::Stopped);
         self.status.track_seq.store(0, Ordering::Relaxed);
-        self.status.frames_played.store(0, Ordering::Relaxed);
-        self.status.source_position_bits.store(0, Ordering::Relaxed);
+        self.show_waiting_at(at);
         self.status.total_frames.store(0, Ordering::Relaxed);
         self.status.fetched_bytes.store(0, Ordering::Relaxed);
         self.status.total_bytes.store(0, Ordering::Relaxed);
@@ -1304,7 +1304,7 @@ impl Engine {
     /// Restarts at a position from [`take_position`](Self::take_position), keeping pause.
     /// The device stays claimed for the reopen.
     fn resume(&mut self, Resume { src, at, paused, announced }: Resume) {
-        self.halt(true);
+        self.halt(true, at);
         self.begin(src, Some(at));
         self.restarting = announced;
         if paused {

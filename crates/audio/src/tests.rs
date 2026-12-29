@@ -714,9 +714,18 @@ fn a_stream_that_dies_is_replaced_and_the_track_carries_on() {
     refuse.store(2, Ordering::Relaxed);
     lost.store(true, Ordering::Relaxed);
     wait_until("the loss to be noticed", || engine.status.state() == PlayState::Loading);
-    assert!(engine.status.source_position_secs() >= 1.0, "the position stays while it waits");
-    let seen = events_until(&engine, |e| matches!(e, Event::TrackStarted { .. }));
-    assert!(matches!(seen.last(), Some(Event::TrackStarted { restart: true, .. })), "the same play, not a new one");
+    // Through every try too: a position saved meanwhile is where playback was.
+    let mut seen = Vec::new();
+    let deadline = Deadline::new();
+    while !seen.iter().any(|e| matches!(e, Event::TrackStarted { .. })) {
+        let at = engine.status.source_position_secs();
+        assert!(at >= 1.0, "the position stays while it waits, not {at}");
+        assert!(!deadline.passed(), "no new stream; saw {seen:?}");
+        seen.extend(engine.events.try_iter());
+        thread::yield_now();
+    }
+    let started = seen.iter().find(|e| matches!(e, Event::TrackStarted { .. }));
+    assert!(matches!(started, Some(Event::TrackStarted { restart: true, .. })), "the same play, not a new one");
     assert!(!seen.iter().any(|e| matches!(e, Event::Error { .. } | Event::Ended { .. })), "{seen:?}");
     assert_eq!(opens.load(Ordering::Relaxed), 2);
     let at = engine.status.source_position_secs();
