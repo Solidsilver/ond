@@ -5,12 +5,14 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
 import unittest
+from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -169,6 +171,22 @@ class ReleaseTests(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/release.yml").read_text()
         self.assertIn("prerelease: ${{ needs.tag.outputs.prerelease == 'true' }}", workflow)
         self.assertIn("make_latest: ${{ needs.tag.outputs.app == 'ond' && needs.tag.outputs.prerelease == 'false' }}", workflow)
+
+    def test_a_release_waits_for_the_flatpak(self):
+        workflow = (ROOT / ".github/workflows/release.yml").read_text()
+        self.assertIn('run: scripts/bundle-flatpak.sh "$APP"', workflow)
+        self.assertIn("needs: [tag, macos, linux, flatpak, windows]", workflow)
+        self.assertIn("needs.flatpak.result == 'success'", workflow)
+
+    def test_the_metainfo_and_notes_are_for_the_version_being_released(self):
+        # Software centres show the metainfo's newest release as the app's version.
+        ond, rede = (re.search(r'^version = "(.+)"$', (ROOT / file).read_text(), re.M)[1] for file in ["Cargo.toml", "apps/rede/Cargo.toml"])
+        for app, version, folder in [("ond", ond, "packaging/linux"), ("rede", rede, "packaging/rede/linux")]:
+            with self.subTest(app=app):
+                newest = ElementTree.parse(ROOT / folder / f"dev.solidsilver.{app}.metainfo.xml").find("releases/release")
+                self.assertEqual(newest.get("version"), version)
+                self.assertEqual(newest.get("type") == "development", "-" in version)
+                self.assertTrue((ROOT / f".github/release-notes/{app}/v{version}.md").is_file())
 
     def test_manual_builds_select_either_app_without_a_tag(self):
         for app in ["ond", "rede"]:

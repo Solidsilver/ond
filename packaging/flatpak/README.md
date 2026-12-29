@@ -1,7 +1,9 @@
 # Ond and Rede as Flatpaks (aarch64, for Phosh)
 
-Local, unsigned Flatpak bundles of Ond and Rede, built from the working tree as
-it stands. They target the Freedesktop 25.08 runtime, which Phosh distributions
+Flatpak bundles of Ond and Rede. The Release workflow builds one for each
+release on an ARM runner and attaches it; the same script makes one here from
+the working tree as it stands. A bundle has no repository behind it, so
+`flatpak update` finds nothing: a newer one is installed over it by hand. They target the Freedesktop 25.08 runtime, which Phosh distributions
 (postmarketOS, Mobian, PureOS) can install from Flathub.
 
 ## Build
