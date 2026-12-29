@@ -43,6 +43,8 @@ const ANSWER: Duration = Duration::from_secs(5);
 /// Changes come in bunches (a stream moves, the old output goes idle): wait
 /// this long for the rest before asking how things are.
 const BUNCH: Duration = Duration::from_millis(60);
+/// The cookie's only length: the server hangs up on any other.
+const COOKIE: usize = 256;
 /// No honest message is larger.
 const MAX_MESSAGE: u32 = 4 * 1024 * 1024;
 
@@ -204,7 +206,7 @@ impl Server {
         socket.set_write_timeout(Some(ANSWER))?;
         let mut server = Self { socket: BufReader::new(socket), version: MAX_VERSION, tag: 0, changed: false };
         // The server knows a local client by its user; the cookie is for the rest.
-        let cookie = cookie().unwrap_or_default();
+        let cookie = cookie(cookie_path().as_deref());
         let auth: AuthReply = server.ask(&Command::Auth(AuthParams { version: MAX_VERSION, supports_shm: false, supports_memfd: false, cookie }))?;
         server.version = auth.version.min(MAX_VERSION);
         let mut props = Props::new();
@@ -426,12 +428,19 @@ fn local_socket(server: &str) -> Option<PathBuf> {
     path.starts_with('/').then(|| path.into())
 }
 
-fn cookie() -> Option<Vec<u8>> {
-    let path = std::env::var_os("PULSE_COOKIE").map(PathBuf::from).or_else(|| {
+/// Where libpulse keeps the secret it shows the server.
+fn cookie_path() -> Option<PathBuf> {
+    std::env::var_os("PULSE_COOKIE").map(PathBuf::from).or_else(|| {
         let home = PathBuf::from(std::env::var_os("HOME")?);
         [home.join(".config/pulse/cookie"), home.join(".pulse-cookie")].into_iter().find(|p| p.exists())
-    })?;
-    std::fs::read(path).ok()
+    })
+}
+
+/// The cookie at `path`, or zeros, as libpulse sends when there's none to
+/// read: a Flatpak can't see it. Zeros are only wrong, and a local client
+/// doesn't need it right; an empty cookie is a protocol error.
+fn cookie(path: Option<&Path>) -> Vec<u8> {
+    path.and_then(|p| std::fs::read(p).ok()).filter(|c| c.len() == COOKIE).unwrap_or_else(|| vec![0; COOKIE])
 }
 
 #[cfg(test)]

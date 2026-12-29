@@ -71,6 +71,8 @@ fn serve(client: UnixStream, house: &Mutex<House>, looks: &AtomicUsize) {
         let out = client.get_mut();
         let house = house.lock().unwrap();
         match command {
+            // As the real one does: another length is a protocol error.
+            Command::Auth(auth) if auth.cookie.len() != COOKIE => return drop(out.shutdown(std::net::Shutdown::Both)),
             Command::Auth(_) => write_reply_message(out, tag, &AuthReply { version: v, use_memfd: false, use_shm: false }, v),
             Command::SetClientName(_) => write_reply_message(out, tag, &SetClientNameReply { client_id: 1 }, v),
             Command::Subscribe(_) => write_ack_message(out, tag),
@@ -214,6 +216,18 @@ fn nothing_is_asked_while_nothing_changes() {
     wait_until("a look after the changes", || server.looks.load(Ordering::Relaxed) > looks);
     thread::sleep(3 * BUNCH);
     assert!(server.looks.load(Ordering::Relaxed) - looks < 20);
+}
+
+#[test]
+fn a_cookie_out_of_reach_or_cut_short_is_sent_as_zeros() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cookie");
+    assert_eq!(cookie(None), [0; COOKIE]);
+    assert_eq!(cookie(Some(&path)), [0; COOKIE], "a Flatpak can't see the user's");
+    std::fs::write(&path, [7; 12]).unwrap();
+    assert_eq!(cookie(Some(&path)), [0; COOKIE]);
+    std::fs::write(&path, [7; COOKIE]).unwrap();
+    assert_eq!(cookie(Some(&path)), [7; COOKIE]);
 }
 
 #[test]
