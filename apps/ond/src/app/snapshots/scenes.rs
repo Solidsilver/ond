@@ -6,6 +6,17 @@ use crate::app::onboarding::Onboard;
 use shell::kit::OnboardingStep;
 
 fn scenes(h: &mut Harness<'_, Option<OndApp>>, s: &Shooter) {
+    // The smallest the full window's own layout draws: a Linux window can be
+    // dragged down to it, and past it to the phone's.
+    let smallest = egui::Vec2::from(shell::phone::DESKTOP_MIN);
+    for (name, route) in [("recent", Route::Recent), ("albums", Route::Albums), ("songs", Route::Songs), ("album", Route::Album(album_id(0)))] {
+        reset(h, smallest, route);
+        s.shoot(h, &format!("smallest-{name}"));
+    }
+    reset(h, smallest, Route::Recent);
+    app_mut(h).actions.push(Action::OpenSettings(settings_page::Section::Playback));
+    s.shoot(h, "smallest-settings");
+
     // The Player: artwork, transport and the queue; lyrics in a drawer that
     // widens the window.
     let player = vec2(380.0, 880.0);

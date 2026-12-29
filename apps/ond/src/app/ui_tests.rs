@@ -1370,6 +1370,21 @@ fn sidebar_collapses_and_expands_from_its_button_and_shortcut() {
 }
 
 #[test]
+fn the_rail_scrolls_clear_of_its_foot_in_the_smallest_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = full_window(dir.path());
+    let smallest = Vec2::from(shell::phone::DESKTOP_MIN);
+    reset(&mut h, smallest, Route::Recent);
+    h.run_steps(2);
+    let help = h.get_by_label(&crate::keys::shown("Keyboard shortcuts (⌘/)")).rect();
+    wheel(&mut h, pos2(26.0, 200.0), -400.0, 10);
+    h.run_steps(20);
+    let lists = h.get_by_label("Playlists").rect();
+    assert!(lists.bottom() <= help.top(), "{lists:?} is clear of {help:?}");
+    *h.state_mut() = None;
+}
+
+#[test]
 fn songs_page_filters_clears_and_queues_shown_songs() {
     let dir = tempfile::tempdir().unwrap();
     let mut h = full_window(dir.path());

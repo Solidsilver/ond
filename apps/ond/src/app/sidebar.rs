@@ -26,6 +26,8 @@ pub const RAIL_W: f32 = 52.0;
 /// The footer's buttons (and the server switcher's height, in its one-line
 /// look).
 const FOOTER_BUTTON: f32 = 28.0;
+/// The rail's foot: the server, help and settings, and the gaps over them.
+const RAIL_FOOT_H: f32 = 3.0 * (32.0 + 4.0);
 
 /// In ⌘1…⌘6 order.
 pub(super) const PLACES: [(&str, Route, Icon); 6] = [
@@ -145,43 +147,47 @@ impl OndApp {
         let size = vec2(32.0, 32.0);
         let active = active_place(&self.ui.nav);
         let caps = self.session.caps();
-        ui.vertical_centered(|ui| {
-            if can_expand && icons::sized_button(ui, Icon::Sidebar, "Expand sidebar (⌥⌘S)", size, 14.0, Some(t.muted)).clicked() {
-                self.actions.push(Action::Prefs(super::PrefsAction::CollapseSidebar(false)));
-            }
-            if icons::sized_button(ui, Icon::Search, "Search (⌘K)", size, 14.0, Some(t.muted)).clicked() {
-                self.actions.push(Action::OpenPalette);
-            }
-            ui.add_space(12.0);
-            for (i, (label, route, icon)) in PLACES.into_iter().enumerate() {
-                if !place_shown(&route, caps) {
-                    continue;
+        // In a short window the places scroll, clear of the foot.
+        let places_h = (ui.available_height() - RAIL_FOOT_H).max(0.0);
+        egui::ScrollArea::vertical().id_salt("rail-places").auto_shrink([false, true]).max_height(places_h).show(ui, |ui| {
+            ui.vertical_centered(|ui| {
+                if can_expand && icons::sized_button(ui, Icon::Sidebar, "Expand sidebar (⌥⌘S)", size, 14.0, Some(t.muted)).clicked() {
+                    self.actions.push(Action::Prefs(super::PrefsAction::CollapseSidebar(false)));
                 }
-                let on = active == Some(i);
-                let resp = icons::sized_button(ui, icon, label, size, 15.0, Some(if on { t.text } else { t.muted }));
-                if on {
-                    ui.painter().rect_filled(resp.rect, 6.0, t.selected);
-                    icons::paint(ui.painter(), Rect::from_center_size(resp.rect.center(), vec2(15.0, 15.0)), icon, t.text);
+                if icons::sized_button(ui, Icon::Search, "Search (⌘K)", size, 14.0, Some(t.muted)).clicked() {
+                    self.actions.push(Action::OpenPalette);
                 }
-                if resp.clicked() {
-                    self.actions.push(Action::Go(route));
-                }
-            }
-            if !caps.playlists {
-                return;
-            }
-            ui.add_space(12.0);
-            let lists = icons::sized_button(ui, Icon::List, "Playlists", size, 14.0, Some(t.muted));
-            egui::Popup::menu(&lists).show(|ui| {
-                ui.set_width(220.0);
-                if self.data.playlists.is_empty() {
-                    ui.weak("No playlists yet");
-                }
-                for p in &self.data.playlists {
-                    if ui.button(&p.name).clicked() {
-                        self.actions.push(Action::Go(Route::Playlist { id: p.id.clone(), name: p.name.clone() }));
+                ui.add_space(12.0);
+                for (i, (label, route, icon)) in PLACES.into_iter().enumerate() {
+                    if !place_shown(&route, caps) {
+                        continue;
+                    }
+                    let on = active == Some(i);
+                    let resp = icons::sized_button(ui, icon, label, size, 15.0, Some(if on { t.text } else { t.muted }));
+                    if on {
+                        ui.painter().rect_filled(resp.rect, 6.0, t.selected);
+                        icons::paint(ui.painter(), Rect::from_center_size(resp.rect.center(), vec2(15.0, 15.0)), icon, t.text);
+                    }
+                    if resp.clicked() {
+                        self.actions.push(Action::Go(route));
                     }
                 }
+                if !caps.playlists {
+                    return;
+                }
+                ui.add_space(12.0);
+                let lists = icons::sized_button(ui, Icon::List, "Playlists", size, 14.0, Some(t.muted));
+                egui::Popup::menu(&lists).show(|ui| {
+                    ui.set_width(220.0);
+                    if self.data.playlists.is_empty() {
+                        ui.weak("No playlists yet");
+                    }
+                    for p in &self.data.playlists {
+                        if ui.button(&p.name).clicked() {
+                            self.actions.push(Action::Go(Route::Playlist { id: p.id.clone(), name: p.name.clone() }));
+                        }
+                    }
+                });
             });
         });
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
