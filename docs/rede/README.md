@@ -2,7 +2,7 @@
 
 Rede is a native audiobook player for [Audiobookshelf](https://www.audiobookshelf.org), built with Rust and egui. It shares Ond's audio engine and interface toolkit, with its own library and controls for books.
 
-**0.1.0-beta.7 is the seventh public beta, for macOS and Linux.** Expect rough edges. Keep your Audiobookshelf backups: Rede syncs listening progress, finished status and bookmarks with your server.
+**0.1.0-beta.8 is the eighth public beta, for macOS and Linux, phones included.** Expect rough edges. Keep your Audiobookshelf backups: Rede syncs listening progress, finished status and bookmarks with your server.
 
 ## What works
 
@@ -12,25 +12,28 @@ Rede is a native audiobook player for [Audiobookshelf](https://www.audiobookshel
 - Bookmarks and picking up progress from another device.
 - Downloads, listening offline, and sending offline progress and listening sessions when the server returns.
 - Full, Player and Mini windows, light and dark themes, interface zoom and keyboard shortcuts (⌘/ on macOS, Ctrl+/ on Linux).
-- macOS media keys and Control Center.
+- Media keys and the system's media controls: Control Center on macOS, MPRIS on Linux.
+- One library or all of them, when your server has several.
+- For server admins, an overview of the server: what's running, who's listening, and library scans.
+- A layout for Linux phones.
 
 ## Install
 
-Download from the [Rede 0.1.0-beta.7 release](https://github.com/Solidsilver/ond/releases/tag/rede-v0.1.0-beta.7). Rede betas are marked as prereleases; the repository's latest stable release is Ond, the music player.
+Download from the [Rede 0.1.0-beta.8 release](https://github.com/Solidsilver/ond/releases/tag/rede-v0.1.0-beta.8). Rede betas are marked as prereleases; the repository's latest stable release is Ond, the music player.
 
 ### macOS
 
-Open `Rede-0.1.0-beta.7-macos-universal.dmg` and drag Rede to Applications. The universal app runs on Apple silicon and Intel, on macOS 11 or later. A zip is also available.
+Open `Rede-0.1.0-beta.8-macos-universal.dmg` and drag Rede to Applications. The universal app runs on Apple silicon and Intel, on macOS 11 or later. A zip is also available.
 
 Release builds use the same Developer ID signing and Apple notarization setup as Ond. Locally built bundles are ad-hoc signed unless signing credentials are supplied.
 
 ### Linux
 
-Choose `Rede-0.1.0-beta.7-linux-x86_64.tar.gz` for an Intel/AMD PC, or `Rede-0.1.0-beta.7-linux-aarch64.tar.gz` for ARM64.
+Choose `Rede-0.1.0-beta.8-linux-x86_64.tar.gz` for an Intel/AMD PC, or `Rede-0.1.0-beta.8-linux-aarch64.tar.gz` for ARM64.
 
 ```sh
-tar xf Rede-0.1.0-beta.7-linux-*.tar.gz
-cd Rede-0.1.0-beta.7-linux-*/
+tar xf Rede-0.1.0-beta.8-linux-*.tar.gz
+cd Rede-0.1.0-beta.8-linux-*/
 ./install.sh                 # installs under ~/.local
 # or: sudo ./install.sh /usr/local
 ```
@@ -39,7 +42,18 @@ Start Rede from your app menu, or run `~/.local/bin/rede`. To remove it, run `./
 
 The bundles need glibc 2.39 or newer (Ubuntu 24.04, Fedora 40, Debian 13), PipeWire's library (`libpipewire-0.3`), and a working graphics driver. Tokens are stored in a Secret Service keyring such as GNOME Keyring or KWallet; it must be running and unlocked.
 
-The published Linux beta 7 supports password sign-in. Linux builds from this checkout also support OpenID. System media controls (MPRIS/media keys) are still unavailable on Linux.
+Password and OpenID sign-in both work on Linux, and so do media keys and the desktop's media controls (MPRIS).
+
+### Linux phones
+
+`Rede-0.1.0-beta.8-aarch64.flatpak` is for ARM64 phones, tried on Phosh:
+
+```sh
+flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak install --user ./Rede-0.1.0-beta.8-aarch64.flatpak
+```
+
+It doesn't update itself yet: install a newer file the same way.
 
 ## Connect
 

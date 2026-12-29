@@ -9,8 +9,8 @@ The release workflow refuses a beta tag that isn't on `dev` and a full release t
 
 ## Versions and notes
 
-- **Ond 0.7.0-beta.5:** workspace version in `Cargo.toml`, including the shared crates. Keep internal path-dependency version requirements in sync. Notes: `.github/release-notes/ond/v0.7.0-beta.5.md`. Tag: `ond-v0.7.0-beta.5`.
-- **Rede 0.1.0-beta.7:** separate package version in `apps/rede/Cargo.toml`. Notes: `.github/release-notes/rede/v0.1.0-beta.7.md`. Tag: `rede-v0.1.0-beta.7`.
+- **Ond 0.7.0-beta.6:** workspace version in `Cargo.toml`, including the shared crates. Keep internal path-dependency version requirements in sync. Notes: `.github/release-notes/ond/v0.7.0-beta.6.md`. Tag: `ond-v0.7.0-beta.6`.
+- **Rede 0.1.0-beta.8:** separate package version in `apps/rede/Cargo.toml`. Notes: `.github/release-notes/rede/v0.1.0-beta.8.md`. Tag: `rede-v0.1.0-beta.8`.
 
 Update `Cargo.lock` with Cargo, not by upgrading every dependency. Check download filenames, documentation links and AppStream metadata. Rede's macOS marketing version is numeric (`0.1.0`); About, archive names and the release tag retain the beta suffix. Its bundle build number is the commit count.
 
@@ -31,7 +31,7 @@ cargo test -p ond-player --release snapshots -- --ignored --nocapture
 cargo test -p rede --release snapshots -- --ignored --nocapture
 ```
 
-Use the Release workflow's **Run workflow** button on the candidate branch, once with `app: ond` and once with `app: rede`. These runs upload artifacts without publishing. Ond builds macOS, Linux and Windows; Rede builds macOS and Linux. Linux includes x86_64 and ARM64 on Ubuntu 24.04, requiring glibc 2.39 or newer.
+Use the Release workflow's **Run workflow** button on the candidate branch, once with `app: ond` and once with `app: rede`. These runs upload artifacts without publishing. Ond builds macOS, Linux and Windows; Rede builds macOS and Linux. Linux includes x86_64 and ARM64 on Ubuntu 24.04, requiring glibc 2.39 or newer, and an ARM64 Flatpak for phones ([how it's built](../packaging/flatpak/README.md)).
 
 The macOS jobs use the existing `MACOS_CERTIFICATE`, `MACOS_CERTIFICATE_PASSWORD` and `APPLE_NOTARY_*` secrets, as described in [macos-signing.md](macos-signing.md). Rede's script accepts `REDE_SIGN_IDENTITY` / `REDE_NOTARY_*` for local builds and otherwise falls back to `OND_SIGN_IDENTITY` / `OND_NOTARY_*`. Without credentials a build is ad-hoc signed, **not** a notarized release.
 
@@ -93,7 +93,7 @@ These are gates, not claims that testing has happened. Record the OS, architectu
 - [ ] Browse Library, Home, Series, Downloads and Stats in both themes and at minimum window size. Check Player/Mini, shortcuts, idle CPU, window dragging and resizing. On Linux try Wayland and X11 where available.
 - [ ] Launch Ond alongside Rede: data, downloads, keyring entries and app icons stay separate. Check Ond's playback, media keys, queue, settings and library against 0.4.4.
 
-Linux beta limitations must stay visible in the release notes: no browser/OpenID sign-in and no MPRIS/media keys. Windows, local folders, podcasts and mixed multi-account browsing are not in this Rede beta.
+Beta limitations must stay visible in the release notes: the Flatpaks don't update themselves. Windows, local folders, podcasts and mixed multi-account browsing are not in this Rede beta.
 
 ## Publish
 
@@ -103,8 +103,8 @@ A beta, on `dev`:
 
 ```sh
 git switch dev && git pull --ff-only
-git tag -a rede-v0.1.0-beta.7 -m "Rede 0.1.0 beta 7"
-git push origin rede-v0.1.0-beta.7
+git tag -a rede-v0.1.0-beta.8 -m "Rede 0.1.0 beta 8"
+git push origin rede-v0.1.0-beta.8
 ```
 
 A full release, on `main` moved up to `dev` (if the fast-forward fails, `main` has a commit `dev` lacks; merge `main` into `dev` and test again):
@@ -118,4 +118,4 @@ git push origin main ond-v0.6.0
 
 A version mismatch stops the workflow before building. Each release waits for all of its supported platforms; Rede intentionally skips Windows. Rede's beta is a GitHub prerelease and cannot become the repository's latest stable release. Ond's update checker ignores it.
 
-Check the published names, notes, all assets and their `.minisig` files. Ond should have five archives (macOS dmg/zip, two Linux tarballs, Windows zip); Rede should have four (macOS dmg/zip and two Linux tarballs). Download and launch one published bundle from each supported platform. Don't move a published tag to fix a binary; bump the version and publish another release.
+Check the published names, notes, all assets and their `.minisig` files. Ond should have six files (macOS dmg/zip, two Linux tarballs, the Flatpak, Windows zip); Rede should have five (macOS dmg/zip, two Linux tarballs and the Flatpak). Download and launch one published bundle from each supported platform. Don't move a published tag to fix a binary; bump the version and publish another release.
