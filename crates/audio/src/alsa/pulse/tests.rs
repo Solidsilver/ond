@@ -300,6 +300,10 @@ fn outputs_are_named_as_their_user_would() {
     assert_eq!(named(&speaker()), ("Speaker".into(), K::BuiltInSpeakers));
     assert_eq!(named(&headphones()), ("Headphones".into(), K::BuiltInHeadphones));
     assert_eq!(named(&earbuds()), ("Technics EAH-AZ100".into(), K::Bluetooth));
+    // As a OnePlus 6T's sound chip offers them.
+    let offloaded = |icon| sink(5, "wilson_bluetooth", "Technics EAH-AZ100 (DSP)", &[(Prop::DeviceApi, "alsa"), (Prop::DeviceIconName, icon)], vec![]);
+    assert_eq!(named(&offloaded("audio-headset-bluetooth")), ("Technics EAH-AZ100 (DSP)".into(), K::Bluetooth));
+    assert_eq!(named(&offloaded("audio-card")).1, K::Virtual);
 
     let laptop = |active_port, ports| SinkInfo {
         active_port,

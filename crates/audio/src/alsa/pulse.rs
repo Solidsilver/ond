@@ -328,7 +328,10 @@ fn describe(sink: &SinkInfo) -> PlayingOn {
     let device = sink.description.as_ref().map(|d| d.to_string_lossy().trim().to_owned()).filter(|d| !d.is_empty());
     let port = sink.ports.get(sink.active_port);
 
-    if prop(Prop::DeviceBus) == "bluetooth" || prop(Prop::DeviceApi).starts_with("bluez") || internal.starts_with("bluez") {
+    // A phone can play Bluetooth through its sound chip, on an output that is
+    // the chip's in everything but its icon ("audio-headset-bluetooth").
+    let icon = prop(Prop::DeviceIconName).ends_with("-bluetooth");
+    if icon || prop(Prop::DeviceBus) == "bluetooth" || prop(Prop::DeviceApi).starts_with("bluez") || internal.starts_with("bluez") {
         let name = device.unwrap_or_else(|| "Bluetooth".into());
         return PlayingOn { name, kind: DeviceKind::Bluetooth };
     }
