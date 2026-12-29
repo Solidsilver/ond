@@ -340,6 +340,12 @@ fn a_sync_the_user_asked_for_says_at_once_that_it_failed() {
     app.sync_done(unanswered());
     assert_eq!(app.ui.notice.as_ref().map(|n| n.text.as_str()), Some(crate::failure::UNREACHABLE));
     assert!(!app.sync.asked, "the retries are Rede's own");
+
+    // One that couldn't start leaves nothing behind for the next.
+    app.sync = Default::default();
+    app.session.source = None;
+    app.apply(Action::SyncNow);
+    assert!(!app.sync.running && !app.sync.asked);
 }
 
 #[test]

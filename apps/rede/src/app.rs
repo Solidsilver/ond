@@ -646,9 +646,10 @@ impl RedeApp {
                 self.add_source();
             }
             Action::SyncNow => {
-                // One already running will do, but now its end is said.
-                self.sync.asked = true;
+                // One already running will do, but now its end is said. With
+                // none (signed out meanwhile), a later one isn't the user's.
                 self.sync_now();
+                self.sync.asked = self.sync.running;
             }
             Action::Source(a) => self.source_action(a),
             Action::Prefs(a) => self.apply_prefs(a),
