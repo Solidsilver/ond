@@ -7,7 +7,7 @@
 //! - [`text`]: [`elide`], [`elide_middle`], [`elide_job`], the quiet
 //!   [`link`] and [`link_line`] that underline on hover ([`link_sized`] in
 //!   a thumb's target), a page's title
-//!   ([`page_heading`]), the muted
+//!   ([`page_heading`], and [`touch_heading`] beside a picture on a phone), the muted
 //!   [`section`] label, [`key_cap`] (a combo drawn as a key), [`chip`] (a
 //!   finding in tinted text), and the one [`empty_state`].
 //! - [`buttons`]: the filled [`primary`], [`secondary`], [`danger`] (and
@@ -23,7 +23,8 @@
 //! - [`controls`]: the segmented pill ([`segmented`], [`segmented_wide`]
 //!   and [`segmented_wide_touch`],
 //!   [`choice`]; [`icon_choice`] for icons), [`thin_slider`] (and [`thin_slider_marked`], and
-//!   [`thin_slider_sized`] in a thumb's target; [`step_slider`] steps a
+//!   [`thin_slider_sized`] in a thumb's target, [`thin_slider_in_page`] where
+//!   a page scrolls under it; [`step_slider`] steps a
 //!   whole number on one, beside its [`readout`]), [`switch`]
 //!   (and [`switch_tinted`], [`switch_sized`] in a thumb's target, and
 //!   [`paint_switch`] for a target of the caller's), [`stepper`] and its
@@ -31,25 +32,34 @@
 //!   on) and [`stepper_chip`] (one whose value is the user's own, stepped in
 //!   place), and the [`accent_swatches`]. Each has a form for a touch
 //!   screen: [`stepper_sized`], [`step_button_sized`], [`choice_chip_sized`],
-//!   [`stepper_chip_sized`] and [`accent_swatches_touch`].
+//!   [`stepper_chip_sized`], [`step_slider_sized`], [`choice_touch`],
+//!   [`choice_fitted_touch`] and [`accent_swatches_touch`].
 //! - [`form`]: a form's pieces, for signing in and a source's settings: a
 //!   [`TextField`] with its [`field_label`], [`field_error`] and
-//!   [`field_help`], the full-width [`form_button`] (the main way in, or a
+//!   [`field_help`], the full-width [`form_button`] ([`form_button_sized`] at a thumb's height; the main way in, or a
 //!   quieter one, either able to say it's waiting), the [`or_divider`]
 //!   between two ways in, a [`notice`] to read, and a [`folder_list`] (the
 //!   folders a source reads, each with a ×, and Choose folder…).
 //! - [`gestures`]: [`back_swipe`], a swipe in from the left edge that
-//!   goes back, with a chevron that follows the finger ([`BACK_EDGE`] and
-//!   [`BACK_TRAVEL`] are where it starts and how far it goes).
+//!   slides the page away to go back ([`BACK_EDGE`] and [`BACK_COMMIT`] are
+//!   where it starts and how far it goes; [`under_rect`] and
+//!   [`paint_swipe_shade`] draw the page it uncovers); [`pull_refresh`], a
+//!   pull down from a page's top to refresh it ([`note_scroll`] tells it
+//!   where the page is, [`paint_pull`] draws it); and for a
+//!   row carried along a list, the [`finger`] holding it and how fast the
+//!   list scrolls under it ([`edge_scroll`]).
 //! - [`logos`]: [`server_logo`], the bundled logo of the server a source
 //!   is on ([`ServerKind`]), in colour or one colour for the theme
-//!   ([`LogoStyle`]), and About's [`logo_credit`] for them.
+//!   ([`LogoStyle`]), and About's [`logo_credit`] for them ([`logo_credit_sized`] on a
+//!   thumb's line).
 //! - [`rows`]: a [`group`] of [`setting`]s (or [`row_with`] and its
 //!   [`Head`], or [`row_sized`] for a taller control), hairlines between
 //!   them ([`divider`]), [`managed`] to lock one, and [`switch_setting`],
-//!   a row a touch screen flips whole ([`TOUCH_TARGET`] is a thumb's least); [`kv_section`], [`kv_row`] and [`kv_text`] (a label and its value,
+//!   a row a touch screen flips whole, and [`choice_setting`], choices that go
+//!   under their name where they crowd it ([`TOUCH_TARGET`] is a thumb's least); [`kv_section`], [`kv_row`] and [`kv_text`] (a label and its value,
 //!   the values lined up, as an info panel lists facts); [`row_fill`] (a list
-//!   row's selection or hover); [`LIST_W`], the widest a list of rows grows;
+//!   row's selection or hover), and a touch list row's [`row_more`] and
+//!   [`row_grip`]; [`LIST_W`], the widest a list of rows grows;
 //!   and [`sidebar_row`] (or [`sidebar_row_logo`], led by a server's logo).
 //! - [`menus`]: [`popover`] (or [`popover_at`]) in the theme's frame,
 //!   [`padded`] to line a block up with its rows, [`popover_title`],
@@ -58,10 +68,12 @@
 //!   with a count), [`info_row`] (a fact), [`switch_row`] (or
 //!   [`switch_row_sized`]), and [`menu_label`] (a quiet button with a
 //!   chevron that opens one; [`menu_label_sized`] at a thumb's height) or [`menu_heading`] (a
-//!   section heading that does).
+//!   section heading that does); and a [`menu`] or [`context_menu`] of plain
+//!   buttons, sized for a thumb by its [`menu_body`].
 //! - [`sheets`]: [`sheet_frame`] (the frame a sheet over the window is drawn
 //!   in), [`sheet_header`] (its title, and a × that closes it), a question
-//!   in one ([`confirm`], its verb in red, or [`ask`], filled), and the
+//!   in one ([`confirm`], its verb in red, or [`ask`], filled; [`dialog_w`] fits
+//!   one to a phone), and the
 //!   [`shortcuts_sheet`] that sets out an app's [`ShortcutGroup`]s.
 //! - [`sources`]: a source as the app describes it ([`SourceInfo`]), the
 //!   [`source_dot`] in its colour (and [`source_dots`], stacked, for All
@@ -177,8 +189,8 @@ pub use toasts::Toasts;
 pub use updates::*;
 
 /// This pass draws for a touch screen: the kit's menu rows, a sheet's ×
-/// and its answers, a source's menu and the first-run sheet's Back take a
-/// thumb's size ([`TOUCH_TARGET`]) rather than the desktop's. The app says
+/// and its answers, the source switcher, its menu and its chips, a list of
+/// folders and the first-run sheet's Back take a thumb's size ([`TOUCH_TARGET`]) rather than the desktop's. The app says
 /// so each frame its compact layout draws, before anything that opens a
 /// menu; a menu deep inside the kit can't be handed a size. Lasts the one
 /// pass, as `csd::hide_when_maximized` does, so a window that grows back to
@@ -192,6 +204,13 @@ pub fn set_touch(ctx: &egui::Context) {
 pub fn touch(ctx: &egui::Context) -> bool {
     let pass = ctx.cumulative_pass_nr();
     ctx.data(|d| d.get_temp::<u64>(touch_id())) == Some(pass)
+}
+
+/// What the machine is called in a sentence, after "this": a computer, or a
+/// device where the pass draws for a touch screen, as a phone isn't called
+/// a computer.
+pub fn machine(ctx: &egui::Context) -> &'static str {
+    if touch(ctx) { "device" } else { "computer" }
 }
 
 fn touch_id() -> egui::Id {

@@ -71,7 +71,7 @@ impl ViewCtx<'_> {
         };
         let unplayable = self.unplayable(id);
         let page_w = ui.available_width();
-        egui::ScrollArea::vertical().id_salt(("book", id)).auto_shrink(false).show(ui, |ui| {
+        let out = egui::ScrollArea::vertical().id_salt(("book", id)).auto_shrink(false).show(ui, |ui| {
             ui.set_max_width(page_w);
             self.book_header(ui, &t, &book, page_w);
             ui.add_space(32.0);
@@ -93,6 +93,7 @@ impl ViewCtx<'_> {
             }
             ui.add_space(24.0);
         });
+        shell::kit::note_scroll(ui.ctx(), out.state.clamped_offset().y);
     }
 
     /// The cover beside the title, authors, facts, Play and how far along

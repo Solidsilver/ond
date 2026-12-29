@@ -218,6 +218,7 @@ fn every_view_draws() {
     app.favorites.load(loved, Vec::new());
     let routes = [
         Route::Recent,
+        Route::Library,
         Route::Albums,
         Route::Artists,
         Route::Artist { name: "Scott LaFaro".into(), id: None },
@@ -1764,6 +1765,21 @@ fn a_rescan_finds_a_song_added_to_the_folder() {
 }
 
 #[test]
+fn a_refresh_syncs_the_sources_on_show() {
+    let dir = tempfile::tempdir().unwrap();
+    let music = music_folder(dir.path());
+    let ctx = egui::Context::default();
+    let mut app = first_run(&ctx, dir.path(), music);
+    add_folder_from_the_sheet(&mut app);
+    until(&mut app, |a| a.data.tracks.all.len() == 3 && !a.refreshing());
+    assert!(app.can_refresh());
+    app.apply(Action::Refresh);
+    assert!(app.refreshing(), "the disc turns while it syncs");
+    until(&mut app, |a| !a.refreshing());
+    assert!(app.ui.toasts.texts().is_empty());
+}
+
+#[test]
 fn a_watched_folder_adds_and_removes_a_copied_song_without_rescan() {
     let dir = tempfile::tempdir().unwrap();
     let music = music_folder(dir.path());
@@ -2142,4 +2158,16 @@ fn unchanged_ping_metadata_preserves_a_freshly_minted_managed_account_without_wr
     app.prefs.flush();
     assert_eq!(app.prefs.snapshot().account(), Some(account), "an unchanged ping must not reapply managed ids");
     assert!(!path.exists(), "an unchanged ping must not write settings");
+}
+
+#[test]
+fn asking_for_bit_perfect_with_no_sound_card_in_reach_says_why_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut app = app(&ctx, dir.path());
+    // As in a Flatpak: the sound server plays, and no card is listed.
+    app.handle_engine(audio::Event::Devices { devices: Vec::new(), current: None });
+    app.apply(Action::Output(OutputAction::ToggleBitPerfect));
+    assert!(!app.bit_perfect);
+    assert_eq!(app.ui.toasts.texts().last().copied(), Some("Bit-perfect isn't available: Ond can't reach a sound card"));
 }

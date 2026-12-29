@@ -203,9 +203,17 @@ impl OndApp {
     }
 }
 
+impl OndApp {
+    /// [`title_bar_h`] for the window as it's drawn this frame: the compact
+    /// layout's bar is its own.
+    pub(super) fn bar_h(&self) -> Option<f32> {
+        if self.ui.phone.frame.compact { Some(super::phone::BAR_H) } else { title_bar_h(self.ui.prefs.mode) }
+    }
+}
+
 /// The height of the bar along the top in `mode`, which the traffic lights
 /// centre in and our own window buttons sit in; `None`: no bar (Mini).
-pub(super) fn title_bar_h(mode: WindowMode) -> Option<f32> {
+fn title_bar_h(mode: WindowMode) -> Option<f32> {
     match mode {
         WindowMode::Full => Some(toolbar::TOOLBAR_H),
         WindowMode::Player => Some(now_playing_view::PLAYER_BAR_H),

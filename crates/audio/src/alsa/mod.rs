@@ -20,10 +20,11 @@
 mod cards;
 mod hw;
 mod mixer;
+mod pulse;
 mod pwdefault;
 mod reserve;
 
-use crate::device::{DeviceEvent, DeviceInfo};
+use crate::device::{DeviceEvent, DeviceInfo, DeviceKind, PlayingOn};
 use crate::output::{CpalBackend, OutputBackend, OutputError, RingInput, StreamFormat, alsa_card_of};
 use crate::signal::DeviceCaps;
 use crate::{PlaybackMode, Status};
@@ -60,6 +61,13 @@ enum Out {
 
 pub struct AlsaBackend {
     shared: CpalBackend,
+    /// Knows which output the sound server plays us on.
+    server: pulse::Watcher,
+    /// The shared stream was opened with the buffer Bluetooth needs.
+    roomy: bool,
+    /// The next one is to be, wherever the server says it would play: with
+    /// our stream closed it names the default output, not the one we were on.
+    make_room: bool,
     name: String,
     /// The user's choice, by UID. `None` follows the system default.
     selected: Option<String>,
@@ -94,6 +102,9 @@ impl AlsaBackend {
         let default = Self::find_default(&pcms);
         Self {
             shared: CpalBackend::default(),
+            server: pulse::Watcher::start(),
+            roomy: false,
+            make_room: false,
             name: "ALSA".into(),
             selected: None,
             mode: PlaybackMode::Normal,
@@ -163,6 +174,18 @@ impl AlsaBackend {
             Err(ReserveError::Refused { owner }) => Err(format!("{} won't release {}", owner.unwrap_or_else(|| "the sound server".into()), pcm.card_name)),
             Err(ReserveError::Other(e)) => Err(format!("reserving {}: {e}", pcm.card_name)),
         }
+    }
+
+    fn on_bluetooth(&self) -> bool {
+        self.server.playing_on().is_some_and(|on| on.kind == DeviceKind::Bluetooth)
+    }
+
+    /// Our open stream is on something else. Not the opposite of
+    /// [`on_bluetooth`](Self::on_bluetooth): a stream just opened isn't known
+    /// to the server's watcher yet, which still names the default output.
+    /// Going by that would swap the buffer back and forth for good.
+    fn off_bluetooth(&self) -> bool {
+        self.server.stream_on().is_some_and(|on| on.kind != DeviceKind::Bluetooth)
     }
 
     fn release_claim(&mut self) {
@@ -293,6 +316,14 @@ impl OutputBackend for AlsaBackend {
         Some(self.info(&pcm, self.default))
     }
 
+    /// The card we hold is out of the sound server's hands; otherwise it says.
+    fn playing_on(&mut self) -> Option<PlayingOn> {
+        match self.exclusive_pcm() {
+            Some(pcm) => Some(PlayingOn { name: pcm.name, kind: pcm.kind }),
+            None => self.server.playing_on(),
+        }
+    }
+
     /// A UID that isn't plugged in is kept: playback uses the default until it appears.
     fn select_device(&mut self, uid: Option<&str>) -> Result<(), OutputError> {
         self.close();
@@ -364,11 +395,20 @@ impl OutputBackend for AlsaBackend {
     }
 
     /// The stream in use doesn't fit the mode: exclusive in Normal mode, or
-    /// shared in bit-perfect mode before it was tried.
+    /// shared in bit-perfect mode before it was tried. Or the server has moved
+    /// it to Bluetooth and its buffer is too small for that, or away again
+    /// and it's larger than it need be (a pause is heard late).
     fn wants_reopen(&mut self) -> bool {
         match self.out {
             Some(Out::Exclusive { .. }) => self.mode == PlaybackMode::Normal,
-            Some(Out::Shared) => self.mode == PlaybackMode::BitPerfect && self.why_shared.is_none() && self.resolve().is_some(),
+            Some(Out::Shared) if self.mode == PlaybackMode::BitPerfect && self.why_shared.is_none() && self.resolve().is_some() => true,
+            Some(Out::Shared) => {
+                if !CpalBackend::can_be_roomy() {
+                    return false;
+                }
+                self.make_room = !self.roomy && self.on_bluetooth();
+                self.make_room || (self.roomy && self.off_bluetooth())
+            }
             None => false,
         }
     }
@@ -435,16 +475,35 @@ impl OutputBackend for AlsaBackend {
         } else if !bit_perfect {
             self.release_claim();
         }
+        self.server.look_again();
         self.shared.route_to_card(self.shared_card());
-        self.shared.open(format, input, status)?;
+        self.roomy = std::mem::take(&mut self.make_room) || self.on_bluetooth();
+        self.shared.set_roomy(self.roomy);
+        self.shared.open(format, input, status).map_err(|e| if pulse::left_behind() { OutputError::OutOfReach } else { e })?;
         self.out = Some(Out::Shared);
         Ok(())
+    }
+
+    fn stream_lost(&mut self) -> bool {
+        matches!(self.out, Some(Out::Shared)) && self.shared.stream_lost()
     }
 
     fn drained(&self) -> bool {
         match self.out {
             Some(Out::Shared) => self.shared.drained(),
             _ => self.drained.load(Ordering::Acquire),
+        }
+    }
+
+    /// Only a shared stream: an exclusive one plays on (silence, while
+    /// paused), as the card's own stream would.
+    fn suspend(&mut self) -> bool {
+        matches!(self.out, Some(Out::Shared)) && self.shared.suspend()
+    }
+
+    fn wake(&mut self) {
+        if matches!(self.out, Some(Out::Shared)) {
+            self.shared.wake();
         }
     }
 

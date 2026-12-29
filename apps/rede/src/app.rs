@@ -335,7 +335,7 @@ pub struct RedeApp {
     /// When a resume pull has waited long enough to play from the local
     /// position instead.
     resume_deadline: Option<Instant>,
-    sleep_wake: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    sleep_wake: std::sync::Arc<std::sync::Mutex<crate::player::Watch>>,
     positions: progress::Positions,
     stream_dir: std::path::PathBuf,
     downloads: crate::downloads::State,
@@ -518,7 +518,7 @@ impl RedeApp {
                 if let Some(Err(e)) = &history
                     && e.is_network()
                 {
-                    self.show_failure(e.clone());
+                    self.lost_connection(e);
                 }
                 self.stats.arrived(log, history);
             }
@@ -548,20 +548,40 @@ impl RedeApp {
     /// the server, so only what came from the network is retried quietly.
     pub(crate) fn show_failure(&mut self, e: Failure) {
         if e.is_network() {
-            let offline = self.sync.offline;
-            self.sync.offline = true;
-            self.stop_server();
-            self.download_connectivity();
-            if self.sync.retry_at.is_none() {
-                let wait = Duration::from_secs(30);
-                self.sync.retry_at = Some(Instant::now() + wait);
-                self.ctx.request_repaint_after(wait);
+            self.lost_connection(&e);
+            if !self.sync.told {
+                self.say_unreachable();
             }
-            if offline {
-                return;
-            }
+            return;
         }
         self.show_error(e.into_message());
+    }
+
+    /// [`show_failure`](Self::show_failure) for work the user didn't ask for: a
+    /// network failure only sets off the quiet retries.
+    pub(crate) fn background_failure(&mut self, e: Failure) {
+        if e.is_network() {
+            self.lost_connection(&e);
+        } else {
+            self.show_failure(e);
+        }
+    }
+
+    /// The server didn't answer: works offline and tries again soon. Says
+    /// nothing; [`sync_done`](Self::sync_done) does once a few tries fail.
+    pub(crate) fn lost_connection(&mut self, e: &Failure) {
+        tracing::info!("no answer from the server: {e}");
+        self.sync.offline = true;
+        self.stop_server();
+        self.download_connectivity();
+        if self.sync.retry_at.is_none() {
+            self.retry_in(self.sync.reconnect_wait());
+        }
+    }
+
+    pub(crate) fn say_unreachable(&mut self) {
+        self.sync.told = true;
+        self.ui.notice = Some(Notice::unreachable());
     }
 
     pub(crate) fn show_error(&mut self, text: impl Into<String>) {
@@ -569,7 +589,7 @@ impl RedeApp {
     }
 
     pub(crate) fn show_notice(&mut self, text: impl Into<String>) {
-        self.ui.notice = Some(Notice { text: text.into(), error: false });
+        self.ui.notice = Some(Notice::note(text));
     }
 
     /// Applies one action. Most go to the part of the app they belong to; an
@@ -625,7 +645,12 @@ impl RedeApp {
                 self.sheet = None;
                 self.add_source();
             }
-            Action::SyncNow => self.sync_now(),
+            Action::SyncNow => {
+                // One already running will do, but now its end is said. With
+                // none (signed out meanwhile), a later one isn't the user's.
+                self.sync_now();
+                self.sync.asked = self.sync.running;
+            }
             Action::Source(a) => self.source_action(a),
             Action::Prefs(a) => self.apply_prefs(a),
             Action::Update(a) => self.update_action(a),
@@ -1062,11 +1087,14 @@ impl RedeApp {
         // server's positions and bookmarks. The library listing has its own,
         // slower throttle and pulls too when it's due, so only one asks.
         if self.session.signed_in() && ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(true)))) {
-            if self.sync.running || !self.sync.due() {
+            // Out of reach a while ago says little about now: a phone wakes
+            // with its network still coming up, so the short waits start over.
+            self.sync.failed = 0;
+            if self.sync.running || !(self.sync.due() || self.sync.offline) {
                 self.pull_listening();
             } else {
                 self.send_activity();
-                self.actions.push(Action::SyncNow);
+                self.sync_now();
             }
         }
         // A sync the server asked us to hold off on, or one to try again after
@@ -1076,7 +1104,7 @@ impl RedeApp {
         {
             self.sync.retry_at = None;
             if self.session.signed_in() {
-                self.actions.push(Action::SyncNow);
+                self.sync_now();
             }
         }
         for a in std::mem::take(&mut self.actions) {
@@ -1088,7 +1116,8 @@ impl RedeApp {
 }
 
 impl eframe::App for RedeApp {
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        shell::launch::finish(frame);
         RedeApp::logic(self, ctx);
     }
 

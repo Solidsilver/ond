@@ -1,7 +1,7 @@
 //! The compact layout: the full window at a phone's size, made for a thumb.
 //!
 //! Narrower or shorter than the smallest window the desktop layout was built
-//! for ([`crate::MIN_SIZE`]), the title bar's player, the sidebar and the
+//! for ([`shell::phone::DESKTOP_MIN`]), the title bar's player, the sidebar and the
 //! breadcrumb don't fit: a phone held upright is too narrow, and turned on
 //! its side too short. The full window keeps its pages but rearranges what
 //! surrounds them, as a phone app would:
@@ -21,9 +21,11 @@
 //! down on its cover put it away. It slides up from the strip as it opens
 //! and back down as it goes, drawn over the page only while it moves;
 //! settled, it's in the page's place, as it always was. A swipe right from
-//! the page's left edge goes back, as phones do (the kit's `back_swipe`,
-//! with a chevron that follows the finger). The Player stays open while the window is briefly the desktop's size (a
-//! rotation, a resize); it just isn't drawn until the window is compact again.
+//! the page's left edge slides it away to go back, as phones do, showing the
+//! page it goes back to underneath (the kit's `back_swipe`). A pull down
+//! from a page's top syncs (the kit's `pull_refresh`). The Player
+//! stays open while the window is briefly the desktop's size (a rotation, a
+//! resize); it just isn't drawn until the window is compact again.
 //!
 //! A phone on its side ([`wide`]) has height to spare for nothing: the tabs
 //! and the strip share one bar, and the Player puts the cover beside its
@@ -39,7 +41,10 @@
 //! switch's whole row), text the desktop would elide with a tooltip has
 //! somewhere else to go, and nothing names a key to press.
 //!
-//! At [`crate::MIN_SIZE`] and larger nothing here draws, so the desktop
+//! The frame itself (the bars, the strip, the Player's slide and the pull
+//! that closes it) is [`shell::phone`], which Ond shares.
+//!
+//! At [`shell::phone::DESKTOP_MIN`] and larger nothing here draws, so the desktop
 //! layout is the same at every size it had before.
 
 use super::controls;
@@ -48,128 +53,13 @@ use super::view_ctx::ViewCtx;
 use super::{Action, RedeApp, Route};
 use crate::player::Control;
 use crate::settings::Place;
-use egui::{Align, FontId, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
+use egui::{Align, Layout, Rect, Sense, Ui, UiBuilder, vec2};
 use shell::icons::{self, Icon};
-use shell::theme::{Tokens, semibold};
+use shell::phone::{MARGIN_X, STRIP_MARGIN_X, Tab};
+pub(super) use shell::phone::{STRIP_H, State, TAB_H, TOUCH, compact, set_grab, wide, window_drag};
+use shell::theme::Tokens;
 
-/// The tab bar along the foot, and the now-playing strip over it.
-pub(super) const TAB_H: f32 = 56.0;
-pub(super) const STRIP_H: f32 = 64.0;
-/// The least a touch target is, on either side.
-pub(super) const TOUCH: f32 = shell::kit::TOUCH_TARGET;
-/// The page's side margins: the desktop's 28 is too much of 360.
-const MARGIN_X: i8 = 16;
-/// How long the Player takes to slide up from the strip or back down.
-const SLIDE_S: f64 = 0.2;
-/// How far a pull down on the Player's cover goes before letting go puts
-/// it away, and how far a press may wander up or sideways before it's
-/// something else (a scroll, a swipe).
-const PULL_CLOSE: f32 = 96.0;
-const PULL_SLOP: f32 = 12.0;
-const STRIP_COVER: f32 = 44.0;
 const STRIP_PLAY: f32 = 40.0;
-/// A compact window at least this wide, and wider than tall, is a phone on
-/// its side: room for the tabs and the strip side by side.
-const WIDE_MIN: f32 = 600.0;
-/// Each tab's width when they share the bar with the strip.
-const WIDE_TAB_W: f32 = 64.0;
-
-/// Whether a full window `size` big draws the compact layout.
-pub fn compact(size: egui::Vec2) -> bool {
-    size.x < crate::MIN_SIZE[0] || size.y < crate::MIN_SIZE[1]
-}
-
-/// Whether a compact window `size` big is laid out on its side.
-pub fn wide(size: egui::Vec2) -> bool {
-    size.x >= WIDE_MIN && size.x > size.y
-}
-
-#[derive(Debug, Default, Clone, Copy)]
-pub struct State {
-    /// This frame draws the compact layout (set before anything is drawn).
-    pub compact: bool,
-    /// ...laid out on its side (see [`wide`]).
-    pub wide: bool,
-    /// The Player is open: drawn over the page while the window is compact,
-    /// kept while it isn't.
-    pub player_open: bool,
-    /// The Player sliding up from the strip or down to it.
-    slide: Option<Slide>,
-    /// How far down the Player has come with a pull, in points.
-    pull: f32,
-    /// The height the Player slides through: the page's and the bars' under
-    /// the top bar, as last drawn.
-    height: f32,
-    /// The Player's column is scrolled away from its top (a short window),
-    /// where a pull down is the column's scroll rather than a close.
-    player_scrolled: bool,
-}
-
-/// The Player on its way between `from` and `to`, each how far up it is (1
-/// is open, 0 put away under the strip), since `start` on the input's clock.
-#[derive(Debug, Clone, Copy)]
-struct Slide {
-    from: f32,
-    to: f32,
-    start: f64,
-}
-
-impl State {
-    /// The Player is up over the page this frame.
-    pub fn player(&self) -> bool {
-        self.compact && self.player_open
-    }
-
-    /// How far up the Player is at `now` (1 open, 0 away), as a slide eases
-    /// out or a pull holds it; and whether a slide is still moving.
-    fn shown(&self, now: f64) -> (f32, bool) {
-        match self.slide {
-            Some(slide) => {
-                let p = ((now - slide.start) / SLIDE_S).clamp(0.0, 1.0) as f32;
-                (egui::lerp(slide.from..=slide.to, egui::emath::easing::cubic_out(p)), p < 1.0)
-            }
-            None if self.player_open => (1.0 - (self.pull / self.height.max(1.0)).clamp(0.0, 1.0), false),
-            None => (0.0, false),
-        }
-    }
-
-    /// Slides the Player from `from` to `to` (1 open, 0 away), starting `now`.
-    fn slide(&mut self, from: f32, to: f32, now: f64) {
-        self.pull = 0.0;
-        self.slide = (from != to).then_some(Slide { from, to, start: now });
-    }
-}
-
-/// Where a pull down on the Player may start: its cover, set as the Player
-/// draws it and read on the next press.
-pub(super) fn set_grab(ctx: &egui::Context, rect: Rect) {
-    ctx.data_mut(|d| d.insert_temp(grab_id(), rect));
-}
-
-fn grab_id() -> egui::Id {
-    egui::Id::unique("rede-phone-player-grab")
-}
-
-/// The window fills the screen (a phone's shell maximizes every window):
-/// its bar can't move it, so a pull down there is the Player's.
-fn fills_screen(ctx: &egui::Context) -> bool {
-    ctx.input(|i| i.viewport().maximized.unwrap_or(false) || i.viewport().fullscreen.unwrap_or(false))
-}
-
-/// On a maximized phone even starting a move can restore the window.
-/// Leave the bar to the Player's pull and to the shell in that case.
-pub(super) fn window_drag(ui: &Ui, rect: Rect) {
-    if compact(ui.ctx().content_rect().size()) && fills_screen(ui.ctx()) {
-        return;
-    }
-    let bar = ui.interact(rect, ui.scope_id().with("window-drag"), Sense::CLICK | Sense::DRAG);
-    if bar.drag_started() {
-        ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
-    }
-    if bar.double_clicked() {
-        shell::chrome::title_double_click(ui.ctx());
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PhoneAction {
@@ -185,39 +75,15 @@ fn has_parent(nav: &Nav, tabs: crate::settings::PhoneTabs) -> bool {
 
 impl RedeApp {
     pub(super) fn apply_phone(&mut self, action: PhoneAction) {
-        let now = self.ctx.input(|i| i.time);
-        let (was, (at, _)) = (self.phone.player(), self.phone.shown(now));
-        self.phone.player_open = match action {
-            PhoneAction::OpenPlayer => self.phone.compact,
-            PhoneAction::ClosePlayer => false,
-        };
-        // Up from the strip, or back down to it, from wherever it is.
-        match (was, self.phone.player()) {
-            (false, true) => self.phone.slide(at, 1.0, now),
-            (true, false) if self.player.book.is_some() => self.phone.slide(at, 0.0, now),
-            _ => {}
-        }
-        self.ctx.request_repaint();
+        self.phone.set_player(&self.ctx, action == PhoneAction::OpenPlayer, self.player.book.is_some());
     }
 
-    /// The top bar, in the title bar's place: it moves the window and leaves
-    /// room for the traffic lights or our own window buttons, as that does.
+    /// The top bar, in the title bar's place (see [`shell::phone::top_bar`]).
     pub(super) fn phone_bar(&mut self, ui: &mut Ui) {
-        let mut full = ui.available_rect_before_wrap();
-        shell::csd::set_bar(ui.ctx(), full, None);
-        let whole = full.expand2(vec2(12.0, 0.0));
-        window_drag(ui, whole);
-        use shell::csd::{Side, reserved};
-        full.max.x -= reserved(ui.ctx(), Side::Right);
-        full.min.x = if shell::chrome::folded(ui.ctx()) {
-            whole.left() + shell::chrome::lights_w(ui.ctx())
-        } else {
-            (whole.left() + reserved(ui.ctx(), Side::Left)).max(full.left())
-        };
         let player = self.phone.player();
         let chapters = self.panel_shown();
         let mut view = self.view();
-        ui.scope_builder(UiBuilder::new().max_rect(full).layout(Layout::left_to_right(Align::Center)), |ui| view.phone_bar(ui, player, chapters));
+        shell::phone::top_bar(ui, |ui| view.phone_bar(ui, player, chapters));
     }
 
     /// The page with the tabs and the strip under it, or the Player over all
@@ -231,30 +97,13 @@ impl RedeApp {
     pub(super) fn phone_body(&mut self, ui: &mut Ui) -> Rect {
         let t = Tokens::of(ui);
         let body = ui.available_rect_before_wrap();
-        self.phone.height = body.height();
-        // Put away at once (a tab, a page the Player went to): no slide up.
-        if self.phone.slide.is_some_and(|s| s.to >= 1.0) && !self.phone.player() {
-            self.phone.slide = None;
+        let covered = self.sheet.is_some() || self.ui.palette.is_some();
+        if self.phone.player() && !covered && !self.ui.panel.sheet && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            self.actions.push(Action::Phone(PhoneAction::ClosePlayer));
         }
-        if self.phone.player() {
-            if self.sheet.is_none()
-                && self.ui.palette.is_none()
-                && !self.ui.panel.sheet
-                && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
-            {
-                self.actions.push(Action::Phone(PhoneAction::ClosePlayer));
-            }
-            self.pull_down(ui.ctx());
-        } else {
-            self.phone.pull = 0.0;
-        }
-        // Each frame the Player draws says again where a pull may start.
-        ui.ctx().data_mut(|d| d.remove::<Rect>(grab_id()));
-        let (shown, moving) = self.phone.shown(ui.input(|i| i.time));
-        if moving {
-            ui.ctx().request_repaint();
-        } else {
-            self.phone.slide = None;
+        let (shown, pulled) = self.phone.begin(ui.ctx(), body.height(), super::BAR_H, covered);
+        if pulled {
+            self.actions.push(Action::Phone(PhoneAction::ClosePlayer));
         }
         let column = self.player_column_layout();
         if self.phone.player() && shown >= 1.0 {
@@ -284,12 +133,25 @@ impl RedeApp {
             egui::Panel::bottom("phone-strip")
                 .exact_size(STRIP_H)
                 .resizable(false)
-                .frame(egui::Frame::new().fill(t.panel).inner_margin(egui::Margin::symmetric(MARGIN_X - 4, 0)))
+                .frame(egui::Frame::new().fill(t.panel).inner_margin(egui::Margin::symmetric(STRIP_MARGIN_X, 0)))
                 .show(ui, |ui| self.view().phone_strip(ui));
         }
-        let page = egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(t.bg).inner_margin(egui::Margin { left: MARGIN_X, right: MARGIN_X, top: 8, bottom: 0 }))
-            .show(ui, |ui| {
+        let sliding = shown > 0.0 && self.player.book.is_some();
+        // Before the page, so a swipe takes the drag before its list does.
+        let parent = !sliding && !covered && !self.ui.panel.sheet && has_parent(&self.ui.nav, self.shown.phone_tabs);
+        let swipe = shell::phone::back_swipe(ui.ctx(), ui.available_rect_before_wrap(), parent);
+        // Server keeps itself up to date.
+        let syncs = self.session.source.is_some() && !matches!(self.ui.nav.current(), Route::Server(_));
+        let still = !sliding && !covered && !self.ui.panel.sheet && !swipe.moving();
+        let asked = self.sync.running && self.sync.asked;
+        let pull = shell::phone::pull_refresh(ui.ctx(), ui.available_rect_before_wrap(), syncs && still, asked);
+        if pull.refresh {
+            self.actions.push(Action::SyncNow);
+        }
+        let margin = egui::Margin { left: MARGIN_X, right: MARGIN_X, top: 8, bottom: 0 };
+        let page = egui::CentralPanel::default().frame(egui::Frame::new()).show(ui, |ui| {
+            shell::phone::under_page(ui, swipe, margin, t.bg, |ui| self.parent_page(ui));
+            let within = shell::phone::over_page(ui, swipe, margin, t.bg, |ui| {
                 let within = ui.max_rect();
                 self.notice_bar(ui);
                 self.page(ui);
@@ -298,23 +160,29 @@ impl RedeApp {
                 }
                 within
             });
-        if shown > 0.0 && self.player.book.is_some() {
-            // The moving picture takes no input. Shield the controls it
-            // covers too, including the tabs and the strip.
-            ui.interact(body, ui.scope_id().with("phone-transition"), Sense::CLICK | Sense::DRAG);
-            self.sliding_player(ui.ctx(), body, shown, column);
-        } else {
-            // A swipe in from the page's left edge goes back, as phones do.
-            let parent = self.sheet.is_none()
-                && self.ui.palette.is_none()
-                && !self.ui.panel.sheet
-                && !egui::Popup::is_any_open(ui.ctx())
-                && has_parent(&self.ui.nav, self.shown.phone_tabs);
-            if shell::kit::back_swipe(ui.ctx(), egui::Id::unique("rede-phone-swipe-back"), page.response.rect, parent) {
-                self.actions.push(Action::Back);
-            }
+            shell::kit::paint_pull(ui, ui.max_rect(), pull);
+            within
+        });
+        if sliding {
+            let (margin, min_h) = column;
+            shell::phone::sliding(ui, body, shown, margin, |ui| {
+                self.player_column(ui, min_h);
+            });
+        } else if swipe.back {
+            self.actions.push(Action::Back);
         }
         page.inner
+    }
+
+    /// The page Back goes to, as it was left, under the one a swipe is
+    /// taking away. Nothing it asks for is done.
+    fn parent_page(&mut self, ui: &mut Ui) {
+        self.ui.nav.back();
+        let asked = self.actions.len();
+        self.notice_bar(ui);
+        self.page(ui);
+        self.actions.truncate(asked);
+        self.ui.nav.forward();
     }
 
     /// The Player's margins round its column, and the least height the
@@ -343,67 +211,6 @@ impl RedeApp {
         });
         out.state.clamped_offset().y
     }
-
-    /// The Player `shown` of the way up over the page in `body`, on a layer
-    /// of its own that takes no presses while it moves.
-    fn sliding_player(&mut self, ctx: &egui::Context, body: Rect, shown: f32, (margin, min_h): (egui::Margin, f32)) {
-        let t = Tokens::of_ctx(ctx);
-        let rect = body.translate(vec2(0.0, ((1.0 - shown) * body.height()).round()));
-        egui::Area::new(egui::Id::unique("rede-phone-player-slide"))
-            .order(egui::Order::Middle)
-            .fixed_pos(rect.min)
-            .constrain(false)
-            .fade_in(false)
-            .interactable(false)
-            .show(ctx, |ui| {
-                // Over the page, with a soft edge above it as a sheet has.
-                ui.disable();
-                ui.set_opacity(1.0);
-                ui.set_clip_rect(body);
-                let dark = ui.visuals().dark_mode;
-                let shadow = egui::Shadow { offset: [0, -2], blur: 16, spread: 0, color: egui::Color32::from_black_alpha(if dark { 110 } else { 36 }) };
-                ui.painter().add(shadow.as_shape(rect, 0));
-                ui.painter().rect_filled(rect, 0.0, t.bg);
-                ui.painter().hline(rect.x_range(), rect.top(), egui::Stroke::new(1.0, t.hairline));
-                let inner = rect - margin;
-                ui.scope_builder(UiBuilder::new().max_rect(inner).layout(Layout::top_down(Align::Min)), |ui| self.player_column(ui, min_h));
-            });
-    }
-
-    /// A press on the Player's cover (or, on a phone, its bar) dragged down
-    /// brings the Player down with it; let go past [`PULL_CLOSE`] and it
-    /// slides away, short of it and it slides back. Read from the raw
-    /// pointer, as a swipe back is; a column scrolled from its top keeps
-    /// the drag for its scroll.
-    fn pull_down(&mut self, ctx: &egui::Context) {
-        if self.sheet.is_some() || self.ui.palette.is_some() || egui::Popup::is_any_open(ctx) || self.phone.slide.is_some() {
-            self.phone.pull = 0.0;
-            return;
-        }
-        let screen = ctx.content_rect();
-        let bar = Rect::from_min_max(screen.min, pos2(screen.right(), screen.top() + super::BAR_H));
-        let grab = ctx.data(|d| d.get_temp::<Rect>(grab_id()));
-        let maximized = fills_screen(ctx);
-        let drag = shell::kit::primary_drag(
-            ctx,
-            egui::Id::unique("rede-phone-pull"),
-            |o| (maximized && bar.contains(o)) || (!self.phone.player_scrolled && grab.is_some_and(|g| g.contains(o))),
-            |d| d.y >= -PULL_SLOP && (d.x.abs() <= PULL_SLOP || d.x.abs() <= d.y),
-        );
-        let Some(drag) = drag else {
-            self.phone.pull = 0.0;
-            return;
-        };
-        self.phone.pull = drag.travel.y.max(0.0);
-        if drag.released {
-            if self.phone.pull >= PULL_CLOSE {
-                self.actions.push(Action::Phone(PhoneAction::ClosePlayer));
-            } else {
-                let now = ctx.input(|i| i.time);
-                self.phone.slide(self.phone.shown(now).0, 1.0, now);
-            }
-        }
-    }
 }
 
 impl ViewCtx<'_> {
@@ -423,7 +230,6 @@ impl ViewCtx<'_> {
             ui.add_space(4.0);
         }
         let right = if player { TOUCH } else { 2.0 * TOUCH };
-        let room = (ui.available_width() - right - 4.0).max(0.0);
         let title = if player { "Now playing".to_owned() } else { self.phone_title(self.nav.current()) };
         let subtitle = if player {
             None
@@ -437,22 +243,7 @@ impl ViewCtx<'_> {
                 _ => None,
             }
         };
-        let (slot, _) = ui.allocate_exact_size(vec2(room, TOUCH), Sense::hover());
-        // Center on the window where possible, keeping clear of both the
-        // actions and any window buttons on a narrow desktop.
-        let center = ui.ctx().content_rect().center().x;
-        let title = crate::widgets::elide(ui, &title, FontId::new(16.0, semibold()), t.text, room);
-        let sub = subtitle.as_ref().map(|text| crate::widgets::elide(ui, text, FontId::proportional(12.0), t.muted, room));
-        let height = title.size().y + sub.as_ref().map_or(0.0, |s| s.size().y);
-        let mut y = slot.center().y - height / 2.0;
-        for (i, (line, color)) in std::iter::once((title, t.text)).chain(sub.map(|g| (g, t.muted))).enumerate() {
-            let x = (center - line.size().x / 2.0).min(slot.right() - line.size().x).max(slot.left());
-            let pos = pos2(x, y);
-            let text = ui.interact(Rect::from_min_size(pos, line.size()), ui.scope_id().with(("phone-heading", i)), Sense::hover());
-            text.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, line.text()));
-            y += line.size().y;
-            ui.painter().galley(pos, line, color);
-        }
+        shell::phone::bar_title(ui, &title, subtitle.as_deref(), right);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if player {
                 let label = if chapters { "Hide chapters" } else { "Show chapters" };
@@ -481,95 +272,40 @@ impl ViewCtx<'_> {
         }
     }
 
-    /// The places, evenly across the foot: an icon over its name, the one
-    /// the page belongs to in the accent.
+    /// The places the user keeps, in the tab bar (see [`shell::phone::tabs`]).
     fn phone_tabs(&mut self, ui: &mut Ui) {
-        let t = Tokens::of(ui);
-        let full = ui.max_rect();
-        ui.painter().hline(full.x_range(), full.top(), egui::Stroke::new(1.0, t.hairline));
-        // Centred in a bar taller than their own (beside the strip).
-        let drop = ((full.height() - TAB_H) / 2.0).max(0.0);
-        let w = full.width() / self.phone_tabs.shown().count() as f32;
         let active = self.nav.place();
-        for (i, place) in self.phone_tabs.shown().enumerate() {
-            let (route, icon) = (place.route(), place.icon());
-            let name = place.label();
-            let rect = Rect::from_min_size(pos2(full.left() + w * i as f32, full.top()), vec2(w, full.height()));
-            let on = active == &route;
-            let resp = ui.interact(rect, ui.scope_id().with(("phone-tab", place)), Sense::click());
-            resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, on, name));
-            let ink = if on {
-                t.accent
-            } else if resp.hovered() {
-                t.text
-            } else {
-                t.muted
-            };
-            icons::paint(ui.painter(), Rect::from_center_size(pos2(rect.center().x, rect.top() + drop + 20.0), vec2(20.0, 20.0)), icon, ink);
-            ui.painter().text(pos2(rect.center().x, rect.top() + drop + 40.0), egui::Align2::CENTER_CENTER, name, FontId::proportional(11.0), ink);
-            if resp.clicked() && self.nav.current() != &route {
-                self.actions.push(Action::Go(route));
-            }
+        let places: Vec<Place> = self.phone_tabs.shown().collect();
+        let tabs: Vec<Tab> = places.iter().map(|p| Tab { icon: p.icon(), label: p.label(), on: active == &p.route() }).collect();
+        if let Some(route) = shell::phone::tabs(ui, &tabs).map(|i| places[i].route())
+            && self.nav.current() != &route
+        {
+            self.actions.push(Action::Go(route));
         }
     }
 
-    /// On its side, one bar: the tabs at their own width at the left and the
-    /// strip, on its own color, in the rest.
+    /// On its side, one bar: the tabs at the left and the strip in the rest.
     fn wide_bar(&mut self, ui: &mut Ui) {
-        let t = Tokens::of(ui);
-        let full = ui.max_rect();
-        let tabs_w = (WIDE_TAB_W * self.phone_tabs.shown().count() as f32).min(full.width() / 2.0).floor();
-        let tabs = Rect::from_min_max(full.min, pos2(full.left() + tabs_w, full.bottom()));
-        let strip = Rect::from_min_max(pos2(tabs.right(), full.top()), full.max);
-        ui.painter().rect_filled(strip, 0.0, t.panel);
-        ui.painter().vline(strip.left(), full.y_range(), egui::Stroke::new(1.0, t.hairline));
-        let mut left = ui.new_child(UiBuilder::new().id_salt("wide-tabs").max_rect(tabs));
-        left.set_clip_rect(tabs.intersect(ui.clip_rect()));
+        let (mut left, mut right) = shell::phone::wide_bar(ui, self.phone_tabs.shown().count());
         self.phone_tabs(&mut left);
-        // The strip's own margins, as its panel has them in portrait; its
-        // progress line runs the whole of it.
-        let inner = strip.shrink2(vec2(f32::from(MARGIN_X - 4), 0.0));
-        let mut right = ui.new_child(UiBuilder::new().id_salt("wide-strip").max_rect(inner));
-        right.set_clip_rect(strip.intersect(ui.clip_rect()));
         self.phone_strip(&mut right);
     }
 
-    /// The book loaded: where the chapter is as a line along the top, the
-    /// cover, the book over the chapter, skip back and play/pause. Anywhere
-    /// but the buttons opens the Player.
+    /// The book loaded, over its chapter and where that is, with skip back
+    /// and play/pause.
     fn phone_strip(&mut self, ui: &mut Ui) {
         let Some(book) = &self.player.book else { return };
         let t = Tokens::of(ui);
-        let full = ui.max_rect();
-        let open = ui.interact(full, ui.scope_id().with("phone-strip"), Sense::click());
-        open.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Open the Player"));
-        if open.clicked() {
-            self.actions.push(Action::Phone(PhoneAction::OpenPlayer));
-        }
         let at = self.player.position;
         let (start, end) = book.timeline.chapter_range(at);
         let fraction = ((at - start) / (end - start).max(1.0)).clamp(0.0, 1.0) as f32;
-        let line = ui.painter().clip_rect().x_range();
-        ui.painter().hline(line, full.top() + 0.5, egui::Stroke::new(1.0, t.hairline));
-        let done = egui::Rangef::new(line.min, line.min + line.span() * fraction);
-        ui.painter().hline(done, full.top() + 1.0, egui::Stroke::new(2.0, t.accent));
-
-        let cover = Rect::from_min_size(pos2(full.left(), full.center().y - STRIP_COVER / 2.0), vec2(STRIP_COVER, STRIP_COVER));
-        self.art.paint(ui, cover, book.item.summary.cover.as_deref(), 4, &super::library::stand_in(&book.item.summary));
-        let buttons = 2.0 * TOUCH;
-        let text_left = cover.right() + 10.0;
-        let room = (full.right() - buttons - 8.0 - text_left).max(0.0);
         let chapter = book.timeline.chapter(at).map(|i| book.timeline.chapters[i].title.as_str()).unwrap_or("Audiobook");
-        let title = crate::widgets::elide(ui, &book.item.summary.title, FontId::new(14.0, semibold()), t.text, room);
-        let sub = crate::widgets::elide(ui, chapter, FontId::proportional(12.0), t.muted, room);
-        let top = full.center().y - (title.size().y + 2.0 + sub.size().y) / 2.0;
-        let title_h = title.size().y;
-        ui.painter().galley(pos2(text_left, top), title, t.text);
-        ui.painter().galley(pos2(text_left, top + title_h + 2.0), sub, t.muted);
-
-        let row = Rect::from_min_max(pos2(full.right() - buttons, full.top()), full.max);
-        ui.scope_builder(UiBuilder::new().max_rect(row).layout(Layout::left_to_right(Align::Center)), |ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
+        let strip = shell::phone::strip(ui, &book.item.summary.title, chapter, fraction);
+        if strip.open.clicked() {
+            self.actions.push(Action::Phone(PhoneAction::OpenPlayer));
+        }
+        self.art.paint(ui, strip.cover, book.item.summary.cover.as_deref(), 4, &super::library::stand_in(&book.item.summary));
+        strip.buttons(ui, |ui| {
             let back = self.playback.skip_back;
             if icons::sized_button(ui, Icon::SkipBack(back), &format!("Back {back} seconds"), vec2(TOUCH, TOUCH), 26.0, Some(t.text)).clicked() {
                 self.actions.push(Action::Playback(Control::Skip(-f64::from(back))));
@@ -588,8 +324,10 @@ mod tests {
     use super::super::fixture::*;
     use super::*;
     use egui::accesskit::Role;
+    use egui::pos2;
     use egui_kittest::Harness;
     use egui_kittest::kittest::{NodeT, Queryable};
+    use shell::phone::PULL_CLOSE;
     use std::path::Path;
 
     /// A phone-sized window, as small as Rede opens.
@@ -1010,15 +748,42 @@ mod tests {
         assert!(!state(&h).phone.player_open);
     }
 
-    /// A finger pressed at `from`, dragged to `to` over a frame, and lifted.
+    /// A finger pressed at `from`, dragged to `to` over a frame, held there
+    /// a moment (so it isn't a flick) and lifted, and the page let settle.
     fn swipe(h: &mut Harness<'static, Option<RedeApp>>, from: egui::Pos2, to: egui::Pos2) {
         h.event(egui::Event::PointerMoved(from));
         h.event(egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
         h.run_steps(1);
         h.event(egui::Event::PointerMoved(to));
-        h.run_steps(1);
+        h.run_steps(12);
         h.event(egui::Event::PointerButton { pos: to, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() });
-        h.run_steps(2);
+        h.run_steps(30);
+    }
+
+    #[test]
+    fn a_pull_down_from_a_pages_top_syncs() {
+        let dir = tempfile::tempdir().unwrap();
+        let account = account().id;
+        let client = abs::Client::new("http://127.0.0.1:9", abs::DeviceInfo::new("test", "0")).unwrap();
+        for route in [Route::Home, Route::Library, Route::Stats, Route::Book("book-0".into())] {
+            let mut h = window(dir.path(), PHONE, |app| {
+                app.session.source = Some(std::sync::Arc::new(sources::AbsSource::new(account, client.clone(), vec![])));
+                // Under way already: the pull joins it, and asks no server.
+                app.sync.running = true;
+                app.ui.nav.go(route.clone());
+            });
+            // On a touch screen; with a mouse a drag from a label selects it.
+            let touch = |phase| egui::Event::Touch { device_id: egui::TouchDeviceId(1), id: egui::TouchId(0), phase, pos: pos2(200.0, 300.0), force: None };
+            h.input_mut().events.extend([touch(egui::TouchPhase::Start), touch(egui::TouchPhase::End)]);
+            h.run_steps(2);
+            let from = pos2(180.0, 200.0);
+            swipe(&mut h, from, from + vec2(0.0, 60.0));
+            assert!(!state(&h).sync.asked, "{route:?}: too short");
+            swipe(&mut h, from, from + vec2(0.0, 200.0));
+            assert!(state(&h).sync.asked, "{route:?}");
+            assert_eq!(state(&h).ui.nav.current(), &route, "the pull opened nothing");
+            h.state_mut().take();
+        }
     }
 
     #[test]
@@ -1230,7 +995,8 @@ mod tests {
             app.go(Route::Library);
             app.go(book_route(0));
         });
-        swipe(&mut h, pos2(4.0, 300.0), pos2(4.0 + shell::kit::BACK_TRAVEL - 12.0, 300.0));
+        let commit = shell::kit::BACK_COMMIT * PHONE[0];
+        swipe(&mut h, pos2(4.0, 300.0), pos2(4.0 + commit - 12.0, 300.0));
         assert_eq!(state(&h).ui.nav.current(), &book_route(0), "short of the travel");
         swipe(&mut h, pos2(40.0, 300.0), pos2(200.0, 300.0));
         assert_eq!(state(&h).ui.nav.current(), &book_route(0), "from inside the page");

@@ -24,18 +24,21 @@ pub enum SourceChip {
 /// A chip's height, and the room between two.
 const CHIP_H: f32 = 26.0;
 const GAP: f32 = 6.0;
+/// A chip's height on a touch screen, in a target a thumb's height.
+const CHIP_TOUCH_H: f32 = 34.0;
 
 /// All sources, lit while no chip narrows the page, then each source's
 /// chip, lit while it's one of those shown; they wrap when the row is full.
 /// A source that needs attention has its name in the warning colour, and
-/// its state in its tooltip and its name for a screen reader.
+/// its state in its tooltip and its name for a screen reader. On a touch
+/// screen ([`super::touch`]) they're larger, each in a thumb's target.
 pub fn source_chips(ui: &mut Ui, sources: &[SourceInfo<'_>], scope: &Scope) -> Option<SourceChip> {
     if sources.len() < 2 || !scope.is_all() {
         return None;
     }
     let mut picked = None;
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(GAP, GAP);
+        ui.spacing_mut().item_spacing = vec2(GAP, if super::touch(ui.ctx()) { 0.0 } else { GAP });
         if chip(ui, None, "All sources", !scope.has_chips(), false).clicked() {
             picked = Some(SourceChip::All);
         }
@@ -55,7 +58,9 @@ pub fn source_chips(ui: &mut Ui, sources: &[SourceInfo<'_>], scope: &Scope) -> O
 /// a source.
 fn chip(ui: &mut Ui, source: Option<&SourceInfo<'_>>, text: &str, on: bool, trouble: bool) -> egui::Response {
     let t = Tokens::of(ui);
-    let font = if on { FontId::new(12.0, semibold()) } else { FontId::proportional(12.0) };
+    let touch = super::touch(ui.ctx());
+    let (size, height, pad) = if touch { (13.0, CHIP_TOUCH_H, 14.0) } else { (12.0, CHIP_H, 11.0) };
+    let font = if on { FontId::new(size, semibold()) } else { FontId::proportional(size) };
     let ink = if trouble {
         t.warn
     } else if on {
@@ -65,16 +70,18 @@ fn chip(ui: &mut Ui, source: Option<&SourceInfo<'_>>, text: &str, on: bool, trou
     };
     let galley = ui.painter().layout_no_wrap(text.to_owned(), font, ink);
     let lead = if source.is_some() { 2.0 * DOT_R + 6.0 } else { 0.0 };
-    let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + lead + 22.0, CHIP_H), Sense::click());
+    let least = if touch { super::TOUCH_TARGET } else { 0.0 };
+    let (hit, resp) = ui.allocate_exact_size(vec2(galley.size().x + lead + 2.0 * pad, height).max(vec2(least, least)), Sense::click());
+    let rect = egui::Rect::from_center_size(hit.center(), vec2(hit.width(), height));
     if ui.is_rect_visible(rect) {
-        let fill = match (on, resp.hovered()) {
+        let fill = match (on, resp.hovered() || (touch && resp.is_pointer_button_down_on())) {
             (true, hot) => t.accent.gamma_multiply(if hot { 0.24 } else { 0.16 }),
             (false, true) => t.selected,
             (false, false) => t.field,
         };
-        ui.painter().rect_filled(rect, CHIP_H / 2.0, fill);
-        focus_ring(ui, &resp, rect, CHIP_H / 2.0);
-        let x = rect.left() + 11.0;
+        ui.painter().rect_filled(rect, height / 2.0, fill);
+        focus_ring(ui, &resp, rect, height / 2.0);
+        let x = rect.left() + (rect.width() - lead - galley.size().x) / 2.0;
         if let Some(s) = source {
             source_dot(ui, pos2(x + DOT_R, rect.center().y), s.color);
         }

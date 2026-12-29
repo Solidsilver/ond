@@ -29,6 +29,9 @@ pub struct Serve {
     /// Drop the first connection after this many body bytes: a download that
     /// ends early.
     pub cut: Option<usize>,
+    /// Hang up without an answer on this many connections after the first: a
+    /// network that's gone for a while. [`RangeServer::requests`] leaves them out.
+    pub gone: usize,
     /// Claimed in `Content-Range` beyond the real length (an estimated
     /// transcode size).
     pub declared_extra: u64,
@@ -57,6 +60,7 @@ impl Serve {
             gate_after: None,
             gate_before_body: false,
             cut: None,
+            gone: 0,
             declared_extra: 0,
             star_total: false,
             no_length: false,
@@ -95,7 +99,11 @@ impl RangeServer {
             for conn in listener.incoming() {
                 let Ok(conn) = conn else { break };
                 let (data, log, gate) = (data.clone(), log.clone(), open.clone());
-                let first = served.fetch_add(1, Ordering::Relaxed) == 0;
+                let nth = served.fetch_add(1, Ordering::Relaxed);
+                if (1..=opts.gone).contains(&nth) {
+                    continue;
+                }
+                let first = nth == 0;
                 thread::spawn(move || serve(conn, &data, opts, first, &log, &gate));
             }
         });

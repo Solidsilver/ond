@@ -57,6 +57,8 @@ impl Failure {
 impl From<subsonic::Error> for Failure {
     fn from(e: subsonic::Error) -> Self {
         match e {
+            // "error sending request" says less than this.
+            subsonic::Error::Http(ref h) if h.is_connect() || h.is_timeout() => Failure::Network("Couldn't reach the server".into()),
             subsonic::Error::Http(_) => Failure::Network(e.to_string()),
             // A login page where the API should be is the server's (or its proxy's) doing, not the network's.
             subsonic::Error::Url(_) | subsonic::Error::Decode(_) | subsonic::Error::NotApi(_) | subsonic::Error::Api { .. } => Failure::Server(e.to_string()),

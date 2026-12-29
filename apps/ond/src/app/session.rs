@@ -2,9 +2,10 @@
 //! first-run sheet, `onboarding`), connecting, going offline and coming
 //! back, and signing out.
 
-use super::OndApp;
+use super::{Action, OndApp};
+use crate::bridge::ListKey;
 use crate::favorites::Favorites;
-use crate::nav::Nav;
+use crate::nav::{Nav, Route};
 use crate::settings::Settings;
 use crate::source::Src;
 use crate::theme::Tokens;
@@ -416,6 +417,80 @@ impl OndApp {
         }
     }
 
+    /// The sources the pages show, by the switcher's scope. `None` stands for
+    /// the one session there is before any source has its own.
+    fn shown_sources(&self) -> Vec<Option<accounts::AccountId>> {
+        if self.multi.bridges.is_empty() {
+            return vec![None];
+        }
+        self.multi.bridges.keys().copied().filter(|a| self.session.scope.includes(*a)).map(Some).collect()
+    }
+
+    fn shown_sessions(&self) -> impl Iterator<Item = &SourceSession> {
+        self.shown_sources().into_iter().filter_map(|a| match a {
+            Some(account) => self.session.get(account),
+            None => Some(&*self.session),
+        })
+    }
+
+    /// Whether a refresh has something to ask: a source that syncs, or a
+    /// server to look for. Not while working offline by choice.
+    pub(super) fn can_refresh(&self) -> bool {
+        self.shown_sessions().any(|s| {
+            let syncs = s.live().is_some_and(|source| source.paged().is_some() || source.local().is_some());
+            (s.unreachable || syncs) && !(self.session.work_offline && s.source_caps().network)
+        })
+    }
+
+    pub(super) fn refreshing(&self) -> bool {
+        self.shown_sessions().any(|s| s.sync.albums || s.sync.tracks)
+    }
+
+    /// Syncs the sources on show, and loads again what the page has that a
+    /// sync doesn't bring. A server that's away is tried at once instead;
+    /// reconnecting syncs by itself.
+    pub(super) fn refresh(&mut self) {
+        let mut away = false;
+        for account in self.shown_sources() {
+            away |= match account {
+                Some(account) => self.with_source(account, Self::refresh_source),
+                None => self.refresh_source(),
+            };
+        }
+        if away {
+            return self.show_notice("Reconnecting…");
+        }
+        let reload = match self.ui.nav.current() {
+            Route::Album(id) => Some(ListKey::Album(id.clone())),
+            // Ond's own playlists are on this device.
+            Route::Playlist { id, .. } if !id.starts_with("ond:") => Some(ListKey::Playlist(id.clone())),
+            _ => None,
+        };
+        if let Some(key) = reload {
+            self.apply(Action::Reload(key));
+        }
+    }
+
+    /// [`refresh`](Self::refresh) for the source in focus. Returns whether
+    /// its server is away.
+    fn refresh_source(&mut self) -> bool {
+        if self.session.work_offline && self.session.source_caps().network {
+            return false;
+        }
+        if self.session.unreachable {
+            self.bridge.retry_now();
+            return true;
+        }
+        let Some(source) = self.session.live().cloned() else { return false };
+        self.apply_inner(Action::SyncNow);
+        match self.ui.nav.current() {
+            Route::Recent | Route::Playlists => self.bridge.fetch_home(source),
+            Route::Favorites => self.bridge.fetch_starred(Some(source)),
+            _ => {}
+        }
+        false
+    }
+
     /// Another server or user signed in: what was shown came from the old one.
     /// The library database was cleared already; this drops the in-memory copy,
     /// the queue and the cached audio, which a sync then refills.
@@ -561,6 +636,9 @@ impl OndApp {
         };
         let t = Tokens::of(ui);
         let w = ui.available_width();
+        // On a phone each field, button and link is a thumb's height.
+        let touch = kit::touch(ui.ctx());
+        let target = if touch { kit::TOUCH_TARGET } else { 0.0 };
         let mut enter = false;
         ui.add_enabled_ui(!form.busy, |ui| {
             let field = |ui: &mut egui::Ui, label: &str, text: &mut String, hint: &str, password: bool, locked: bool, focus: bool| {
@@ -584,7 +662,7 @@ impl OndApp {
                         });
                     return false;
                 }
-                kit::TextField::new(label).hint(hint).password(password).focus(focus).show_input(ui, text)
+                kit::TextField::new(label).height(target).hint(hint).password(password).focus(focus).show_input(ui, text)
             };
             enter |= field(ui, "Server", &mut form.server, "https://music.example.com", false, locked.0, first == Some(0));
             if !locked.0 {
@@ -597,7 +675,7 @@ impl OndApp {
         });
         ui.add_space(18.0);
         let label = if form.busy { "Connecting…" } else { "Connect" };
-        let resp = kit::form_button(ui, label, true, form.busy.then_some(true));
+        let resp = kit::form_button_sized(ui, label, true, form.busy.then_some(true), kit::FORM_BUTTON_H.max(target));
         if form.busy {
             ui.ctx().request_repaint_after(Duration::from_millis(33));
         }
@@ -611,7 +689,7 @@ impl OndApp {
         if form.busy {
             ui.add_space(16.0);
             ui.vertical_centered(|ui| {
-                if crate::widgets::link(ui, "Cancel", egui::FontId::proportional(12.0), t.accent).clicked() {
+                if kit::link_sized(ui, "Cancel", egui::FontId::proportional(12.0), t.accent, target).clicked() {
                     cancel = true;
                 }
             });
@@ -619,7 +697,7 @@ impl OndApp {
         if form.closable {
             ui.add_space(if form.busy { 8.0 } else { 16.0 });
             ui.vertical_centered(|ui| {
-                if crate::widgets::link(ui, "Keep browsing offline", egui::FontId::proportional(12.0), t.accent).clicked() {
+                if kit::link_sized(ui, "Keep browsing offline", egui::FontId::proportional(12.0), t.accent, target).clicked() {
                     close = true;
                 }
             });

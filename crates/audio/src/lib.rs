@@ -119,6 +119,7 @@ mod coreaudio;
 mod decode;
 mod device;
 mod dither;
+mod health;
 mod output;
 pub mod replaygain;
 mod resample;
@@ -129,7 +130,7 @@ pub mod tap;
 
 pub use channels::ChannelChange;
 pub use crossbeam_channel::Receiver as EventReceiver;
-pub use device::{DeviceEvent, DeviceInfo, DeviceKind, DeviceVolume};
+pub use device::{DeviceEvent, DeviceInfo, DeviceKind, DeviceVolume, PlayingOn};
 pub(crate) use output::RingCtl;
 pub use output::{OutputBackend, OutputError, RingInput, StreamFormat};
 pub use replaygain::{GainConfig, GainMode, ReplayGain};
@@ -137,7 +138,7 @@ pub use signal::{BitPerfectStatus, DeviceCaps, GainState, RateRange, SignalPath,
 pub(crate) use signal::{adjust, assess, choose_rate};
 use streamcache::{CacheKey, StreamCache};
 
-use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
+use crossbeam_channel::{Receiver, Select, Sender, TryRecvError, unbounded};
 use decode::{DecoderMsg, Session};
 use replaygain::{TrackGains, applied_gain};
 use std::collections::HashMap;
@@ -285,8 +286,16 @@ pub enum Command {
 pub enum ErrorKind {
     /// The file is missing, or its stream could not be fetched.
     Unavailable,
-    /// Decode, output, permission and other failures of an available file.
+    /// Decode, permission and other failures of an available file.
     Other,
+    /// The sound output failed or wouldn't open; the track is fine. When it
+    /// ends playback, the track waits paused where it was, and a resume (or
+    /// another output) carries on from there.
+    Output,
+    /// The sound server restarted after a sandboxed app (a Flatpak) started,
+    /// and the app can't reach the new one until it starts again: no retry
+    /// helps, so none is made. The track waits paused, as for `Output`.
+    OutputOutOfReach,
 }
 
 #[derive(Debug, Clone)]
@@ -328,6 +337,11 @@ pub enum Event {
     /// bit-perfect mode); `None` when there's none to set. Sent when it
     /// changes, whoever changed it.
     DeviceVolume(Option<DeviceVolume>),
+    /// Which output the music comes out of, or with nothing playing would:
+    /// the sound server's word for it on Linux, the device in use elsewhere.
+    /// `None` when that can't be known. Sent when it changes, also when the
+    /// system moved the music by itself.
+    PlayingOn(Option<PlayingOn>),
     /// Playback reached the end of the last queued track.
     Ended {
         track_id: String,
@@ -555,22 +569,31 @@ impl Status {
     }
 }
 
-/// How often the engine checks on playback while something is happening.
+/// How often the engine checks on playback while something is about to happen
+/// that only the callback sees: a track boundary, the end, a stall's end.
 const TICK: Duration = Duration::from_millis(10);
 /// The longest a format change waits for the old stream's last buffer to play
-/// (normally one device period).
-const REOPEN_DRAIN_WAIT: Duration = Duration::from_millis(250);
+/// (normally one device period; two of 150 ms over Bluetooth on Linux).
+const REOPEN_DRAIN_WAIT: Duration = Duration::from_millis(500);
+/// How often it checks while a track simply plays. What the decoder has to say
+/// wakes it at once, and a phone with its screen off sleeps in between.
+const STEADY_TICK: Duration = Duration::from_millis(200);
 /// The longest it sleeps while stopped or paused (it still notices devices
 /// coming and going). A command always wakes it at once.
 const IDLE_TICK: Duration = Duration::from_millis(250);
 /// How often the device's own volume is checked for changes made elsewhere.
 const DEVICE_VOLUME_EVERY: Duration = Duration::from_millis(500);
+/// How often the output in use is looked at (the backend knows it already).
+const PLAYING_ON_EVERY: Duration = Duration::from_millis(200);
 
-/// The next wait after a quiet one: back to `TICK` while playing or loading,
-/// otherwise doubling up to `IDLE_TICK`, so a stopped engine barely wakes.
-fn next_wait(wait: Duration, state: PlayState) -> Duration {
+/// The next wait after a quiet one: `TICK` while loading or when a track is
+/// playing towards something (see [`Engine::imminent`]), `STEADY_TICK` while
+/// it simply plays, otherwise doubling up to `IDLE_TICK`, so a stopped engine
+/// barely wakes.
+fn next_wait(wait: Duration, state: PlayState, imminent: bool) -> Duration {
     match state {
         PlayState::Stopped | PlayState::Paused => (wait * 2).min(IDLE_TICK),
+        PlayState::Playing if !imminent => STEADY_TICK,
         _ => TICK,
     }
 }
@@ -656,6 +679,10 @@ pub fn spawn(config: EngineConfig, backend: Box<dyn OutputBackend>, cache: Optio
                 lost: None,
                 restarting: false,
                 device_volume: (None, Instant::now()),
+                playing_on: (None, Instant::now()),
+                recovery: None,
+                paused_since: None,
+                suspended: false,
             }
             .run(cmd_rx);
             // The engine (and its backend) is gone: the device is released.
@@ -691,8 +718,46 @@ struct OpenRing {
     ctl: Arc<RingCtl>,
 }
 
+/// When to try again after the stream died, one wait per try. The first is
+/// nearly at once: the server may be back (or only the stream was lost).
+/// Together they cover a sound server's restart; then playback pauses with an
+/// error rather than go on trying, and tries again when resumed.
+#[cfg(not(test))]
+const REOPEN_WAITS: [Duration; 8] = [
+    Duration::from_millis(100),
+    Duration::from_millis(500),
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(5),
+    Duration::from_secs(5),
+    Duration::from_secs(5),
+];
+#[cfg(test)]
+const REOPEN_WAITS: [Duration; 8] = [Duration::from_millis(200); 8];
+/// A new stream that has lasted this long ends the count of tries.
+const REOPEN_HELD: Duration = Duration::from_secs(10);
+/// How long a paused track's stream goes on asking for audio (and playing
+/// silence) before it's [suspended](OutputBackend::suspend), so the device
+/// can sleep. A pause shorter than this resumes without a wake.
+#[cfg(not(test))]
+const SUSPEND_AFTER: Duration = Duration::from_secs(5);
+#[cfg(test)]
+const SUSPEND_AFTER: Duration = Duration::from_millis(300);
+
+/// Getting the output back after its stream died.
+struct Recovery {
+    tries: usize,
+    /// When the last new stream opened.
+    opened: Instant,
+    /// What to start again, and when: on a resume when there's no time (the
+    /// tries ran out). `None` while a try is under way or its stream plays.
+    waiting: Option<(Resume, Option<Instant>)>,
+}
+
 /// Where to start a track over: from [`Engine::take_position`], or a seek
 /// target.
+#[derive(Clone)]
 struct Resume {
     src: TrackSource,
     at: Duration,
@@ -739,24 +804,37 @@ struct Engine {
     restarting: bool,
     /// The device volume last reported, and when it was last looked at.
     device_volume: (Option<DeviceVolume>, Instant),
+    /// The output last reported, and when it was last looked at.
+    playing_on: (Option<PlayingOn>, Instant),
+    /// The stream died lately.
+    recovery: Option<Recovery>,
+    /// Since when the track has been paused with a stream open, or `None`
+    /// once the stream is suspended (see [`Engine::suspend_while_paused`]).
+    paused_since: Option<Instant>,
+    /// The stream is suspended.
+    suspended: bool,
 }
 
 impl Engine {
     fn run(mut self, commands: Receiver<Command>) {
         let mut wait = TICK;
         loop {
-            match commands.recv_timeout(wait) {
-                Ok(Command::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
+            self.sleep(&commands, wait);
+            match commands.try_recv() {
+                Ok(Command::Shutdown) | Err(TryRecvError::Disconnected) => break,
                 Ok(cmd) => {
                     self.handle(cmd);
                     wait = TICK;
                 }
-                Err(RecvTimeoutError::Timeout) => wait = next_wait(wait, self.status.state()),
+                Err(TryRecvError::Empty) => wait = next_wait(wait, self.status.state(), self.imminent()),
             }
+            self.suspend_while_paused();
+            self.poll_stream();
             self.poll_session();
             self.poll_fetch();
             self.poll_devices();
             self.poll_device_volume(false);
+            self.poll_playing_on();
         }
         self.stop();
         if let Some(cache) = &self.cache {
@@ -764,7 +842,31 @@ impl Engine {
         }
     }
 
+    /// Waits for a command or the decoder, `wait` at most.
+    fn sleep(&self, commands: &Receiver<Command>, wait: Duration) {
+        let mut select = Select::new();
+        select.recv(commands);
+        // A finished decoder's channel is closed, which reads as ready for good.
+        if let Some(session) = self.session.as_ref().filter(|s| !s.finished()) {
+            select.recv(session.msgs());
+        }
+        let _ = select.ready_timeout(wait);
+    }
+
+    /// The output is on its way to something only polling shows, because the
+    /// callback can't send anything: the next track, whose first samples are
+    /// already queued, the end of the last one, or a stream not open yet.
+    fn imminent(&self) -> bool {
+        self.ring.is_none() || self.tracks.len() as u64 > self.out_seq + 1 || self.session.as_ref().is_none_or(Session::finished)
+    }
+
     fn handle(&mut self, cmd: Command) {
+        // Whatever comes may need the callback (a seek's flush, a resume) or
+        // close the stream: it asks for audio again first, and is suspended
+        // again once it has been still a while.
+        if !matches!(cmd, Command::Pause) {
+            self.wake();
+        }
         match cmd {
             Command::Play(src) => {
                 // A new queue: whatever the old one had lined up doesn't follow this track.
@@ -790,6 +892,10 @@ impl Engine {
                     // Playing once there's a stream.
                     let state = if self.ring.is_some() { PlayState::Playing } else { PlayState::Loading };
                     self.status.set_state(state);
+                    // Paused after the output's tries ran out: try it again now.
+                    if let Some((_, due @ None)) = self.recovery.as_mut().and_then(|r| r.waiting.as_mut()) {
+                        *due = Some(Instant::now());
+                    }
                 }
             }
             Command::Stop => {
@@ -832,7 +938,7 @@ impl Engine {
                     }
                 }
                 Err(e) => {
-                    let _ = self.events.send(Event::Error { kind: ErrorKind::Other, track_id: None, message: e.to_string() });
+                    let _ = self.events.send(Event::Error { kind: ErrorKind::Output, track_id: None, message: e.to_string() });
                 }
             },
             Command::DeviceModes(modes) => self.device_modes = modes,
@@ -909,14 +1015,106 @@ impl Engine {
     }
 
     fn stop(&mut self) {
-        self.halt(false);
+        self.recovery = None;
+        self.halt(false, Duration::ZERO);
+    }
+
+    /// Suspends the stream once the track has been paused with it open for
+    /// [`SUSPEND_AFTER`]. The session goes on (a download, the next track's
+    /// prefetch) and the ring keeps what it has, so a resume carries on at
+    /// once, from the same sample.
+    fn suspend_while_paused(&mut self) {
+        let idle = self.status.state() == PlayState::Paused && self.ring.is_some() && !self.suspended;
+        match self.paused_since {
+            Some(since) if idle && since.elapsed() >= SUSPEND_AFTER => {
+                self.paused_since = None;
+                self.suspended = self.backend.suspend();
+                if self.suspended {
+                    tracing::debug!("paused a while: the output stops asking for audio");
+                }
+            }
+            Some(_) if idle => {}
+            _ => self.paused_since = idle.then(Instant::now),
+        }
+    }
+
+    /// Starts a suspended stream asking for audio again.
+    fn wake(&mut self) {
+        if std::mem::take(&mut self.suspended) {
+            self.backend.wake();
+        }
+        self.paused_since = None;
+    }
+
+    /// Starts the stream again when it has died, and the track with it.
+    fn poll_stream(&mut self) {
+        if let Some(recovery) = &mut self.recovery {
+            if recovery.waiting.as_ref().is_some_and(|(_, due)| due.is_some_and(|due| Instant::now() >= due)) {
+                // Paused or not as it is by now.
+                let resume = self.take_position();
+                if let Some(recovery) = &mut self.recovery {
+                    recovery.waiting = None;
+                }
+                if let Some(resume) = resume {
+                    self.resume(resume);
+                }
+                return;
+            }
+            if self.ring.is_some() && recovery.opened.elapsed() >= REOPEN_HELD {
+                self.recovery = None;
+            }
+        }
+        if self.ring.is_some() && self.backend.stream_lost() {
+            tracing::info!("the output's stream died; opening another");
+            self.recover(true, "the sound output stopped".into(), false);
+        }
+    }
+
+    /// Lets go of a stream that died or wouldn't open, to try again in a
+    /// moment. Until then the track is loading (or paused) where it was. After
+    /// the last try it pauses there, with `why` as the error, and lets go of
+    /// the device: the server may be gone for good, or another app took the
+    /// hardware. Nothing else is wrong with the track, so it isn't dropped.
+    /// An output [out of reach](ErrorKind::OutputOutOfReach) gets no tries.
+    fn recover(&mut self, announced: bool, why: String, out_of_reach: bool) {
+        let tries = self.recovery.as_ref().map_or(0, |r| r.tries);
+        // A seek it was holding for is where playback was going.
+        let sought = self.held_seek.map(|(_, to)| to);
+        let Some(mut resume) = self.take_position() else { return self.stop() };
+        resume.at = sought.unwrap_or(resume.at);
+        resume.announced &= announced;
+        let wait = if out_of_reach { None } else { REOPEN_WAITS.get(tries) };
+        let total = self.status.total_frames.load(Ordering::Relaxed);
+        self.halt(wait.is_some(), resume.at);
+        self.status.total_frames.store(total, Ordering::Relaxed);
+        let opened = Instant::now();
+        let Some(wait) = wait else {
+            let kind = if out_of_reach { ErrorKind::OutputOutOfReach } else { ErrorKind::Output };
+            let _ = self.events.send(Event::Error { kind, track_id: Some(resume.src.id.clone()), message: why });
+            resume.paused = true;
+            self.status.paused.store(true, Ordering::Relaxed);
+            self.status.set_state(PlayState::Paused);
+            self.recovery = Some(Recovery { tries: 0, opened, waiting: Some((resume, None)) });
+            return;
+        };
+        self.status.set_state(if resume.paused { PlayState::Paused } else { PlayState::Loading });
+        self.recovery = Some(Recovery { tries: tries + 1, opened, waiting: Some((resume, Some(opened + *wait))) });
+    }
+
+    /// The position shown while there's no stream to play from it.
+    fn show_waiting_at(&self, at: Duration) {
+        let (at, rate) = (at.as_secs_f64(), self.status.sample_rate.load(Ordering::Relaxed));
+        self.status.source_position_bits.store(at.to_bits(), Ordering::Relaxed);
+        self.status.frames_played.store((at / self.status.speed() as f64 * rate as f64) as u64, Ordering::Relaxed);
     }
 
     /// Stops the session and the stream. With `reopen`, a new session for the
     /// same device follows at once, so the backend may keep exclusive access
     /// (see [`OutputBackend::close_for_reopen`]). If that session never opens a
     /// stream, it ends in a plain [`stop`](Self::stop), which lets go.
-    fn halt(&mut self, reopen: bool) {
+    /// The position shown is `at` from here until the next stream's: it's
+    /// never zero in between, or an app saving it then would lose the place.
+    fn halt(&mut self, reopen: bool, at: Duration) {
         self.held_seek = None;
         self.opening = None;
         // From here on the old decode thread leaves `Status` alone (it may
@@ -926,6 +1124,7 @@ impl Engine {
         }
         // Synchronous: no callback runs after this. With the decoder silenced
         // too, the counters below stay reset.
+        self.suspended = false;
         if reopen {
             self.backend.close_for_reopen();
         } else {
@@ -936,8 +1135,7 @@ impl Engine {
         self.out_seq = 0;
         self.status.set_state(PlayState::Stopped);
         self.status.track_seq.store(0, Ordering::Relaxed);
-        self.status.frames_played.store(0, Ordering::Relaxed);
-        self.status.source_position_bits.store(0, Ordering::Relaxed);
+        self.show_waiting_at(at);
         self.status.total_frames.store(0, Ordering::Relaxed);
         self.status.fetched_bytes.store(0, Ordering::Relaxed);
         self.status.total_bytes.store(0, Ordering::Relaxed);
@@ -989,6 +1187,14 @@ impl Engine {
     }
 
     fn seek(&mut self, to: Duration) {
+        if let Some((resume, _)) = self.recovery.as_mut().and_then(|r| r.waiting.as_mut()) {
+            // Nothing is open: the next try starts there.
+            resume.at = to;
+            let track_id = resume.src.id.clone();
+            self.show_waiting_at(to);
+            let _ = self.events.send(Event::Seeked { track_id, position_secs: to.as_secs_f64() });
+            return;
+        }
         let Some(session) = &self.session else { return };
         // The decoder can only reposition the track it's on. Once it has exited
         // (the queue's last track is fully decoded, or the next one failed) or
@@ -1066,13 +1272,19 @@ impl Engine {
     /// opened, at the position the session was asked to start from.
     fn take_position(&self) -> Option<Resume> {
         let state = self.status.state();
+        if let Some((resume, _)) = self.recovery.as_ref().and_then(|r| r.waiting.as_ref()) {
+            return Some(Resume { paused: state == PlayState::Paused, ..resume.clone() });
+        }
         if self.session.is_none() || state == PlayState::Stopped {
             return None;
         }
         let paused = state == PlayState::Paused;
         if let Some(t) = self.current() {
             let at = Duration::from_secs_f64(self.status.source_position_secs());
-            return Some(Resume { src: t.src.clone(), at, paused, announced: true });
+            // Decoded but with no stream yet (its first one wouldn't open), the
+            // UI hasn't heard of it either.
+            let announced = self.ring.is_some() || self.restarting;
+            return Some(Resume { src: t.src.clone(), at, paused, announced });
         }
         // The UI hasn't heard this track start, unless this session is itself
         // a restart of one it has.
@@ -1092,7 +1304,7 @@ impl Engine {
     /// Restarts at a position from [`take_position`](Self::take_position), keeping pause.
     /// The device stays claimed for the reopen.
     fn resume(&mut self, Resume { src, at, paused, announced }: Resume) {
-        self.halt(true);
+        self.halt(true, at);
         self.begin(src, Some(at));
         self.restarting = announced;
         if paused {
@@ -1184,6 +1396,33 @@ impl Engine {
         if volume != self.device_volume.0 {
             self.device_volume.0 = volume;
             let _ = self.events.send(Event::DeviceVolume(volume));
+        }
+    }
+
+    /// Reports where the music comes out, when that has changed.
+    fn poll_playing_on(&mut self) {
+        if self.playing_on.1.elapsed() < PLAYING_ON_EVERY {
+            return;
+        }
+        self.playing_on.1 = Instant::now();
+        // On Linux the devices are sound cards, and which of them the server
+        // plays on is a guess. Elsewhere the device in use is what's heard.
+        let in_use = || {
+            let uid = self.current_device.as_ref().filter(|_| !cfg!(target_os = "linux"))?;
+            self.known.iter().find(|d| &d.uid == uid).map(|d| PlayingOn { name: d.name.clone(), kind: d.kind })
+        };
+        let on = self.backend.playing_on().or_else(in_use);
+        if on != self.playing_on.0 {
+            self.playing_on.0 = on.clone();
+            let _ = self.events.send(Event::PlayingOn(on));
+            if self.ring.is_some() && self.backend.wants_reopen() {
+                // A seek it was holding for is where playback was going.
+                let sought = self.held_seek.map(|(_, to)| to);
+                if let Some(mut resume) = self.take_position() {
+                    resume.at = sought.unwrap_or(resume.at);
+                    self.resume(resume);
+                }
+            }
         }
     }
 
@@ -1382,6 +1621,7 @@ impl Engine {
         }
         // Close first so the old callback can't touch the counters set below.
         // (The device itself may stay claimed: it's reopened right away.)
+        self.suspended = false;
         self.backend.close_for_reopen();
         self.out_seq = first_seq;
         self.status.track_seq.store(first_seq, Ordering::Release);
@@ -1404,13 +1644,24 @@ impl Engine {
         match self.backend.open(format, input, self.status.clone()) {
             Ok(()) => {
                 self.ring = Some(OpenRing { format, ctl });
+                if let Some(recovery) = &mut self.recovery {
+                    recovery.opened = Instant::now();
+                }
                 self.announce(false);
                 self.report_signal_path();
                 true
             }
+            // A format the device can't take won't change by waiting.
+            Err(e) if self.recovery.is_some() || !matches!(e, OutputError::Unsupported { .. }) => {
+                // The server may not be back yet, or be restarting just as a
+                // track starts.
+                tracing::info!("opening the output again: {e}");
+                self.recover(!reopened, e.to_string(), matches!(e, OutputError::OutOfReach));
+                false
+            }
             Err(e) => {
-                let track_id = self.current().map(|t| t.src.id.clone());
-                let _ = self.events.send(Event::Error { kind: ErrorKind::Other, track_id, message: e.to_string() });
+                let track_id = self.current().map(|t| t.src.id.clone()).or_else(|| self.opening.as_ref().map(|s| s.id.clone()));
+                let _ = self.events.send(Event::Error { kind: ErrorKind::Output, track_id, message: e.to_string() });
                 self.stop();
                 false
             }

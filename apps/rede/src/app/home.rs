@@ -57,7 +57,7 @@ impl ViewCtx<'_> {
             self.no_books(ui);
             return;
         }
-        egui::ScrollArea::vertical().id_salt("home").auto_shrink(false).show(ui, |ui| {
+        let out = egui::ScrollArea::vertical().id_salt("home").auto_shrink(false).show(ui, |ui| {
             let in_progress = self.books.in_progress(self.positions);
             let note = (!in_progress.is_empty()).then(|| format!("{} in progress", in_progress.len()));
             section_heading(ui, &t, "Continue listening", note);
@@ -79,6 +79,7 @@ impl ViewCtx<'_> {
                 self.book_row(ui, row, tile, tile, None);
             }
         });
+        shell::kit::note_scroll(ui.ctx(), out.state.clamped_offset().y);
     }
 
     /// The books in progress as cards, as many across as fit, in up to

@@ -625,6 +625,28 @@ impl OutputBackend for CoreAudioBackend {
         self.unit_failed
     }
 
+    /// The unit wouldn't start again, so nothing will ask for audio.
+    fn stream_lost(&mut self) -> bool {
+        self.unit_failed
+    }
+
+    /// Stops the unit and keeps it for [`wake`](OutputBackend::wake). Not
+    /// while we hold the device: it plays on (silence), as an exclusive
+    /// stream does on Linux, since a DAC may need a moment to lock on again
+    /// and would swallow the first notes.
+    fn suspend(&mut self) -> bool {
+        self.hogged.is_none() && self.open.as_mut().is_some_and(|open| open.unit.stop().is_ok())
+    }
+
+    fn wake(&mut self) {
+        if let Some(open) = &mut self.open
+            && let Err(e) = open.unit.start()
+        {
+            tracing::warn!("the output wouldn't play again: {e}");
+            self.unit_failed = true;
+        }
+    }
+
     /// Stops the stream and lets go of the device: an idle player never keeps
     /// other apps (or system sounds) off it. The next `open` takes it again.
     fn close(&mut self) {

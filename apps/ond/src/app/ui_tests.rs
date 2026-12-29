@@ -538,6 +538,24 @@ fn window(dir: &Path, size: Vec2, draw: fn(&mut egui::Ui, &mut OndApp)) -> Harne
     h
 }
 
+#[test]
+fn the_output_menu_names_the_sound_servers_output_when_no_card_is_listed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = full_window(dir.path());
+    // As in a Flatpak.
+    app_mut(&mut h).handle_engine(audio::Event::Devices { devices: Vec::new(), current: None });
+    h.run_steps(2);
+    h.get_by_label_contains("Output: System output").click();
+    h.run_steps(3);
+    assert!(h.query_by_label(crate::output::NONE_LISTED).is_some(), "until the server has said");
+    let on = audio::PlayingOn { name: "Technics EAH-AZ100".into(), kind: audio::DeviceKind::Bluetooth };
+    app_mut(&mut h).handle_engine(audio::Event::PlayingOn(Some(on)));
+    h.run_steps(3);
+    h.get_by_label("Technics EAH-AZ100");
+    assert!(h.query_by_label(crate::output::NONE_LISTED).is_none());
+    h.get_by_label_contains("Output: Technics EAH-AZ100");
+}
+
 /// Holding the alphabet rail's last letter takes the album grid to the end,
 /// and its first back to the start.
 #[test]
@@ -821,6 +839,7 @@ fn every_view_names_its_controls() {
     let mut h = full_window(dir.path());
     let routes = [
         Route::Recent,
+        Route::Library,
         Route::Albums,
         Route::Artists,
         Route::Songs,
@@ -1347,6 +1366,21 @@ fn sidebar_collapses_and_expands_from_its_button_and_shortcut() {
     app_mut(&mut h).command(crate::keys::Cmd::ToggleSidebar);
     h.run_steps(2);
     assert!(app_mut(&mut h).prefs_now().sidebar_collapsed);
+    *h.state_mut() = None;
+}
+
+#[test]
+fn the_rail_scrolls_clear_of_its_foot_in_the_smallest_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = full_window(dir.path());
+    let smallest = Vec2::from(shell::phone::DESKTOP_MIN);
+    reset(&mut h, smallest, Route::Recent);
+    h.run_steps(2);
+    let help = h.get_by_label(&crate::keys::shown("Keyboard shortcuts (⌘/)")).rect();
+    wheel(&mut h, pos2(26.0, 200.0), -400.0, 10);
+    h.run_steps(20);
+    let lists = h.get_by_label("Playlists").rect();
+    assert!(lists.bottom() <= help.top(), "{lists:?} is clear of {help:?}");
     *h.state_mut() = None;
 }
 

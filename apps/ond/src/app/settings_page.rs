@@ -13,10 +13,10 @@ use crate::settings::{PreferCopy, SourceKind};
 use crate::theme::{ThemePref, Tokens};
 use crate::visuals::visualizer::Pick;
 use crate::visuals::waveform::{self, Bars};
-use crate::widgets::{Head, ROW_PAD, choice, divider, group, managed, menu_label, row_with, secondary, secondary_danger, setting, switch, thin_slider};
+use crate::widgets::{Head, ROW_PAD, choice, divider, group, managed, menu_label, secondary, secondary_danger, setting, switch};
 use accounts::SourceState;
 use egui::{FontId, Rect, Sense, Ui, pos2, vec2};
-use shell::kit::{self, readout, step_slider};
+use shell::kit::{self, TOUCH_TARGET, readout};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Section {
@@ -61,12 +61,28 @@ impl Section {
             Section::About => "About",
         }
     }
+
+    /// Its icon and what it holds, in the compact layout's list of sections.
+    pub(super) fn summary(self) -> (Icon, &'static str) {
+        match self {
+            Section::Appearance => (Icon::Display, "Size, colors and lists"),
+            Section::Playback => (Icon::Play, "Volume and streaming quality"),
+            Section::Queue => (Icon::Queue, "Where added songs go"),
+            Section::Output => (Icon::Volume, "Devices and bit-perfect"),
+            Section::Offline => (Icon::Download, "Downloads and storage"),
+            Section::Library => (Icon::Disc, "Syncing and analysis"),
+            Section::Sources => (Icon::Server, "Servers and music folders"),
+            Section::Account => (Icon::Person, "Who's signed in"),
+            Section::Experimental => (Icon::Star, "Things still being tried out"),
+            Section::About => (Icon::Help, "Version, updates and credits"),
+        }
+    }
 }
 
 impl OndApp {
     /// The sections that apply to the source in use: Offline for one whose
     /// music downloads or that can be unreachable, Account for a server.
-    fn sections(&self) -> Vec<Section> {
+    pub(super) fn sections(&self) -> Vec<Section> {
         let caps = self.session.caps();
         Section::ALL
             .into_iter()
@@ -79,11 +95,25 @@ impl OndApp {
     }
 
     pub(super) fn settings_window(&mut self, ctx: &egui::Context) {
+        if self.ui.phone.frame.compact {
+            return self.phone_settings(ctx);
+        }
         let sections = self.sections();
         let labels: Vec<&str> = sections.iter().map(|s| s.label()).collect();
         let at = sections.iter().position(|s| *s == self.ui.settings_section).unwrap_or(0);
         // Below the toolbar, so a narrow window's display keeps its times.
-        let window = kit::settings_window(ctx, super::toolbar::TOOLBAR_H, &labels, at, "settings-pane", |ui, i| match sections[i] {
+        let window = kit::settings_window(ctx, super::toolbar::TOOLBAR_H, &labels, at, "settings-pane", |ui, i| self.settings_section(ui, sections[i]));
+        if let Some(i) = window.clicked {
+            self.ui.settings_section = sections[i];
+        }
+        if window.close {
+            self.ui.overlay = None;
+        }
+    }
+
+    /// One section's settings.
+    pub(super) fn settings_section(&mut self, ui: &mut Ui, section: Section) {
+        match section {
             Section::Appearance => self.appearance_settings(ui),
             Section::Playback => self.playback_settings(ui),
             Section::Queue => self.queue_settings(ui),
@@ -94,12 +124,6 @@ impl OndApp {
             Section::Account => self.account_settings(ui),
             Section::Experimental => self.experimental_settings(ui),
             Section::About => self.about(ui),
-        });
-        if let Some(i) = window.clicked {
-            self.ui.settings_section = sections[i];
-        }
-        if window.close {
-            self.ui.overlay = None;
         }
     }
 
@@ -124,6 +148,7 @@ impl OndApp {
             hint: "Once a day, Ond looks on GitHub for a newer version and tells you when there is one.",
             check_locked: self.prefs.managed("updates").then_some(crate::managed::LOCKED),
             channel_locked: self.prefs.managed("update_channel").then_some(crate::managed::LOCKED),
+            touch: kit::touch(ui.ctx()),
         };
         let asked = kit::about_updates(ui, &about);
         self.actions.extend(asked.into_iter().map(Action::Update));
@@ -131,14 +156,15 @@ impl OndApp {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 18.0;
                 for (text, url) in [("Source code", crate::updates::REPO.to_owned()), ("Report a problem", format!("{}/issues", crate::updates::REPO))] {
-                    if crate::widgets::link(ui, text, FontId::proportional(13.0), t.accent).clicked() {
+                    if kit::link_sized(ui, text, FontId::proportional(13.0), t.accent, target(ui)).clicked() {
                         ui.ctx().open_url(egui::OpenUrl::new_tab(url));
                     }
                 }
             });
         });
-        group(ui, "Credits", kit::logo_credit);
-        group(ui, "Advanced", |ui| {
+        group(ui, "Credits", |ui| kit::logo_credit_sized(ui, target(ui)));
+        // The bar is for the desktop's layout: the compact one has no room for it.
+        group_if(!kit::touch(ui.ctx()), ui, "Advanced", |ui| {
             let hint = "The signal path, buffer, downloads, sync and server timing, in a thin bar along the bottom (⌥⌘I).";
             self.pref_switch(ui, "diagnostics_bar", "Show diagnostics bar", hint, self.ui.prefs.diagnostics_bar, PrefsAction::Diagnostics);
         });
@@ -149,9 +175,13 @@ impl OndApp {
     fn appearance_settings(&mut self, ui: &mut Ui) {
         group(ui, "Size", |ui| {
             let mut zoom = self.ui.prefs.zoom;
-            let hint = "⌘+ and ⌘− also zoom; ⌘0 goes back to 100%.";
+            let hint = if kit::touch(ui.ctx()) { "" } else { "⌘+ and ⌘− also zoom; ⌘0 goes back to 100%." };
             let changed = managed(ui, self.prefs.managed("zoom"), |ui| {
-                setting(ui, "Zoom", hint, |ui| shell::kit::stepper(ui, &mut zoom, &shell::zoom::STEPS, "zoom", shell::zoom::label))
+                let touch = kit::touch(ui.ctx());
+                control(ui, "Zoom", hint, |ui| match touch {
+                    true => kit::stepper_sized(ui, &mut zoom, &shell::zoom::STEPS, "zoom", TOUCH_TARGET, shell::zoom::label),
+                    false => kit::stepper(ui, &mut zoom, &shell::zoom::STEPS, "zoom", shell::zoom::label),
+                })
             });
             if changed {
                 self.actions.push(Action::Prefs(PrefsAction::Zoom(zoom)));
@@ -163,14 +193,26 @@ impl OndApp {
                 self.actions.push(Action::Prefs(PrefsAction::Theme(theme)));
             }
             let mut accent = self.ui.prefs.accent;
-            if managed(ui, self.prefs.managed("accent"), |ui| setting(ui, "Accent color", "", |ui| shell::kit::accent_swatches(ui, &mut accent))) {
+            let swatches = |ui: &mut Ui| {
+                if kit::touch(ui.ctx()) {
+                    // Two even rows in a phone's column, one where it's on its side.
+                    let one_row = (crate::theme::Accent::PRESETS.len() + 1) as f32 * TOUCH_TARGET;
+                    let rows = if ui.available_width() >= one_row + 160.0 { 1.0 } else { 2.0 };
+                    let head = Head { label: "Accent color", ..Default::default() };
+                    crate::widgets::row_sized(ui, head, rows * TOUCH_TARGET, |ui| kit::accent_swatches_touch(ui, &mut accent, TOUCH_TARGET))
+                } else {
+                    setting(ui, "Accent color", "", |ui| kit::accent_swatches(ui, &mut accent))
+                }
+            };
+            if managed(ui, self.prefs.managed("accent"), swatches) {
                 self.actions.push(Action::Prefs(PrefsAction::Accent(accent)));
             }
             let hint =
                 "The accent, the Player and the now-playing display follow the playing album's cover, and an album's or artist's page follows its own art.";
             self.pref_switch(ui, "adapt_colors", "Adapt colors to the album art", hint, self.ui.prefs.adapt_colors, PrefsAction::AdaptColors);
         });
-        group(ui, "Artwork", |ui| {
+        // The compact Player has no backdrop.
+        group_if(!kit::touch(ui.ctx()), ui, "Artwork", |ui| {
             let hint = "A soft, dimmed copy of the cover behind the Player and Mini.";
             self.pref_switch(ui, "backdrop", "Blurred artwork", hint, self.ui.prefs.backdrop, PrefsAction::Backdrop);
         });
@@ -186,7 +228,11 @@ impl OndApp {
             }
         });
         group(ui, "Lists", |ui| {
-            let hint = "Letters beside Albums, Artists and Songs when they're sorted by name. Click or drag along them to jump.";
+            let hint = if kit::touch(ui.ctx()) {
+                "Letters beside Albums, Artists and Songs when they're sorted by name. Tap or drag along them to jump."
+            } else {
+                "Letters beside Albums, Artists and Songs when they're sorted by name. Click or drag along them to jump."
+            };
             self.pref_switch(ui, "alpha_rail", "Alphabet rail", hint, self.ui.prefs.alpha_rail, PrefsAction::AlphaRail);
             let hint = "Each artist's photo from the server beside their name in Artists, or their albums' covers or initials when the server has none.";
             self.pref_switch(ui, "artist_photos", "Artist photos", hint, self.ui.prefs.artist_photos, PrefsAction::ArtistPhotos);
@@ -255,7 +301,7 @@ impl OndApp {
                 Preset::Custom => "Your own mix of the settings below",
                 _ => "Works like the player you're used to; change anything below to make it your own",
             };
-            if setting(ui, "Style", hint, |ui| choice(ui, shown, &mut preset, None, |p| p.label().into())) {
+            if choice_row(ui, false, "Style", hint, shown, &mut preset, |p| p.label().into()) {
                 q = preset.prefs().unwrap_or(q);
             }
             let hint = q.play_next.hint();
@@ -266,7 +312,8 @@ impl OndApp {
             choice_row(ui, self.prefs.managed("queue.on_play"), "Playing something new", hint, &OnPlay::ALL, &mut q.on_play, |o| o.label().into());
             let hint = q.clear.hint();
             choice_row(ui, self.prefs.managed("queue.clear"), "Clear removes", hint, &ClearWhat::ALL, &mut q.clear, |c| c.label().into());
-            note(ui, "Tracks you add show under “You added” in the queue. When they end up in more than one group, right-click one to bring them together.");
+            let how = if kit::touch(ui.ctx()) { "one's menu brings" } else { "right-click one to bring" };
+            note(ui, &format!("Tracks you add show under “You added” in the queue. When they end up in more than one group, {how} them together."));
         });
         if q != before {
             self.actions.push(Action::Prefs(PrefsAction::Queue(q)));
@@ -290,7 +337,7 @@ impl OndApp {
             paragraph(ui, "The eye hides a device from the output menu.");
             ui.add_space(10.0);
             if devices.is_empty() {
-                setting(ui, "No output devices found", "", |_| ());
+                setting(ui, crate::output::NONE_LISTED, "", |_| ());
             }
             let t = Tokens::of(ui);
             for (k, (name, list)) in sections.drain(..).enumerate() {
@@ -347,7 +394,10 @@ impl OndApp {
     fn device_card(&mut self, ui: &mut Ui, d: &audio::DeviceInfo, in_use: bool, hidden: bool, groups: &[String]) {
         let t = Tokens::of(ui);
         let open = self.ui.output_open.contains(&d.uid);
-        let (rect, head) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
+        let touch = kit::touch(ui.ctx());
+        let (rect, head) = ui.allocate_exact_size(vec2(ui.available_width(), if touch { kit::TOUCH_TARGET } else { 40.0 }), Sense::click());
+        // The name and what it can do, centred in the row.
+        let text_top = rect.center().y - 20.0;
         let dim = |c: egui::Color32| if hidden { c.gamma_multiply(0.5) } else { c };
         if open {
             // The card's top, behind the header; its body follows the settings.
@@ -362,13 +412,16 @@ impl OndApp {
         let x = rect.left() + 54.0;
         let name = ui.painter().layout_no_wrap(d.name.clone(), FontId::proportional(13.0), dim(t.text));
         let name_w = name.size().x;
-        ui.painter().galley(pos2(x, rect.top() + 6.0), name, dim(t.text));
+        ui.painter().galley(pos2(x, text_top + 6.0), name, dim(t.text));
         if in_use {
-            ui.painter().text(pos2(x + name_w + 8.0, rect.top() + 6.0), egui::Align2::LEFT_TOP, "in use", FontId::proportional(11.0), t.accent);
+            ui.painter().text(pos2(x + name_w + 8.0, text_top + 6.0), egui::Align2::LEFT_TOP, "in use", FontId::proportional(11.0), t.accent);
         }
-        ui.painter().text(pos2(x, rect.top() + 23.0), egui::Align2::LEFT_TOP, d.capability_line(), FontId::proportional(11.0), dim(t.muted));
+        ui.painter().text(pos2(x, text_top + 23.0), egui::Align2::LEFT_TOP, d.capability_line(), FontId::proportional(11.0), dim(t.muted));
         // Shown or hidden in the output menu: the eye at the right, without opening the device.
-        let eye_rect = Rect::from_center_size(pos2(rect.right() - 22.0, rect.center().y), vec2(28.0, 28.0));
+        let eye_rect = Rect::from_center_size(
+            pos2(rect.right() - 22.0, rect.center().y),
+            if touch { vec2(kit::TOUCH_TARGET, kit::TOUCH_TARGET) } else { vec2(28.0, 28.0) },
+        );
         let eye = ui.interact(eye_rect, egui::Id::unique(("device-eye", &d.uid)), Sense::click());
         let eye_locked = self.prefs.managed("device_hidden");
         if eye.hovered() && !eye_locked {
@@ -379,9 +432,9 @@ impl OndApp {
         let eye_tip = if eye_locked {
             crate::managed::LOCKED.to_owned()
         } else if hidden {
-            "Hidden from the output menu. Click to show.".into()
+            if touch { "Hidden from the output menu. Show it." } else { "Hidden from the output menu. Click to show." }.into()
         } else {
-            "Shown in the output menu. Click to hide.".into()
+            if touch { "Shown in the output menu. Hide it." } else { "Shown in the output menu. Click to hide." }.into()
         };
         let eye_label = eye_tip.clone();
         eye.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, !eye_locked, !hidden, &eye_label));
@@ -402,16 +455,15 @@ impl OndApp {
             ui.add_space(2.0);
             return;
         }
-        let top = ui.cursor().top();
+        // Right under the header, whatever the list's own spacing.
+        let top = if touch { rect.bottom() } else { ui.cursor().top() };
         // The card behind the settings: its place in the paint order now, its size once they're laid out.
         let bg = ui.painter().add(egui::Shape::Noop);
         let inner = ui
             .scope_builder(egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(rect.left() + 54.0, top), pos2(rect.right() - 12.0, top + 400.0))), |ui| {
                 if d.can_bit_perfect() {
                     let mut mode = self.output.device_mode(d);
-                    let changed = managed(ui, self.output.mode_locked(Some(&d.uid)), |ui| {
-                        setting(ui, "Bit-perfect", "", |ui| crate::widgets::bit_perfect_switch(ui, &d.name, &mut mode)).changed()
-                    });
+                    let changed = managed(ui, self.output.mode_locked(Some(&d.uid)), |ui| crate::widgets::bit_perfect_row(ui, &d.name, &mut mode));
                     if changed {
                         self.actions.push(Action::Output(OutputAction::DeviceMode(d.uid.clone(), mode)));
                     }
@@ -421,9 +473,10 @@ impl OndApp {
                 let auto = crate::output::auto_group(d);
                 let locked = self.prefs.managed(&format!("device_groups.{}", d.uid));
                 managed(ui, locked, |ui| {
-                    setting(ui, "Group", "", |ui| {
-                        let resp = menu_label(ui, &place, t.text);
-                        egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+                    control(ui, "Group", "", |ui| {
+                        let resp = menu_button(ui, &place);
+                        let popup = egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+                        let body = |ui: &mut Ui| {
                             ui.set_min_width(180.0);
                             for g in groups {
                                 if ui.selectable_label(&place == g, g).clicked() {
@@ -435,13 +488,20 @@ impl OndApp {
                             }
                             ui.separator();
                             let draft = self.ui.group_drafts.entry(d.uid.clone()).or_default();
-                            let edit = ui.add(egui::TextEdit::singleline(draft).hint_text("New group…").desired_width(170.0));
+                            let field = egui::TextEdit::singleline(draft).hint_text("New group…");
+                            let edit = if touch {
+                                ui.add(field.desired_width(f32::INFINITY).min_size(vec2(0.0, TOUCH_TARGET)).align(egui::Align2::LEFT_CENTER))
+                            } else {
+                                ui.add(field.desired_width(170.0))
+                            };
+                            edit.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "New group"));
                             if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !draft.trim().is_empty() {
                                 self.actions.push(Action::Output(OutputAction::DeviceGroup(d.uid.clone(), draft.trim().to_owned())));
                                 draft.clear();
                                 ui.close();
                             }
-                        });
+                        };
+                        popup.show(|ui| kit::menu_body(ui, body));
                     })
                 });
                 ui.min_rect().bottom()
@@ -455,7 +515,6 @@ impl OndApp {
     }
 
     fn offline_settings(&mut self, ui: &mut Ui) {
-        let t = Tokens::of(ui);
         let snap = self.downloads.snap.clone();
         if snap.set_aside.is_some() {
             super::offline_page::set_aside_notice(ui, &snap, &mut self.actions, "settings");
@@ -474,13 +533,13 @@ impl OndApp {
         });
         group_if(caps.downloads, ui, "Storage", |ui| {
             managed(ui, self.prefs.managed("offline_limit_gb"), |ui| {
-                setting(ui, "Storage limit", &super::offline_page::storage_used(&snap), |ui| {
+                control(ui, "Storage limit", &super::offline_page::storage_used(&snap, kit::machine(ui.ctx())), |ui| {
                     let label = match snap.limit {
                         Some(b) => crate::fmt::bytes(b),
                         None => "No limit".to_owned(),
                     };
-                    let resp = menu_label(ui, &label, t.text);
-                    egui::Popup::menu(&resp).show(|ui| super::offline_page::limit_choices(ui, snap.limit, &mut self.actions));
+                    let resp = menu_button(ui, &label);
+                    shell::kit::menu(&resp, |ui| super::offline_page::limit_choices(ui, snap.limit, &mut self.actions));
                 })
             });
             let mut paused = snap.paused;
@@ -491,12 +550,13 @@ impl OndApp {
         group_if(caps.downloads, ui, "Location", |ui| {
             let dir = self.downloads.base.display().to_string();
             let folder_locked = self.prefs.managed("offline_dir");
-            row_with(ui, Head { label: "Download folder", tag: folder_locked.then_some(crate::managed::LOCKED), hint: &dir, path: true }, |ui| {
+            let head = Head { label: "Download folder", tag: folder_locked.then_some(crate::managed::LOCKED), hint: &dir, path: true };
+            control_with(ui, head, |ui| {
                 // Right to left: the last button first.
-                if ui.add_enabled_ui(!folder_locked, |ui| secondary(ui, "Change…")).inner.clicked() {
+                if ui.add_enabled_ui(!folder_locked, |ui| button(ui, "Change…")).inner.clicked() {
                     self.actions.push(Action::Offline(OfflineAction::Move));
                 }
-                if secondary(ui, &format!("Show in {}", crate::folder::FILE_MANAGER)).clicked() {
+                if button(ui, &format!("Show in {}", crate::folder::FILE_MANAGER)).clicked() {
                     self.actions.push(Action::Offline(OfflineAction::Reveal));
                 }
             });
@@ -518,16 +578,16 @@ impl OndApp {
                     None => "Not connected".to_owned(),
                 }
             };
-            setting(ui, &counts, &when, |ui| {
+            control(ui, &counts, &when, |ui| {
                 if self.session.sync.tracks {
-                    if secondary(ui, "Stop").clicked() {
+                    if button(ui, "Stop").clicked() {
                         self.actions.push(Action::StopSync);
                     }
                 } else {
                     let can = self.session.source.is_some() && self.session.online;
                     let why = if self.session.work_offline { "Offline mode" } else { "Not connected" };
                     let word = self.session.kind().sync;
-                    if ui.add_enabled_ui(can, |ui| secondary(ui, word)).inner.on_disabled_hover_text(why).clicked() {
+                    if ui.add_enabled_ui(can, |ui| button(ui, word)).inner.on_disabled_hover_text(why).clicked() {
                         self.actions.push(Action::SyncNow);
                     }
                 }
@@ -535,24 +595,25 @@ impl OndApp {
         });
         group(ui, "Analysis", |ui| self.analysis_settings(ui));
         group(ui, "Cache", |ui| {
+            let machine = kit::machine(ui.ctx());
             let art = self.art.disk_size();
             let hint = match art {
-                Some(0) => "Nothing kept on this computer.".to_owned(),
-                Some(n) => format!("{} on this computer. Covers download again as they're shown.", crate::fmt::bytes(n)),
+                Some(0) => format!("Nothing kept on this {machine}."),
+                Some(n) => format!("{} on this {machine}. Covers download again as they're shown.", crate::fmt::bytes(n)),
                 None => "Covers download again as they're shown.".to_owned(),
             };
-            setting(ui, "Cover art", &hint, |ui| {
-                if ui.add_enabled_ui(art != Some(0), |ui| secondary(ui, "Clear")).inner.clicked() {
+            control(ui, "Cover art", &hint, |ui| {
+                if ui.add_enabled_ui(art != Some(0), |ui| button(ui, "Clear")).inner.clicked() {
                     self.actions.push(Action::ClearArtCache);
                 }
             });
             let audio = self.cache.size();
             let hint = match audio {
-                0 => "Nothing kept on this computer.".to_owned(),
+                0 => format!("Nothing kept on this {machine}."),
                 n => format!("{} of tracks played lately. They stream again when played.", crate::fmt::bytes(n)),
             };
-            setting(ui, "Streamed audio", &hint, |ui| {
-                if ui.add_enabled_ui(audio > 0, |ui| secondary(ui, "Clear")).inner.clicked() {
+            control(ui, "Streamed audio", &hint, |ui| {
+                if ui.add_enabled_ui(audio > 0, |ui| button(ui, "Clear")).inner.clicked() {
                     self.actions.push(Action::ClearStreamCache);
                 }
             });
@@ -573,13 +634,13 @@ impl OndApp {
             } else {
                 format!("Analyzing {} of {} · {} left", p.done.min(p.total), p.total, crate::fmt::about(p.eta_secs))
             };
-            setting(ui, &status, &failed, |ui| {
+            control(ui, &status, &failed, |ui| {
                 // Right to left: the last button first.
-                if secondary(ui, "Stop").clicked() {
+                if button(ui, "Stop").clicked() {
                     self.actions.push(Action::Analysis(AnalysisAction::Stop));
                 }
                 let (label, paused) = if p.paused { ("Resume", false) } else { ("Pause", true) };
-                if secondary(ui, label).clicked() {
+                if button(ui, label).clicked() {
                     self.actions.push(Action::Analysis(AnalysisAction::Pause(paused)));
                 }
             });
@@ -596,8 +657,8 @@ impl OndApp {
                 let label = format!("{} not analyzed yet", crate::fmt::plural(n, "track"));
                 let eta = crate::fmt::about(crate::analyze::assumed_eta(secs));
                 let hint = if failed.is_empty() { eta } else { format!("{eta} · {failed}") };
-                setting(ui, &label, &hint, |ui| {
-                    if secondary(ui, "Analyze library").clicked() {
+                control(ui, &label, &hint, |ui| {
+                    if button(ui, "Analyze library").clicked() {
                         self.actions.push(Action::Analysis(AnalysisAction::Library));
                     }
                 });
@@ -631,6 +692,10 @@ impl OndApp {
             managed_switch(ui, self.prefs.managed("experimental.spectrum"), "Live spectrum", hint, &mut x.spectrum);
             let hint = "Frequency over time, scrolling in the Info tab. Uses more battery while music plays.";
             managed_switch(ui, self.prefs.managed("experimental.spectrogram"), "Spectrogram in Info", hint, &mut x.spectrogram);
+            // The visualizer has no touch controls yet.
+            if kit::touch(ui.ctx()) {
+                return;
+            }
             let hint = "A full-window light show: ⌘T opens it, Esc leaves. Keeps the graphics card busy while open.";
             managed_switch(ui, self.prefs.managed("experimental.visualizer"), "Visualizer", hint, &mut x.visualizer);
             if x.visualizer {
@@ -696,7 +761,7 @@ impl OndApp {
                     picked = Some((entry.id, event));
                 }
             }
-            if ui.add_enabled(!self.prefs.managed("sources"), egui::Button::new("Add source…")).clicked() {
+            if add_source(ui, !self.prefs.managed("sources")) {
                 self.actions.push(Action::Onboarding(kit::OnboardingEvent::AddAnother));
             }
         });
@@ -787,7 +852,7 @@ impl OndApp {
                     self.actions.push(action);
                 }
             }
-            if ui.add_enabled(!self.prefs.managed("sources"), egui::Button::new("Add source…")).clicked() {
+            if add_source(ui, !self.prefs.managed("sources")) {
                 self.actions.push(Action::Onboarding(kit::OnboardingEvent::AddAnother));
             }
         });
@@ -848,8 +913,9 @@ impl OndApp {
             setting(ui, "Status", "", |ui| value(ui, text, color));
         });
         group(ui, "Signed in", |ui| {
-            setting(ui, &user, "Signing out forgets the saved password. Downloads stay on this computer.", |ui| {
-                if secondary_danger(ui, "Sign out…").clicked() {
+            let hint = format!("Signing out forgets the saved password. Downloads stay on this {}.", kit::machine(ui.ctx()));
+            control(ui, &user, &hint, |ui| {
+                if danger_button(ui, "Sign out…").clicked() {
                     self.actions.push(Action::AskSignOut);
                 }
             });
@@ -859,6 +925,19 @@ impl OndApp {
 
 /// Sliders in rows (with their readout beside them).
 const SLIDER_W: f32 = 160.0;
+/// The narrowest pane that keeps every slider beside its name. In a
+/// narrower one (a phone held upright) they all go under, at full width, so
+/// those in one group look alike.
+const SLIDER_BESIDE: f32 = 440.0;
+
+/// A slider's size in a row: its width, and the height of its target.
+fn slider_size(ui: &Ui) -> egui::Vec2 {
+    if !kit::touch(ui.ctx()) {
+        return vec2(SLIDER_W, 18.0);
+    }
+    let room = ui.available_width();
+    vec2(if room < SLIDER_BESIDE { room - kit::READOUT_W - 6.0 } else { SLIDER_W }, TOUCH_TARGET)
+}
 
 /// A [`group`] drawn only when `shown`: settings a source can't use aren't
 /// offered.
@@ -868,8 +947,56 @@ fn group_if(shown: bool, ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
     }
 }
 
-/// A [`setting`] that's a switch. True when it changed.
+/// How tall a control's target has to be: a thumb's in the compact layout,
+/// and on the desktop nothing more than the control.
+fn target(ui: &Ui) -> f32 {
+    if kit::touch(ui.ctx()) { TOUCH_TARGET } else { 0.0 }
+}
+
+/// A [`setting`] whose control is one of those below, in a row as tall.
+fn control<R>(ui: &mut Ui, label: &str, hint: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    control_with(ui, Head { label, hint, ..Default::default() }, add)
+}
+
+/// [`control`] with the whole [`Head`].
+fn control_with<R>(ui: &mut Ui, head: Head<'_>, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let height = kit::BUTTON_H.max(target(ui));
+    crate::widgets::row_sized(ui, head, height, add)
+}
+
+/// A row's quiet button.
+fn button(ui: &mut Ui, text: &str) -> egui::Response {
+    if kit::touch(ui.ctx()) { kit::secondary_sized(ui, text, vec2(0.0, TOUCH_TARGET)) } else { secondary(ui, text) }
+}
+
+/// [`button`] for something that can't be taken back.
+fn danger_button(ui: &mut Ui, text: &str) -> egui::Response {
+    if kit::touch(ui.ctx()) { kit::secondary_danger_sized(ui, text, vec2(0.0, TOUCH_TARGET)) } else { secondary_danger(ui, text) }
+}
+
+/// A row's value that opens a menu of others.
+fn menu_button(ui: &mut Ui, text: &str) -> egui::Response {
+    let ink = Tokens::of(ui).text;
+    if kit::touch(ui.ctx()) { kit::menu_label_sized(ui, text, ink, TOUCH_TARGET) } else { menu_label(ui, text, ink) }
+}
+
+/// Add source…, under the list of them. True when clicked.
+fn add_source(ui: &mut Ui, enabled: bool) -> bool {
+    if !kit::touch(ui.ctx()) {
+        return ui.add_enabled(enabled, egui::Button::new("Add source…")).clicked();
+    }
+    ui.add_space(8.0);
+    ui.add_enabled_ui(enabled, |ui| button(ui, "Add source…")).inner.clicked()
+}
+
+/// A [`setting`] that's a switch: in the compact layout the whole row is.
+/// True when it changed.
 fn switch_row(ui: &mut Ui, label: &str, hint: &str, on: &mut bool) -> bool {
+    if kit::touch(ui.ctx()) {
+        let head = crate::widgets::tagged(ui, Head { label, hint, ..Default::default() });
+        let accent = Tokens::of(ui).accent;
+        return kit::switch_setting_with(ui, head, on, label, accent).changed();
+    }
     setting(ui, label, hint, |ui| switch(ui, on, label)).changed()
 }
 
@@ -881,7 +1008,13 @@ fn managed_switch(ui: &mut Ui, locked: bool, label: &str, hint: &str, on: &mut b
 /// A [`setting`] whose control is a segmented choice among `all`, for a
 /// setting that managed.json may lock. True when it changed.
 fn choice_row<T: Copy + PartialEq>(ui: &mut Ui, locked: bool, label: &str, hint: &str, all: &[T], value: &mut T, name: impl Fn(T) -> String) -> bool {
-    managed(ui, locked, |ui| setting(ui, label, hint, |ui| choice(ui, all, value, None, name)))
+    managed(ui, locked, |ui| {
+        if kit::touch(ui.ctx()) {
+            let head = crate::widgets::tagged(ui, Head { label, hint, ..Default::default() });
+            return kit::choice_setting(ui, head, all, value, name);
+        }
+        setting(ui, label, hint, |ui| choice(ui, all, value, None, name))
+    })
 }
 
 impl OndApp {
@@ -917,10 +1050,11 @@ fn paragraph(ui: &mut Ui, text: &str) {
 /// A dB value on a thin slider with a readout, snapped to 0.5 dB.
 fn db_row(ui: &mut Ui, label: &str, hint: &str, db: &mut f32, range: std::ops::RangeInclusive<f32>) {
     let (lo, hi) = (*range.start(), *range.end());
-    setting(ui, label, hint, |ui| {
+    let size = slider_size(ui);
+    control(ui, label, hint, |ui| {
         readout(ui, &crate::fmt::gain(*db));
         let mut v = (*db - lo) / (hi - lo);
-        if thin_slider(ui, &mut v, SLIDER_W, label).changed() {
+        if kit::thin_slider_in_page(ui, &mut v, size.x, label, size.y).changed() {
             *db = ((lo + v * (hi - lo)) * 2.0).round() / 2.0;
         }
     });
@@ -957,9 +1091,10 @@ fn waveform_preview(ui: &mut Ui, look: Bars, width: f32) {
     }
 }
 
-/// A whole-number setting in `range` on the kit's [`step_slider`].
+/// A whole-number setting in `range` on the kit's `step_slider`.
 fn step_row(ui: &mut Ui, label: &str, value: &mut u8, range: std::ops::RangeInclusive<u8>, text: fn(u8) -> String) {
-    setting(ui, label, "", |ui| step_slider(ui, label, value, range, SLIDER_W, text));
+    let size = slider_size(ui);
+    control(ui, label, "", |ui| kit::step_slider_sized(ui, label, value, range, size, text));
 }
 
 /// Half points as points: "1 pt", "1.5 pt".

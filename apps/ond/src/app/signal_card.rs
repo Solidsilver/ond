@@ -24,14 +24,16 @@ pub(super) fn pill(resp: egui::Response, r: &Readout, origin: Option<&Origin>, t
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Signal path: {}{verdict}", r.detail.lines().next().unwrap_or_default())));
     let path = output.signal();
     popover(&resp, origin, track, path, underruns);
-    resp.on_hover_text(hover(origin, path, &r.detail)).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let says = hover(origin, path, &r.detail, shell::kit::machine(&resp.ctx));
+    resp.on_hover_text(says).on_hover_cursor(egui::CursorIcon::PointingHand);
 }
 
-/// The pill's hover: where from, then the terse signal line.
-pub(super) fn hover(origin: Option<&Origin>, path: Option<&SignalPath>, detail: &str) -> String {
+/// The pill's hover: where from (on this `machine`, the kit's word for it),
+/// then the terse signal line.
+pub(super) fn hover(origin: Option<&Origin>, path: Option<&SignalPath>, detail: &str, machine: &str) -> String {
     let line = path.map_or_else(|| detail.lines().next().unwrap_or_default().to_owned(), SignalPath::summary);
     match origin {
-        Some(o) => format!("{} · {line}", o.short()),
+        Some(o) => format!("{} · {line}", o.short(machine)),
         None => line,
     }
 }
@@ -43,7 +45,7 @@ pub(super) fn popover(resp: &egui::Response, origin: Option<&Origin>, track: &Tr
         ui.spacing_mut().item_spacing.y = 0.0;
         ui.add_space(4.0);
         if let Some(o) = origin {
-            kv_text(ui, "Source", &o.source_text(track));
+            kv_text(ui, "Source", &o.source_text(track, shell::kit::machine(ui.ctx())));
         }
         let Some(p) = path else { return };
         kv_text(ui, "Format", &format(p, track));

@@ -6,6 +6,10 @@
 //! counts (`scrobble`, which Navidrome passes on to Last.fm / ListenBrainz).
 //! It runs apart from the UI so neither depends on the window being drawn.
 //!
+//! It holds off suspend while music plays, too ([`shell::inhibit`]), for the
+//! same reason: resuming from a locked phone's controls tells the engine, and
+//! no frame or engine event need follow for the app to notice by.
+//!
 //! Remote commands (media keys, Control Center) come back to the app as
 //! [`Remote`]s, because acting on them needs the queue.
 //!
@@ -130,7 +134,12 @@ impl Session {
     pub fn start(cfg: Config) -> Self {
         let (tx, rx) = channel();
         system::install(cfg.remote.clone());
-        let worker = Worker::new(cfg, tx.clone());
+        let mut worker = Worker::new(cfg, tx.clone());
+        // Tests never ask the system: they have no session bus to ask.
+        if cfg!(not(test)) {
+            let mut suspend = shell::inhibit::Suspend::new("Playing music");
+            worker.awake = Box::new(move |on| suspend.hold(on));
+        }
         std::thread::Builder::new().name("now-playing".into()).spawn(move || worker.run(rx)).expect("spawn now-playing worker");
         Self { tx }
     }
@@ -220,6 +229,10 @@ struct Worker {
     /// The track whose cover was last asked for. Fetches run in the
     /// background, so an earlier track's cover can arrive after a later one's.
     art_for: Arc<std::sync::Mutex<Option<TrackKey>>>,
+    /// Told at every look whether the system should stay up (see [`shell::inhibit`]).
+    awake: Box<dyn FnMut(bool) + Send>,
+    /// When the engine was last seen playing.
+    active_at: Option<Instant>,
 }
 
 /// How often to look at the engine while something is current.
@@ -251,13 +264,21 @@ impl Worker {
             next_flush: Instant::now(),
             clock: Instant::now(),
             art_for: Arc::default(),
+            awake: Box::new(|_| {}),
+            active_at: None,
         }
+    }
+
+    /// How long until the next look. The engine passes through Stopped between
+    /// tracks that don't follow gaplessly; looking on at the quick pace for a
+    /// moment sees the next one start before suspend is let go.
+    fn tick(&self) -> Duration {
+        if self.current.is_some() || self.active_at.is_some_and(|at| at.elapsed() < IDLE_TICK) { TICK } else { IDLE_TICK }
     }
 
     fn run(mut self, rx: Receiver<In>) {
         loop {
-            let tick = if self.current.is_some() { TICK } else { IDLE_TICK };
-            match rx.recv_timeout(tick) {
+            match rx.recv_timeout(self.tick()) {
                 Ok(msg) => self.handle(msg),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => break,
@@ -401,6 +422,12 @@ impl Worker {
         let state = State::of(status.state());
         let pos = status.position_secs();
         let now = self.now();
+        // Waiting for audio counts: a slow server mustn't let the phone sleep.
+        let active = matches!(state, State::Playing | State::Buffering);
+        if active {
+            self.active_at = Some(Instant::now());
+        }
+        (self.awake)(active);
         if state == State::Stopped {
             // The listen stays. The engine passes through Stopped when it starts
             // the same track over (a device switch, the queue changing at a
@@ -662,6 +689,41 @@ mod tests {
                 cover: None,
             }
         }
+    }
+
+    #[test]
+    fn suspend_is_held_off_only_while_the_engine_plays_or_waits_for_audio() {
+        let mut r = Rig::new(false);
+        let said = Arc::new(std::sync::Mutex::new(None));
+        let heard = said.clone();
+        r.w.awake = Box::new(move |on| *heard.lock().unwrap() = Some(on));
+        r.started("a", false);
+        // Resumed or paused from the lock screen, no event arrives: looking at
+        // the engine is all there is to go by.
+        for (state, held) in [
+            (PlayState::Loading, true),
+            (PlayState::Playing, true),
+            (PlayState::Buffering, true),
+            (PlayState::Paused, false),
+            (PlayState::Playing, true),
+            (PlayState::Stopped, false),
+        ] {
+            r.look(state, 1.0, 0.5);
+            assert_eq!(*said.lock().unwrap(), Some(held), "{state:?}");
+        }
+    }
+
+    #[test]
+    fn a_stop_between_tracks_is_watched_closely_for_the_next() {
+        let mut r = Rig::new(false);
+        assert_eq!(r.w.tick(), IDLE_TICK, "nothing has played");
+        r.started("a", false);
+        r.look(PlayState::Playing, 1.0, 0.5);
+        r.look(PlayState::Stopped, 0.0, 0.5);
+        assert!(r.w.current.is_none());
+        assert_eq!(r.w.tick(), TICK);
+        r.w.active_at = Instant::now().checked_sub(IDLE_TICK);
+        assert_eq!(r.w.tick(), IDLE_TICK, "it really stopped");
     }
 
     #[test]

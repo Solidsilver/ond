@@ -199,6 +199,42 @@ fn analysis_table(ui: &mut Ui, tracks: &[Track], found: &[Option<&TrackAnalysis>
     });
 }
 
+/// [`analysis_table`] with a phone's width: each song over its measurements.
+fn touch_analysis(ui: &mut Ui, tracks: &[Track], found: &[Option<&TrackAnalysis>]) {
+    let t = Tokens::of(ui);
+    ui.spacing_mut().item_spacing.y = 2.0;
+    for (i, (track, a)) in tracks.iter().zip(found).enumerate() {
+        let title = format!("{}. {}", track.track.unwrap_or(i as u32 + 1), track.title);
+        ui.add(egui::Label::new(egui::RichText::new(title).size(13.0).color(t.text)).truncate());
+        let facts = a.map_or_else(
+            || "Not analyzed".to_owned(),
+            |a| {
+                let mut parts = Vec::new();
+                parts.extend(a.integrated_lufs.map(|l| crate::fmt::level(l, "LUFS")));
+                parts.extend(a.true_peak_dbtp.map(|p| crate::fmt::level(p, "dBTP")));
+                parts.extend(a.dr_rounded().map(|d| format!("DR{d}")));
+                parts.extend(a.verdicts.iter().map(|v| v.label()));
+                parts.join(" · ")
+            },
+        );
+        ui.add(egui::Label::new(egui::RichText::new(facts).size(12.0).color(t.muted)).wrap());
+        ui.add_space(8.0);
+    }
+}
+
+/// The technical line as plain text: "FLAC 16/44.1 · DR11 · −14.2 LUFS".
+fn touch_measures(page: &AlbumHeader) -> String {
+    let summary = &page.facts.summary;
+    let mut parts: Vec<String> = page.facts.format.iter().cloned().collect();
+    if let (true, Some(dr), Some(lufs)) = (summary.complete(), summary.dr, summary.lufs) {
+        parts.push(format!("DR{dr}"));
+        parts.push(crate::fmt::level(lufs, "LUFS"));
+    } else if page.analysing > 0 {
+        parts.push(format!("analyzing {}/{}", summary.analyzed, page.tracks.len()));
+    }
+    parts.join(" · ")
+}
+
 /// The album page's header stacks the artwork above the text below this width.
 const HEADER_STACK_BELOW: f32 = 460.0;
 /// The artwork's side beside the text: 30% of the width, within these.
@@ -238,7 +274,7 @@ impl ViewCtx<'_> {
         let analysing = analysis.runner.pending(self.session.account(), tracks.iter().map(|t| t.id.as_str()));
         let page = AlbumHeader { album, tracks, facts: &facts, analysing };
         super::layout::into_gutter(ui, |ui| {
-            egui::ScrollArea::vertical().id_salt(("album", id)).auto_shrink(false).content_margin(super::layout::gutter()).show(ui, |ui| {
+            let out = egui::ScrollArea::vertical().id_salt(("album", id)).auto_shrink(false).content_margin(super::layout::gutter(ui)).show(ui, |ui| {
                 // Header, track list and Album details share one column width
                 // so the right edge aligns across the whole page on wide windows.
                 let col_w = ui.available_width().min(shell::kit::LIST_W);
@@ -256,13 +292,17 @@ impl ViewCtx<'_> {
                     self.album_details(ui, tracks, &facts, analysing > 0);
                     ui.add_space(24.0);
                 });
-            })
+            });
+            shell::kit::note_scroll(ui.ctx(), out.state.clamped_offset().y);
         });
     }
 
     /// The artwork beside the album's name, artist, facts and buttons, or
     /// above them when there's no room.
     fn album_header(&mut self, ui: &mut Ui, t: &Tokens, page: &AlbumHeader) {
+        if shell::kit::touch(ui.ctx()) {
+            return self.touch_album_header(ui, t, page);
+        }
         let avail = ui.available_width();
         let stacked = avail < HEADER_STACK_BELOW;
         let art_side = if stacked { avail.min(HEADER_ART_MAX) } else { (avail * 0.3).clamp(HEADER_ART_MIN, HEADER_ART_MAX) };
@@ -289,6 +329,83 @@ impl ViewCtx<'_> {
                 ui.data_mut(|d| d.insert_temp(measured, h));
                 ui.ctx().request_discard("album header height changed");
             }
+        });
+    }
+
+    /// The header for touch: the cover centred over its text and buttons, or
+    /// beside them on a phone's side. The facts are plain text, too small to
+    /// press; the album's menu has the places they lead.
+    fn touch_album_header(&mut self, ui: &mut Ui, t: &Tokens, page: &AlbumHeader) {
+        let album = page.album;
+        let wide = self.ui.phone.frame.wide;
+        let side = if wide { 168.0 } else { (ui.available_width() * 0.62).min(HEADER_ART_MAX).floor() };
+        let cover = |this: &mut Self, ui: &mut Ui| {
+            let (art, _) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
+            this.art.paint_as(ui, art, album.cover_art.as_deref(), 8.0, &crate::art::album_cover(album));
+        };
+        let text = |this: &mut Self, ui: &mut Ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.add(egui::Label::new(egui::RichText::new(&album.name).font(FontId::new(21.0, semibold())).color(t.text)).wrap());
+            if let Some(artist) = &album.artist {
+                let g = elide(ui, artist, FontId::proportional(16.0), t.accent, ui.available_width());
+                let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x.max(shell::kit::TOUCH_TARGET), g.size().y), Sense::hover());
+                // As tall as a thumb needs, over the lines either side of it,
+                // which take no presses.
+                let hit = egui::Rect::from_center_size(rect.center(), vec2(rect.width(), shell::kit::TOUCH_TARGET));
+                let resp = ui.interact(hit, resp.id.with("artist"), Sense::click());
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, artist));
+                ui.painter().galley(rect.min, g, t.accent);
+                if resp.clicked() {
+                    this.actions.push(Action::Go(Route::Artist { name: artist.clone(), id: album.artist_ref.clone() }));
+                }
+            }
+            ui.add_space(4.0);
+            let mut facts: Vec<String> = album.all_genres().into_iter().map(str::to_owned).collect();
+            facts.extend(album.year.map(|y| y.to_string()));
+            facts.extend(album.labels.iter().cloned());
+            let mut lines = vec![facts.join(" · ")];
+            lines.push(if page.tracks.is_empty() { String::new() } else { page.facts.extent.clone() });
+            lines.push(touch_measures(page));
+            for line in lines.into_iter().filter(|l| !l.is_empty()) {
+                ui.add(egui::Label::new(egui::RichText::new(line).size(12.5).color(t.muted)).wrap());
+            }
+            let sources = this.album_sources(&album.id);
+            if !sources.is_empty() {
+                let names = sources.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join(" · ");
+                ui.add(egui::Label::new(egui::RichText::new(names).size(12.5).color(t.muted)).wrap());
+            }
+            if let Some((v, _)) = &page.facts.summary.verdict {
+                chip(ui, &v.label(), t.warn);
+            }
+        };
+        let buttons = |this: &mut Self, ui: &mut Ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            this.album_buttons(ui, t, page);
+        };
+        if wide {
+            ui.horizontal_top(|ui| {
+                cover(self, ui);
+                ui.add_space(12.0);
+                ui.vertical(|ui| {
+                    text(self, ui);
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| buttons(self, ui));
+                });
+            });
+            return;
+        }
+        ui.vertical_centered(|ui| {
+            cover(self, ui);
+            ui.add_space(14.0);
+            text(self, ui);
+        });
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            // Centred: Play and Shuffle, and what else this source has.
+            let squares = if self.session.caps().stars { 2.0 } else { 1.0 };
+            let w = 100.0 + 8.0 + 92.0 + squares * (8.0 + shell::kit::TOUCH_TARGET);
+            ui.add_space(((ui.available_width() - w) / 2.0).max(0.0));
+            buttons(self, ui);
         });
     }
 
@@ -392,18 +509,20 @@ impl ViewCtx<'_> {
     /// download is going.
     fn album_buttons(&mut self, ui: &mut Ui, t: &Tokens, page: &AlbumHeader) {
         let (album, tracks) = (page.album, page.tracks);
+        let touch = shell::kit::touch(ui.ctx());
         if let Some(a) = super::browse::play_shuffle(ui) {
             self.actions.push(Action::Album(album.id.clone(), a));
         }
         let caps = self.session.caps();
         let loved = self.favorites.is_on(StarKind::Album, &album.id);
-        if caps.stars && heart_button(ui, loved, 30.0, 14.0).clicked() {
+        let (heart, more) = super::browse::header_buttons(ui);
+        if caps.stars && heart_button(ui, loved, heart.0, heart.1).clicked() {
             self.actions.push(Action::ToggleStar { kind: StarKind::Album, id: album.id.clone(), track: None, name: None });
         }
-        let more = icons::sized_button(ui, Icon::More, "More", vec2(30.0, 30.0), 13.0, Some(t.accent));
+        let more = icons::sized_button(ui, Icon::More, "More", vec2(more.0, more.0), more.1, Some(t.accent));
         let pin = offline::Pin::Album(album.id.clone());
         let kept = self.downloads.snap.pin(&pin).is_some();
-        egui::Popup::menu(&more).show(|ui| {
+        shell::kit::menu(&more, |ui| {
             let c = super::browse::Collection::Album(album.id.clone());
             super::browse::collection_menu(ui, &c, false, caps.downloads.then_some(kept), Some("⇧⌘D"), self.actions);
             self.copies_items(ui, &album.id);
@@ -417,10 +536,31 @@ impl ViewCtx<'_> {
                 ui.separator();
                 self.add_to_playlist_menu(ui, tracks);
             }
+            if touch {
+                self.album_places(ui, album);
+            }
         });
-        ui.add_space(6.0);
-        if caps.downloads {
+        // On a phone its download shows as marks on the songs, and in Offline.
+        if caps.downloads && !touch {
+            ui.add_space(6.0);
             self.pin_status(ui, &pin);
+        }
+    }
+
+    /// Menu items to the album's genres, year and labels: what the desktop's
+    /// facts line links to.
+    fn album_places(&mut self, ui: &mut Ui, album: &library::Album) {
+        let genres = album.all_genres().into_iter().map(|g| ("Genre", FilterKind::Genre, g.to_owned()));
+        let year = album.year.map(|y| ("Year", FilterKind::Year, y.to_string()));
+        let labels = album.labels.iter().map(|l| ("Label", FilterKind::Label, l.clone()));
+        let places: Vec<_> = genres.chain(year).chain(labels).collect();
+        if !places.is_empty() {
+            ui.separator();
+        }
+        for (what, kind, value) in places {
+            if ui.button(format!("{what}: {value}")).clicked() {
+                self.actions.push(Action::Go(Route::Filter { kind, value }));
+            }
         }
     }
 
@@ -429,8 +569,19 @@ impl ViewCtx<'_> {
     pub(super) fn album_details(&mut self, ui: &mut Ui, tracks: &[Track], facts: &AlbumFacts, analysing: bool) {
         let t = Tokens::of(ui);
         let open = self.ui.album_details_open;
+        let touch = shell::kit::touch(ui.ctx());
         let toggle = ui.horizontal(|ui| {
+            if touch {
+                ui.set_min_height(shell::kit::TOUCH_TARGET);
+            }
             ui.spacing_mut().item_spacing.x = 4.0;
+            if touch {
+                let text = egui::RichText::new("Album details").size(14.0).color(t.accent);
+                let l = ui.add(egui::Button::new(text).frame(false).min_size(vec2(0.0, shell::kit::TOUCH_TARGET)));
+                let (rect, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
+                icons::paint(ui.painter(), rect, if open { Icon::ChevronDown } else { Icon::ChevronRight }, t.accent);
+                return l;
+            }
             let l = link(ui, "Album details", FontId::proportional(12.0), t.accent);
             let (rect, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
             icons::paint(ui.painter(), rect, if open { Icon::ChevronDown } else { Icon::ChevronRight }, t.accent);
@@ -460,7 +611,15 @@ impl ViewCtx<'_> {
             crate::widgets::kv_section(ui, "Analysis");
             let analysis = self.analysis;
             let found: Vec<Option<&TrackAnalysis>> = tracks.iter().map(|t| analysis.of(t)).collect();
-            if found.iter().all(Option::is_none) {
+            if touch && found.iter().all(Option::is_none) {
+                if analysing {
+                    ui.label(egui::RichText::new("Analyzing…").size(13.0).color(t.muted));
+                } else if shell::kit::secondary_sized(ui, "Analyze album", vec2(0.0, shell::kit::TOUCH_TARGET)).clicked() {
+                    self.actions.push(Action::Analysis(AnalysisAction::Tracks(tracks.to_vec())));
+                }
+            } else if touch {
+                touch_analysis(ui, tracks, &found);
+            } else if found.iter().all(Option::is_none) {
                 crate::widgets::kv_row(ui, "Loudness", |ui| {
                     if analysing {
                         ui.label(egui::RichText::new("Analyzing…").size(12.5).color(t.muted));

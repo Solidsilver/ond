@@ -41,7 +41,7 @@ use crate::settings::Place;
 use egui::{Align, FontId, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use shell::icons::{self, Icon};
 use shell::kit;
-use shell::theme::{Tokens, semibold};
+use shell::theme::Tokens;
 
 /// Settings' tabs, in the order they're listed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -124,8 +124,7 @@ pub enum SettingsAction {
     Back,
 }
 
-/// The compact Settings' rows: a tab in the list, a place in the Tab bar.
-const MENU_ROW_H: f32 = 60.0;
+/// A place's row in the compact Settings' Tab bar.
 const PLACE_ROW_H: f32 = 52.0;
 /// The Theme choice's width in the compact layout: room for its three
 /// names at a thumb's size.
@@ -407,6 +406,7 @@ impl ViewCtx<'_> {
             hint: "Once a day, Rede looks on GitHub for a newer version and tells you when there is one.",
             check_locked: None,
             channel_locked: None,
+            touch: false,
         };
         let asked = kit::about_updates(ui, &about);
         self.actions.extend(asked.into_iter().map(Action::Update));
@@ -454,7 +454,8 @@ impl RedeApp {
         // A swipe in from the left edge under the bar goes back, as in the
         // rest of the compact layout.
         let below_bar = Rect::from_min_max(pos2(screen.left(), screen.top() + super::BAR_H), screen.max);
-        if shell::kit::back_swipe(ctx, egui::Id::unique("rede-phone-settings-swipe"), below_bar, active && !egui::Popup::is_any_open(ctx)) {
+        let swipe = shell::kit::back_swipe(ctx, egui::Id::unique("rede-phone-settings-swipe"), below_bar, active && !egui::Popup::is_any_open(ctx));
+        if swipe.back {
             self.actions.push(Action::Settings(SettingsAction::Back));
         }
         // Above the page's panels, below popups (a row's menu, the accent
@@ -464,28 +465,48 @@ impl RedeApp {
             ui.set_clip_rect(screen);
             // Takes every press the rows don't, so none reaches the page.
             let _ = ui.allocate_rect(screen, Sense::click());
-            ui.painter().rect_filled(screen, 0.0, t.bg);
-            let bar = Rect::from_min_size(screen.min, vec2(screen.width(), super::BAR_H));
-            let title = if menu { "Settings" } else { tab.label() };
-            ui.scope_builder(UiBuilder::new().max_rect(bar), |ui| self.view().phone_settings_bar(ui, title, menu));
-            ui.painter().hline(screen.x_range(), bar.bottom(), egui::Stroke::new(1.0, t.hairline));
-            let body = Rect::from_min_max(pos2(screen.left(), bar.bottom() + 1.0), screen.max);
-            ui.scope_builder(UiBuilder::new().max_rect(body).layout(Layout::top_down(Align::Min)), |ui| {
-                // One scroll position for the list and one for each tab.
-                let salt = if menu { None } else { Some(tab) };
-                egui::ScrollArea::vertical().id_salt(("phone-settings", salt)).auto_shrink([false; 2]).show(ui, |ui| {
-                    egui::Frame::new().inner_margin(egui::Margin { left: MARGIN_X as i8, right: MARGIN_X as i8, top: 12, bottom: 24 }).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        let mut view = self.view();
-                        if menu {
-                            view.settings_menu(ui);
-                        } else {
-                            view.settings_tab(ui, tab);
-                            if tab == Tab::Appearance {
-                                view.tab_bar_settings(ui);
-                            }
-                        }
+            ui.scope_builder(UiBuilder::new().max_rect(screen), |ui| {
+                // A tab slides off the list; the list, off the page under
+                // Settings, which is already drawn.
+                if !menu {
+                    shell::phone::under_page(ui, swipe, egui::Margin::ZERO, t.bg, |ui| {
+                        let asked = self.actions.len();
+                        self.phone_settings_page(ui, true, tab);
+                        self.actions.truncate(asked);
                     });
+                } else if swipe.moving() {
+                    shell::kit::paint_swipe_shade(ui.painter(), screen, swipe.offset, ui.visuals().dark_mode);
+                }
+                shell::phone::over_page(ui, swipe, egui::Margin::ZERO, t.bg, |ui| self.phone_settings_page(ui, menu, tab));
+            });
+        });
+    }
+
+    /// One page of Settings in `ui`'s rect: its bar, then the list of tabs
+    /// (`menu`) or `tab`.
+    fn phone_settings_page(&mut self, ui: &mut Ui, menu: bool, tab: Tab) {
+        let t = Tokens::of(ui);
+        let screen = ui.max_rect();
+        let bar = Rect::from_min_size(screen.min, vec2(screen.width(), super::BAR_H));
+        let title = if menu { "Settings" } else { tab.label() };
+        ui.scope_builder(UiBuilder::new().max_rect(bar), |ui| self.view().phone_settings_bar(ui, title, menu));
+        ui.painter().hline(screen.x_range(), bar.bottom(), egui::Stroke::new(1.0, t.hairline));
+        let body = Rect::from_min_max(pos2(screen.left(), bar.bottom() + 1.0), screen.max);
+        ui.scope_builder(UiBuilder::new().max_rect(body).layout(Layout::top_down(Align::Min)), |ui| {
+            // One scroll position for the list and one for each tab.
+            let salt = if menu { None } else { Some(tab) };
+            egui::ScrollArea::vertical().id_salt(("phone-settings", salt)).auto_shrink([false; 2]).show(ui, |ui| {
+                egui::Frame::new().inner_margin(egui::Margin { left: MARGIN_X as i8, right: MARGIN_X as i8, top: 12, bottom: 24 }).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    let mut view = self.view();
+                    if menu {
+                        view.settings_menu(ui);
+                    } else {
+                        view.settings_tab(ui, tab);
+                        if tab == Tab::Appearance {
+                            view.tab_bar_settings(ui);
+                        }
+                    }
                 });
             });
         });
@@ -497,58 +518,18 @@ impl ViewCtx<'_> {
     /// moves the window and keeps clear of the window's buttons, as the
     /// phone bar does.
     fn phone_settings_bar(&mut self, ui: &mut Ui, title: &str, menu: bool) {
-        let t = Tokens::of(ui);
-        let whole = ui.max_rect();
-        super::phone::window_drag(ui, whole);
-        use shell::csd::{Side, reserved};
-        let mut row = whole.shrink2(vec2(4.0, 0.0));
-        row.max.x -= reserved(ui.ctx(), Side::Right);
-        row.min.x = if shell::chrome::folded(ui.ctx()) {
-            whole.left() + shell::chrome::lights_w(ui.ctx())
-        } else {
-            (whole.left() + reserved(ui.ctx(), Side::Left)).max(row.left())
-        };
-        ui.scope_builder(UiBuilder::new().max_rect(row).layout(Layout::left_to_right(Align::Center)), |ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            let (icon, label) = if menu { (Icon::Close, "Close Settings") } else { (Icon::ChevronLeft, "Back to Settings") };
-            if icons::sized_button(ui, icon, label, vec2(TOUCH, TOUCH), if menu { 12.0 } else { 16.0 }, Some(t.text)).clicked() {
-                self.actions.push(Action::Settings(SettingsAction::Back));
-            }
-            let room = (ui.available_width() - TOUCH).max(0.0);
-            let galley = crate::widgets::elide(ui, title, FontId::new(16.0, semibold()), t.text, room);
-            let (slot, resp) = ui.allocate_exact_size(vec2(room, TOUCH), Sense::hover());
-            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, title));
-            ui.painter().galley(pos2(slot.left() + 4.0, slot.center().y - galley.size().y / 2.0), galley, t.text);
-        });
+        let (icon, label) = if menu { ((Icon::Close, 12.0), "Close Settings") } else { ((Icon::ChevronLeft, 16.0), "Back to Settings") };
+        if shell::phone::cover_bar(ui, icon, label, title) {
+            self.actions.push(Action::Settings(SettingsAction::Back));
+        }
     }
 
     /// Each tab as a row: its icon, its name over what it holds, and a
     /// chevron. A tap opens it.
     fn settings_menu(&mut self, ui: &mut Ui) {
-        let t = Tokens::of(ui);
         ui.spacing_mut().item_spacing.y = 0.0;
         for (i, tab) in Tab::ALL.into_iter().enumerate() {
-            let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), MENU_ROW_H), Sense::click());
-            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tab.label()));
-            if i > 0 {
-                ui.painter().hline(rect.x_range(), rect.top(), egui::Stroke::new(1.0, t.hairline));
-            }
-            if resp.hovered() || resp.is_pointer_button_down_on() {
-                ui.painter().rect_filled(rect.shrink2(vec2(-6.0, 2.0)), 8.0, t.selected);
-            }
-            let icon = Rect::from_center_size(pos2(rect.left() + 12.0, rect.center().y), vec2(20.0, 20.0));
-            icons::paint(ui.painter(), icon, tab.icon(), t.muted);
-            let chevron = Rect::from_center_size(pos2(rect.right() - 8.0, rect.center().y), vec2(14.0, 14.0));
-            icons::paint(ui.painter(), chevron, Icon::ChevronRight, t.muted);
-            let left = icon.right() + 16.0;
-            let room = (chevron.left() - 8.0 - left).max(0.0);
-            let name = crate::widgets::elide(ui, tab.label(), FontId::proportional(15.0), t.text, room);
-            let sub = crate::widgets::elide(ui, tab.summary(), FontId::proportional(12.0), t.muted, room);
-            let top = rect.center().y - (name.size().y + 3.0 + sub.size().y) / 2.0;
-            let name_h = name.size().y;
-            ui.painter().galley(pos2(left, top), name, t.text);
-            ui.painter().galley(pos2(left, top + name_h + 3.0), sub, t.muted);
-            if resp.clicked() {
+            if shell::phone::place_row(ui, tab.icon(), tab.label(), tab.summary(), i > 0).clicked() {
                 self.actions.push(Action::Settings(SettingsAction::Show(tab)));
             }
         }
@@ -873,6 +854,43 @@ mod tests {
         apply(&mut h, Action::CloseSheet);
         assert_eq!(state(&h).sheet, Some(super::super::sheets::Sheet::Settings));
         assert!(!state(&h).ui.settings_menu, "on the tab it was asked from");
+    }
+
+    #[test]
+    fn every_question_keeps_inside_a_phone_and_its_desktop_width_elsewhere() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = window(dir.path(), PHONE, |_| {});
+        let account = state(&h).shown.accounts.first().expect("the fixture's account").id;
+        use super::super::sheets::Sheet;
+        let questions = [
+            (Sheet::SignOut { from_settings: false }, "Sign out"),
+            (Sheet::SignOut { from_settings: true }, "Sign out"),
+            (Sheet::RemoveDownloads, "Remove"),
+            (Sheet::SignOutOf(account), "Sign out"),
+            (Sheet::RemoveSource(account), "Remove"),
+        ];
+        for size in [PHONE, [720.0, 360.0], SHORT, FULL] {
+            for (sheet, verb) in questions {
+                h.set_size(egui::vec2(size[0], size[1]));
+                h.state_mut().as_mut().unwrap().sheet = Some(sheet);
+                h.run_steps(4);
+                // The sheet's frame is a margin out from its text and answers.
+                let words = match sheet {
+                    Sheet::RemoveDownloads => "Their files are deleted",
+                    Sheet::RemoveSource(_) => "Its downloads and its library",
+                    _ => "stay on this computer.",
+                };
+                let body = h.get_by_label_contains(words).rect();
+                let (cancel, yes) = (h.get_by_role_and_label(Role::Button, "Cancel").rect(), h.get_by_role_and_label(Role::Button, verb).rect());
+                let all = body.union(cancel).union(yes);
+                assert!(all.left() >= 24.0 && all.right() <= size[0] - 24.0, "{sheet:?} in {size:?}: {all:?}");
+                if size == FULL {
+                    assert!(all.width() > 300.0 && all.width() <= kit::DIALOG_W, "{sheet:?}: {all:?}");
+                } else {
+                    assert!(cancel.height() >= TOUCH - 0.5 && yes.height() >= TOUCH - 0.5);
+                }
+            }
+        }
     }
 
     #[test]

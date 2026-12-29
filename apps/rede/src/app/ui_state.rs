@@ -12,6 +12,14 @@ use std::time::{Duration, Instant};
 /// the window comes to the front, at most this often.
 pub const SYNC_EVERY: Duration = Duration::from_secs(5 * 60);
 
+/// How long to wait after each failed try in a row to reach the server; the
+/// last goes on. The first ones are short because a phone that has just woken
+/// has no network for some seconds.
+const RECONNECT: [Duration; 4] = [Duration::from_secs(5), Duration::from_secs(10), Duration::from_secs(30), Duration::from_secs(60)];
+
+/// How many tries in a row fail before the user hears of it unasked.
+const TRIES_BEFORE_SAYING: usize = 3;
+
 /// One thing worth reading at the top of the page: what failed, or something
 /// the user should know. Plain, one line, dismissible.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,11 +27,21 @@ pub struct Notice {
     pub text: String,
     /// Said in the error color, and louder than a note.
     pub error: bool,
+    /// It says the server can't be reached, so it goes when one answers.
+    pub connection: bool,
 }
 
 impl Notice {
     pub fn error(text: impl Into<String>) -> Self {
-        Self { text: text.into(), error: true }
+        Self { text: text.into(), error: true, connection: false }
+    }
+
+    pub fn note(text: impl Into<String>) -> Self {
+        Self { text: text.into(), error: false, connection: false }
+    }
+
+    pub fn unreachable() -> Self {
+        Self { text: crate::failure::UNREACHABLE.into(), error: true, connection: true }
     }
 }
 
@@ -46,6 +64,12 @@ pub struct SyncState {
     /// The last sync couldn't reach the server. Cleared when one gets
     /// through.
     pub offline: bool,
+    /// The user asked for the running sync, so how it ends is said.
+    pub asked: bool,
+    /// Syncs in a row that couldn't reach the server.
+    pub failed: usize,
+    /// The user has been told of this outage: once is enough.
+    pub told: bool,
 }
 
 impl SyncState {
@@ -53,6 +77,16 @@ impl SyncState {
     /// one is old enough.
     pub fn due(&self) -> bool {
         self.last.is_none_or(|at| at.elapsed() >= SYNC_EVERY)
+    }
+
+    /// How long to wait before trying the server again.
+    pub fn reconnect_wait(&self) -> Duration {
+        RECONNECT[self.failed.saturating_sub(1).min(RECONNECT.len() - 1)]
+    }
+
+    /// Whether an outage has gone on long enough to mention.
+    pub fn worth_saying(&self) -> bool {
+        self.failed >= TRIES_BEFORE_SAYING
     }
 }
 

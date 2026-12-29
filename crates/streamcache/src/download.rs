@@ -7,7 +7,7 @@ use std::fs::{File, OpenOptions};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::Notify;
 
 /// A reader asking for bytes this close ahead of the download cursor waits for
@@ -15,7 +15,9 @@ use tokio::sync::Notify;
 const LOOKAHEAD: u64 = 512 * 1024;
 /// Consecutive failed requests before the download gives up. A response that
 /// breaks or ends without adding new bytes counts as a failure too. Otherwise
-/// a server that keeps sending the same short body would retry forever.
+/// a server that keeps sending the same short body would retry forever. A
+/// server that can't be reached once the download has begun is given
+/// `Download::outage` instead: nothing is wrong with the file.
 const MAX_FAILURES: u32 = 4;
 
 #[derive(Debug, Default)]
@@ -47,10 +49,12 @@ pub(crate) struct Download {
     pub holders: AtomicUsize,
     /// The first wait before retrying, from the cache's configuration.
     retry: Duration,
+    /// How long to go on trying once begun, from the cache's configuration.
+    outage: Duration,
 }
 
 impl Download {
-    pub fn new(name: String, part_path: PathBuf, final_path: PathBuf, retry: Duration) -> Self {
+    pub fn new(name: String, part_path: PathBuf, final_path: PathBuf, retry: Duration, outage: Duration) -> Self {
         Self {
             name,
             part_path,
@@ -61,6 +65,7 @@ impl Download {
             cancelled: AtomicBool::new(false),
             holders: AtomicUsize::new(0),
             retry,
+            outage,
         }
     }
 
@@ -130,6 +135,9 @@ async fn fill(dl: &Download, client: &reqwest::Client, check: &ReplyCheck, url: 
     let mut sized = false;
     let mut start = 0u64;
     let mut failures = 0u32;
+    // When the server stopped answering, and the tries since. `Instant` stops
+    // while the system sleeps, so a night asleep isn't an outage.
+    let mut unreachable: Option<(Instant, u32)> = None;
 
     loop {
         if dl.is_cancelled() {
@@ -144,7 +152,10 @@ async fn fill(dl: &Download, client: &reqwest::Client, check: &ReplyCheck, url: 
             _ = cancelled(dl) => return Err("cancelled".into()),
         };
         let mut body = match sent {
-            Ok(b) => b,
+            Ok(b) => {
+                unreachable = None;
+                b
+            }
             Err(FetchError::RangeNotSatisfiable) => {
                 // Nothing at `start`: the file ends at or before it. A declared
                 // length past that (an estimated transcode size, a truncated
@@ -171,6 +182,18 @@ async fn fill(dl: &Download, client: &reqwest::Client, check: &ReplyCheck, url: 
                 }
                 backoff(dl, failures).await;
                 start = 0;
+                continue;
+            }
+            Err(e @ FetchError::Network(_)) if dl.lock().headers => {
+                let (since, tries) = unreachable.get_or_insert_with(|| (Instant::now(), 0));
+                if since.elapsed() >= dl.outage {
+                    return Err(e.to_string());
+                }
+                *tries += 1;
+                if *tries == 1 {
+                    tracing::info!("{}: {e}; trying again until the server answers", redact(url));
+                }
+                backoff(dl, *tries).await;
                 continue;
             }
             // Some servers report errors (bad auth, failed transcode) as a body

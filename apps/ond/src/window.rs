@@ -27,6 +27,12 @@ pub enum WindowMode {
     Mini,
 }
 
+/// The smallest the full window is asked to be. A Linux compositor may hold
+/// a window to it and scale the whole thing down to fit a phone, so there
+/// it's a phone's size with the on-screen keyboard up, for the compact
+/// layout (`app::phone`) to draw in.
+const FULL_MIN: [f32; 2] = if cfg!(target_os = "linux") { [360.0, 294.0] } else { [900.0, 560.0] };
+
 /// Width the lyrics drawer adds to the Player window.
 pub const DRAWER_W: f32 = 340.0;
 
@@ -41,7 +47,7 @@ impl WindowMode {
 
     fn min_size(self) -> [f32; 2] {
         match self {
-            Self::Full => [900.0, 560.0],
+            Self::Full => FULL_MIN,
             Self::Player => [320.0, 600.0],
             Self::Mini => [180.0, 180.0],
         }

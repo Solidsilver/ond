@@ -1,8 +1,11 @@
 //! Rows: the settings rows every page is built from (a [`group`] of
 //! [`setting`]s, or [`row_with`] and its [`Head`] ([`row_sized`] for a
 //! control taller than a button), hairlines between them, [`managed`] to
-//! lock one, and [`switch_setting`], a row a touch screen flips whole); the facts a panel lists, a [`kv_section`] of
-//! [`kv_row`]s (or [`kv_text`]); a list row's [`row_fill`]; and the
+//! lock one, and [`switch_setting`], a row a touch screen flips whole, and
+//! [`choice_setting`], its choices under its name where they don't fit beside
+//! it); the facts a panel lists, a [`kv_section`] of
+//! [`kv_row`]s (or [`kv_text`]); a list row's [`row_fill`], and a touch
+//! list row's [`row_more`] and the [`row_grip`] it's carried by; and the
 //! [`sidebar_row`] a place in a sidebar is (or [`sidebar_row_logo`], led by
 //! a server's logo).
 
@@ -102,18 +105,60 @@ pub fn row_sized<R>(ui: &mut Ui, head: Head<'_>, control_h: f32, control: impl F
 
 /// The least a target on a touch screen is, on either side.
 pub const TOUCH_TARGET: f32 = 44.0;
+/// A list row made for touch: a picture beside two lines.
+pub const TOUCH_ROW_H: f32 = 56.0;
+
+/// The More button at the right end of a touch list's `row`, named `label`:
+/// its target is a thumb's width inside the row, and its glyph sits at the
+/// row's end, in line with the rest of the page's right edge. `salt` keeps
+/// it apart from the other rows'.
+pub fn row_more(ui: &Ui, row: Rect, salt: impl std::hash::Hash + std::fmt::Debug, label: &str) -> Response {
+    let t = Tokens::of(ui);
+    let hit = Rect::from_min_max(pos2(row.right() - TOUCH_TARGET, row.top()), row.max);
+    let resp = ui.interact(hit, ui.scope_id().with(("row-more", salt)), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    let ink = if resp.is_pointer_button_down_on() || egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp)) { t.text } else { t.muted };
+    crate::icons::paint(ui.painter(), Rect::from_center_size(pos2(row.right() - 9.0, row.center().y), vec2(16.0, 16.0)), crate::icons::Icon::More, ink);
+    resp
+}
+
+/// The handle at the right end of a touch list's `row`, named `label`, that
+/// picks the row up as soon as it's pressed: a thumb's target, its glyph in
+/// line with the page's right edge. It takes a tap as well as a drag, so
+/// neither reaches the row under it. `id` is the caller's, so the handle is
+/// the same one wherever the row is drawn while it's carried.
+pub fn row_grip(ui: &Ui, row: Rect, id: egui::Id, label: &str) -> Response {
+    let t = Tokens::of(ui);
+    let hit = Rect::from_min_max(pos2(row.right() - TOUCH_TARGET, row.top()), row.max);
+    let resp = ui.interact(hit, id, Sense::click_and_drag());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
+    let ink = if resp.is_pointer_button_down_on() { t.text } else { t.muted };
+    let c = pos2(row.right() - 9.0, row.center().y);
+    for dy in [-4.5, 0.0, 4.5] {
+        ui.painter().line_segment([pos2(c.x - 8.0, c.y + dy), pos2(c.x + 8.0, c.y + dy)], egui::Stroke::new(1.5, ink));
+    }
+    focus_ring(ui, &resp, hit.shrink(3.0), 6.0);
+    resp
+}
 
 /// A [`setting`] that is a switch, for a touch screen: the whole row is the
 /// switch, a tap anywhere on it flips it, and it lights while pressed. The
 /// switch is drawn at its right as [`switch`](super::switch) draws it, in a
-/// [`TOUCH_TARGET`]-tall slot. `name` is what a screen reader calls it.
+/// [`TOUCH_TARGET`]-tall slot. `name` is what a screen reader calls it, and
+/// tells it from others with the same label on the page.
 pub fn switch_setting(ui: &mut Ui, label: &str, hint: &str, on: &mut bool, name: &str) -> Response {
+    let accent = Tokens::of(ui).accent;
+    switch_setting_with(ui, Head { label, hint, ..Default::default() }, on, name, accent)
+}
+
+/// [`switch_setting`] with the whole [`Head`], its switch `on_color` when on
+/// (bit-perfect's green).
+pub fn switch_setting_with(ui: &mut Ui, head: Head<'_>, on: &mut bool, name: &str, on_color: Color32) -> Response {
     let t = Tokens::of(ui);
     // Laid down first, so the press shows under the row's text.
     let fill = ui.painter().add(egui::Shape::Noop);
-    let head = Head { label, hint, ..Default::default() };
     let (slot, row) = row_rect(ui, head, TOUCH_TARGET, |ui| ui.allocate_exact_size(vec2(super::SWITCH_W, TOUCH_TARGET), Sense::hover()).0);
-    let mut resp = ui.interact(row, ui.scope_id().with(("switch-setting", label)), Sense::click());
+    let mut resp = ui.interact(row, ui.scope_id().with(("switch-setting", name)), Sense::click());
     if resp.clicked() {
         *on = !*on;
         resp.mark_changed();
@@ -121,10 +166,30 @@ pub fn switch_setting(ui: &mut Ui, label: &str, hint: &str, on: &mut bool, name:
     if resp.is_pointer_button_down_on() {
         ui.painter().set(fill, egui::Shape::rect_filled(row.shrink2(vec2(-6.0, 1.0)), 8.0, t.selected));
     }
-    super::paint_switch(ui, &resp, slot.center(), *on, t.accent);
+    super::paint_switch(ui, &resp, slot.center(), *on, on_color);
     let (shown, name, enabled) = (*on, name.to_owned(), ui.is_enabled());
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, enabled, shown, &name));
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A [`setting`] that's one of `all`, for a touch screen: the pill beside
+/// the name when they both fit, else under it across the whole row, its
+/// segments a thumb's target. Writes the pick into `current` and says
+/// whether it changed.
+pub fn choice_setting<T: Copy + PartialEq>(ui: &mut Ui, head: Head<'_>, all: &[T], current: &mut T, label: impl Fn(T) -> String) -> bool {
+    let labels: Vec<String> = all.iter().map(|v| label(*v)).collect();
+    let width = control_width(ui, head, super::pill_touch_width(ui, &labels));
+    row_sized(ui, head, TOUCH_TARGET, |ui| super::choice_fitted_touch(ui, all, current, &labels, width))
+}
+
+/// How wide a touch screen's row draws a control that needs `natural`: that,
+/// where it fits beside the name (and leaves a hint room to read in), or
+/// the whole row under it.
+pub fn control_width(ui: &Ui, head: Head<'_>, natural: f32) -> f32 {
+    let width = ui.available_width();
+    let name_w = ui.painter().layout_no_wrap(head.label.to_owned(), FontId::proportional(13.0), Color32::WHITE).size().x.min(NAME_W);
+    let text_w = if head.hint.is_empty() { name_w } else { NAME_W };
+    if natural + ROW_GAP + text_w <= width { natural } else { width }
 }
 
 /// [`row_sized`], with the rect the row took.

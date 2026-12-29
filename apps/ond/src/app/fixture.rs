@@ -477,6 +477,7 @@ pub(super) fn reset(h: &mut Harness<'_, Option<OndApp>>, size: Vec2, route: Rout
         s.muted = false;
     });
     app.ui.queue_sheet = false;
+    app.ui.phone = Default::default();
     app.analysis.runner.clear();
     app.ui.queue_ui = QueueUi::default();
     app.ui.np_details = false;
@@ -523,6 +524,16 @@ pub(super) fn reset(h: &mut Harness<'_, Option<OndApp>>, size: Vec2, route: Rout
     h.ctx.data_mut(|d| d.remove::<crate::visuals::colors::Tints>(crate::visuals::colors::id()));
     // Settle layout (measured header heights etc.) before anything is hovered.
     h.run_steps(3);
+}
+
+/// Draws `body` over the whole window, without the margin a harness puts
+/// round its `Ui`: a phone's layout is judged to the edge.
+pub(super) fn whole_window(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui)) {
+    let rect = ui.ctx().content_rect();
+    ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+        ui.set_clip_rect(rect);
+        body(ui);
+    });
 }
 
 /// Colors adapt to the album art.
@@ -801,6 +812,23 @@ pub(super) const MANAGED: &str = r#"{
 pub(super) fn set_aside_snapshot(snap: &offline::Snapshot) -> offline::Snapshot {
     let aside = offline::SetAside { files: vec![PathBuf::from("offline.json.bad-1761400000000")], unknown: 214, unknown_bytes: 6_480_000_000, removing: false };
     offline::Snapshot { set_aside: Some(aside), version: snap.version + 1, ..snap.clone() }
+}
+
+/// Every setting that shows others on, each device open and the list of
+/// downloads set aside, so Settings shows every control it has.
+pub(super) fn every_setting_on(app: &mut OndApp) {
+    let mut p = app.output.prefs().clone();
+    p.replay_gain = crate::playback::RgMode::Auto;
+    p.quality = crate::playback::QualityMode::Auto;
+    app.apply(Action::Output(OutputAction::Playback(p)));
+    let open: Vec<String> = app.output.devices().0.iter().map(|d| d.uid.clone()).collect();
+    app.ui.output_open.extend(open);
+    app.prefs.edit(|s| {
+        s.waveform = true;
+        s.device_hidden.insert("zoom".into());
+        s.queue.clear = crate::queue::ClearWhat::ALL[1];
+    });
+    app.downloads.snap = Arc::new(set_aside_snapshot(&app.downloads.snap));
 }
 
 /// Scrolls the wheel by `dy` points over `at`, a little at a time.

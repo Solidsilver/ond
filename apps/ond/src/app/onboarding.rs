@@ -96,16 +96,21 @@ impl OndApp {
                     detail: None,
                 })
                 .collect();
+            let mut kinds = KINDS;
+            if kit::touch(ui.ctx()) {
+                kinds[FOLDER].blurb = "Music on this device. No server needed.";
+            }
             let sheet = kit::Onboarding {
                 welcome: "Where's your music?",
                 subtitle: None,
-                kinds: &KINDS,
+                kinds: &kinds,
                 added: &added,
                 step,
                 add_another: ADD_ANOTHER,
                 back,
                 cancel: self.onboarding.as_ref().is_some_and(|o| o.adding),
                 waiting,
+                target: if kit::touch(ui.ctx()) { kit::TOUCH_TARGET } else { 0.0 },
                 form_height: if step == OnboardingStep::Form(FOLDER) { super::sources::FOLDER_FORM_H } else { FORM_H },
             };
             let folder = step == OnboardingStep::Form(FOLDER);

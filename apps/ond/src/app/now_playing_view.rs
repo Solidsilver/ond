@@ -28,7 +28,7 @@ const BELOW_ART_H: f32 = 272.0;
 const COMPACT_ART: f32 = 88.0;
 const COMPACT_ART_GAP: f32 = 8.0;
 /// Room the waveform seek bar adds, when that's on.
-const WAVE_EXTRA: f32 = 16.0;
+pub(super) const WAVE_EXTRA: f32 = 16.0;
 /// Room the open details strip takes.
 const DETAILS_H: f32 = 110.0;
 /// The queue keeps at least this much of the Player window.
@@ -104,7 +104,7 @@ impl ViewCtx<'_> {
         };
         self.ensure_lyrics(track);
         match fetched.get(&track.id) {
-            Some(Fetch::Done(Some(l))) => self.lyrics_block(ui, track, l, size, t.panel),
+            Some(Fetch::Done(Some(l))) => self.lyrics_block(ui, track, l, size, if shell::kit::touch(ui.ctx()) { t.bg } else { t.panel }),
             Some(Fetch::Loading) => note(ui, "Looking for lyrics…"),
             _ if self.session.source.is_none() => note(ui, "Lyrics load when the server is connected."),
             _ => note(ui, "No lyrics for this song."),
@@ -240,7 +240,9 @@ impl ViewCtx<'_> {
         // The waveform needs the room; the layout keeps it while that's on,
         // so nothing moves when the waveform arrives.
         let wave = self.ui.prefs.waveform;
-        let (rect, _) = ui.allocate_exact_size(vec2(width, if wave { 16.0 + WAVE_EXTRA } else { 16.0 }), Sense::hover());
+        let touch = shell::kit::touch(ui.ctx());
+        let strip = if touch { shell::kit::TOUCH_TARGET } else { 16.0 };
+        let (rect, _) = ui.allocate_exact_size(vec2(width, if wave { strip + WAVE_EXTRA } else { strip }), Sense::hover());
         let bar = Rect::from_center_size(rect.center(), vec2(rect.width(), 4.0));
         let style = SeekStyle {
             track: t.hairline,
@@ -256,6 +258,14 @@ impl ViewCtx<'_> {
         };
         let (shown, _) = self.seek_line(ui, bar, rect, "player-seek", &style);
         let (elapsed, remaining) = self.seek_times(shown);
+        if touch {
+            // Up under the line, inside the room its target takes.
+            let (y, small) = (bar.bottom() + if wave { 14.0 } else { 8.0 }, FontId::proportional(12.0));
+            ui.painter().text(pos2(bar.left(), y), egui::Align2::LEFT_TOP, elapsed, small.clone(), t.muted);
+            ui.painter().text(pos2(bar.right(), y), egui::Align2::RIGHT_TOP, remaining, small, t.muted);
+            // No pointer to hover it with: the knob always shows where to drag.
+            return;
+        }
         let small = FontId::proportional(11.5);
         ui.horizontal(|ui| {
             // Line the times up with the bar's ends.
@@ -354,6 +364,11 @@ impl ViewCtx<'_> {
         if wheel && ui.rect_contains_pointer(rect) {
             self.ui.lyrics_follow.scrolled_by_hand(now);
         }
+        // So does a finger dragging them.
+        let touch = shell::kit::touch(ui.ctx());
+        if touch && ui.input(|i| i.pointer.is_decidedly_dragging() && i.pointer.press_origin().is_some_and(|p| rect.contains(p))) {
+            self.ui.lyrics_follow.scrolled_by_hand(now);
+        }
         let following = self.ui.lyrics_follow.following(now);
         let id = egui::Id::unique("np-lyrics").with(&track.id);
 
@@ -393,11 +408,13 @@ impl ViewCtx<'_> {
                                 };
                                 let shown = if text.is_empty() { "·  ·  ·" } else { text.as_str() };
                                 let galley = lyric_galley(ui, shown, FontId::new(px, semibold()), color, width);
-                                let (r, resp) = ui.allocate_exact_size(vec2(width, galley.size().y + 6.0), Sense::click());
-                                if resp.hovered() && !sung {
+                                let h = galley.size().y;
+                                let pad = if touch { ((shell::kit::TOUCH_TARGET - h) / 2.0).max(3.0) } else { 3.0 };
+                                let (r, resp) = ui.allocate_exact_size(vec2(width, h + 2.0 * pad), Sense::click());
+                                if resp.hovered() && !sung && !touch {
                                     ui.painter().rect_filled(r.expand2(vec2(6.0, 0.0)), 6.0, t.hover);
                                 }
-                                ui.painter().galley(r.min + vec2(0.0, 3.0), galley, color);
+                                ui.painter().galley(r.min + vec2(0.0, pad), galley, color);
                                 resp.widget_info(|| {
                                     egui::WidgetInfo::labeled(
                                         egui::Role::Button,
@@ -414,7 +431,9 @@ impl ViewCtx<'_> {
                                     let target = Rect::from_min_size(pos2(r.left(), r.top() - lead), vec2(r.width(), lead + r.height()));
                                     ui.scroll_to_rect(target, Some(Align::Min));
                                 }
-                                ui.add_space((size * 0.3).round());
+                                if !touch {
+                                    ui.add_space((size * 0.3).round());
+                                }
                             }
                             lyrics::Row::Text { line: None, .. } => {}
                         }
@@ -477,8 +496,9 @@ impl ViewCtx<'_> {
     /// The pill that brings following back after a manual scroll.
     pub(super) fn follow_button(&mut self, ui: &mut Ui, area: Rect, id: egui::Id) {
         let t = Tokens::of(ui);
-        let galley = ui.painter().layout_no_wrap("Follow lyrics".into(), FontId::proportional(12.0), t.text);
-        let size = galley.size() + vec2(22.0, 10.0);
+        let touch = shell::kit::touch(ui.ctx());
+        let galley = ui.painter().layout_no_wrap("Follow lyrics".into(), FontId::proportional(if touch { 14.0 } else { 12.0 }), t.text);
+        let size = if touch { vec2(galley.size().x + 32.0, shell::kit::TOUCH_TARGET) } else { galley.size() + vec2(22.0, 10.0) };
         let r = Rect::from_min_size(pos2(area.right() - size.x - 12.0, area.bottom() - size.y - 12.0), size);
         let resp = ui.interact(r, id.with("follow"), Sense::click());
         let fill = if resp.hovered() { t.hover } else { t.panel };

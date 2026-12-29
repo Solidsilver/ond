@@ -16,6 +16,8 @@ pub const RAIL_W: f32 = 12.0;
 /// the strip that takes the pointer is (clear of the scroll bar).
 const RAIL_X: f32 = 15.0;
 const HIT_W: f32 = 14.0;
+/// The same for a thumb: the gutter and the rail's own room, to the window's edge.
+const HIT_W_TOUCH: f32 = 28.0;
 /// Letters sit this far apart at most; closer than `MIN_STEP`, only some are
 /// spelled out and the rest are dots (dragging still reaches every one).
 const MAX_STEP: f32 = 17.0;
@@ -63,8 +65,8 @@ impl Marks {
 }
 
 /// The scroll area's margin: the gutter (see `layout`) and room for the rail.
-pub fn margin() -> egui::Margin {
-    let mut m = super::layout::gutter();
+pub fn margin(ui: &Ui) -> egui::Margin {
+    let mut m = super::layout::gutter(ui);
     m.right += RAIL_W as i8;
     m
 }
@@ -108,7 +110,8 @@ pub fn rail<R>(
     let t = Tokens::of(ui);
     let step = ((out.inner_rect.height() - 16.0) / n as f32).min(MAX_STEP);
     let column = Rect::from_center_size(pos2(area.right() - RAIL_X, out.inner_rect.center().y), vec2(HIT_W, step * n as f32));
-    let resp = ui.interact(column, ui.scope_id().with("alpha-rail"), Sense::click_and_drag()).on_hover_cursor(CursorIcon::PointingHand);
+    let hit = if shell::kit::touch(ui.ctx()) { Rect::from_x_y_ranges(area.right() - HIT_W_TOUCH..=area.right(), column.y_range()) } else { column };
+    let resp = ui.interact(hit, ui.scope_id().with("alpha-rail"), Sense::click_and_drag()).on_hover_cursor(CursorIcon::PointingHand);
     let pointed = resp.hover_pos().or(resp.interact_pointer_pos()).map(|p| (((p.y - column.top()) / step).floor().max(0.0) as usize).min(n - 1));
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, "Jump to letter"));
     let held = resp.is_pointer_button_down_on();

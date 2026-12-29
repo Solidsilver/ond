@@ -168,6 +168,25 @@ fn a_long_pause_rewinds_on_resume_and_short_pauses_do_not() {
 }
 
 #[test]
+fn a_pause_the_phone_slept_through_still_rewinds() {
+    use std::cell::Cell;
+    thread_local!(static SLEPT: Cell<u64> = const { Cell::new(0) });
+    // A minute awake on either side of the night; earlier sleep isn't this pause's.
+    for (slept, expected) in [(8 * 3600, 70.0), (0, 75.0)] {
+        let engine = Fake::default();
+        SLEPT.set(7_000);
+        let mut player = Player { asleep: || Duration::from_secs(SLEPT.get()), ..Player::default() };
+        let now = Instant::now();
+        player.load(opened(true), 1.0, &engine, now).unwrap();
+        let mut notes = Vec::new();
+        player.control(Control::Toggle, 5.0, &engine, now, &mut notes);
+        SLEPT.set(7_000 + slept);
+        player.control(Control::Toggle, 5.0, &engine, now + Duration::from_secs(60), &mut notes);
+        assert_eq!(player.position, expected, "slept {slept} s");
+    }
+}
+
+#[test]
 fn a_seek_during_a_long_pause_resumes_at_the_chosen_chapter() {
     let engine = Fake::default();
     let mut player = Player::default();
@@ -541,7 +560,7 @@ fn a_fade_scales_from_the_listeners_level_and_returns_to_it() {
     for tenth in 0..=3000 {
         let at = now + Duration::from_millis(tenth * 100);
         engine.position.set(20.0 + tenth as f64 / 100.0);
-        if let Some(report) = clock.poll_for(engine.state(), at, player.sleep.is_some()) {
+        if let Some(report) = clock.poll_for(engine.state(), at, Watch::of(player.sleep_remaining(at))) {
             player.tick(&engine, at, report, &mut notes);
         }
         // Five seconds left: half of the fade, on half the level.
@@ -572,7 +591,7 @@ fn a_hidden_timer_fades_for_ten_seconds_and_saves_before_the_half_heard_tail() {
     for tenth in 0..=3000 {
         let at = now + Duration::from_millis(tenth * 100);
         engine.position.set(20.0 + tenth as f64 / 100.0);
-        if let Some(report) = clock.poll_for(engine.state(), at, player.sleep.is_some()) {
+        if let Some(report) = clock.poll_for(engine.state(), at, Watch::of(player.sleep_remaining(at))) {
             player.tick(&engine, at, report, &mut notes);
         }
         if tenth == 2950 {
@@ -646,9 +665,23 @@ fn one_more_chapter_waits_for_the_next_chapters_end_and_restores_a_fading_volume
 fn a_paused_timer_wakes_without_frames_and_goes_idle_after_cancelling() {
     let now = Instant::now();
     let mut clock = ReportClock::new(now);
-    clock.poll_for(PlayState::Paused, now, true);
-    assert_eq!(clock.poll_for(PlayState::Paused, now + Duration::from_millis(100), true), Some(false));
-    assert_eq!(clock.poll_for(PlayState::Paused, now + Duration::from_secs(60), false), None);
+    clock.poll_for(PlayState::Paused, now, Watch::Waiting);
+    assert_eq!(clock.poll_for(PlayState::Paused, now + Duration::from_millis(500), Watch::Waiting), Some(false));
+    assert_eq!(clock.poll_for(PlayState::Paused, now + Duration::from_secs(60), Watch::Off), None);
+}
+
+#[test]
+fn steady_playback_wakes_twice_a_second_and_a_stall_or_a_fade_ten_times() {
+    let pulses = |state, watch| {
+        let now = Instant::now();
+        let mut clock = ReportClock::new(now);
+        clock.poll_for(state, now, watch);
+        (1..=100).filter(|tenth| clock.poll_for(state, now + Duration::from_millis(tenth * 100), watch).is_some()).count()
+    };
+    assert_eq!(pulses(PlayState::Playing, Watch::Off), 20);
+    assert_eq!(pulses(PlayState::Playing, Watch::Waiting), 20);
+    assert_eq!(pulses(PlayState::Playing, Watch::Fading), 100);
+    assert_eq!(pulses(PlayState::Buffering, Watch::Off), 100);
 }
 
 pub fn load_for_metadata(player: &mut Player) {
@@ -720,4 +753,52 @@ fn the_books_saved_time_survives_play_from_and_starts_over_for_another_book() {
     engine.saved.set(0.5);
     player.tick(&engine, now, false, &mut notes);
     assert_eq!(player.silence_saved, 0.5);
+}
+
+#[test]
+fn an_output_failure_pauses_the_book_where_it_is_and_play_tries_the_output_again() {
+    let engine = Fake::default();
+    let mut player = Player::default();
+    let now = Instant::now();
+    player.load(opened(true), 1.0, &engine, now).unwrap();
+    engine.state.set(PlayState::Playing);
+    engine.position.set(80.0);
+    let file = &player.book.as_ref().unwrap().files[0];
+    let (id, token) = (file.id.clone(), file.token);
+    let format = audio::StreamFormat { sample_rate: 44_100, channels: 2, bits_per_sample: Some(16) };
+    player.event(&Event::TrackStarted { track_id: id.clone(), token, format, gapless: false, restart: false }, &engine, now, &mut Vec::new());
+    let lost = Event::Error { kind: audio::ErrorKind::Output, track_id: Some(id), message: "audio device: connection refused".into() };
+    engine.state.set(PlayState::Paused);
+    let sent = engine.sent.borrow().len();
+    let mut notes = Vec::new();
+    player.event(&lost, &engine, now, &mut notes);
+    assert!(player.active && player.paused, "the book stays open, paused");
+    assert_eq!(player.position, 80.0);
+    assert_eq!(engine.sent.borrow().len(), sent, "nothing stopped");
+    assert!(notes.iter().any(|n| matches!(n, Note::Error(text) if text.contains("audio output"))));
+    assert!(notes.iter().any(|n| matches!(n, Note::Report { update, .. } if update.position.secs() == 80.0)));
+
+    // The engine kept the book: play asks it to try the output again.
+    player.control(Control::Toggle, 0.0, &engine, now, &mut notes);
+    assert!(matches!(engine.sent.borrow().last(), Some(Command::Resume)));
+    // It had nothing to keep: play starts the book again where it was, not at the top.
+    player.event(&lost, &engine, now, &mut notes);
+    engine.state.set(PlayState::Stopped);
+    player.control(Control::Toggle, 0.0, &engine, now, &mut notes);
+    assert!(engine.sent.borrow().iter().any(|c| matches!(c, Command::PlayFrom(_, at) if at.as_secs_f64() == 80.0)), "{:?}", engine.sent.borrow());
+}
+
+#[test]
+fn a_sound_server_out_of_reach_asks_for_a_reopen_and_keeps_the_place() {
+    let engine = Fake::default();
+    let mut player = Player::default();
+    let now = Instant::now();
+    player.load(opened(true), 1.0, &engine, now).unwrap();
+    let id = player.book.as_ref().unwrap().files[0].id.clone();
+    let gone = Event::Error { kind: audio::ErrorKind::OutputOutOfReach, track_id: Some(id), message: "the sound server restarted".into() };
+    let mut notes = Vec::new();
+    player.event(&gone, &engine, now, &mut notes);
+    assert!(player.active && player.paused);
+    assert!(notes.iter().any(|n| matches!(n, Note::Error(text) if text.contains("reopen Rede"))));
+    assert!(notes.iter().any(|n| matches!(n, Note::Report { close: false, .. })), "the place is saved for the next start");
 }

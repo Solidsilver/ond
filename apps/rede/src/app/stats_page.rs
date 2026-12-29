@@ -98,7 +98,7 @@ impl ViewCtx<'_> {
             kit::empty_state(ui, Icon::Chart, "No listening yet", "Play a book, and how much, when and what you listen to shows up here.");
             return;
         }
-        egui::ScrollArea::vertical().id_salt("stats").auto_shrink(false).show(ui, |ui| {
+        let out = egui::ScrollArea::vertical().id_salt("stats").auto_shrink(false).show(ui, |ui| {
             let width = ui.available_width().min(MAX_W);
             tiles(ui, &stats, width, self.phone.compact);
             gap(ui);
@@ -111,6 +111,7 @@ impl ViewCtx<'_> {
             self.rankings(ui, &stats, width);
             ui.add_space(24.0);
         });
+        shell::kit::note_scroll(ui.ctx(), out.state.clamped_offset().y);
     }
 
     /// Says when the figures are this computer's alone, and why.

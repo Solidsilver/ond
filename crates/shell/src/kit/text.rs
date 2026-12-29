@@ -58,9 +58,9 @@ pub fn link(ui: &mut Ui, text: &str, font: FontId, color: Color32) -> Response {
     link_with(ui, text, font, color, wrap, 0.0).0
 }
 
-/// [`link`] in a target at least `height` tall, its text centred down it:
-/// a thumb's, on a touch screen, where a line of small text is too thin to
-/// hit.
+/// [`link`] in a target at least `height` tall and as wide, its text centred
+/// in it: a thumb's, on a touch screen, where a line of small text is too
+/// thin to hit.
 pub fn link_sized(ui: &mut Ui, text: &str, font: FontId, color: Color32, height: f32) -> Response {
     let cap = if ui.layout().main_wrap { ui.max_rect().width() } else { ui.available_width() };
     let wrap = TextWrapping { max_width: cap.max(24.0), ..Default::default() };
@@ -74,7 +74,7 @@ pub fn link_line(ui: &mut Ui, text: &str, font: FontId, color: Color32, width: f
     if cut { resp.on_hover_text(text) } else { resp }
 }
 
-/// The link in a target at least `height` tall, and whether its text was
+/// The link in a target at least `height` tall and wide, and whether its text was
 /// cut to fit (the layout says so, so the whole text needn't be laid out
 /// again to find out).
 fn link_with(ui: &mut Ui, text: &str, font: FontId, color: Color32, wrap: TextWrapping, height: f32) -> (Response, bool) {
@@ -93,9 +93,10 @@ fn link_with(ui: &mut Ui, text: &str, font: FontId, color: Color32, wrap: TextWr
     };
     let galley = ui.painter().layout_job(job(false));
     let cut = galley.elided;
-    let (rect, resp) = ui.allocate_exact_size(galley.size().max(vec2(0.0, height)), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(galley.size().max(vec2(height, height)), Sense::click());
     if ui.is_rect_visible(rect) {
-        let at = if rect.height() > galley.size().y { egui::pos2(rect.left(), rect.center().y - galley.size().y / 2.0) } else { rect.min };
+        let spare = (rect.size() - galley.size()).max(egui::Vec2::ZERO);
+        let at = rect.min + spare / 2.0;
         let galley = if resp.hovered() { ui.painter().layout_job(job(true)) } else { galley };
         ui.painter().galley(at, galley, color);
     }
@@ -167,6 +168,25 @@ pub fn page_heading(ui: &mut Ui, title: &str, sub: Option<String>) {
         }
     });
     ui.add_space(10.0);
+}
+
+/// The name of what a touch page is about, over a muted `sub`, beside its
+/// picture: up to two lines in `width`, centred on the picture's `height`.
+pub fn touch_heading(ui: &mut Ui, title: &str, sub: Option<&str>, width: f32, height: f32) {
+    let t = Tokens::of(ui);
+    let mut job = egui::text::LayoutJob::simple(title.to_owned(), FontId::new(20.0, semibold()), t.text, width);
+    job.wrap.max_rows = 2;
+    let title_g = ui.painter().layout_job(job);
+    let sub = sub.map(|sub| elide(ui, sub, FontId::proportional(13.0), t.muted, width));
+    let h = title_g.size().y + sub.as_ref().map_or(0.0, |s| s.size().y + 4.0);
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, height.max(h)), Sense::hover());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, title));
+    let top = rect.center().y - h / 2.0;
+    let under = top + title_g.size().y + 4.0;
+    ui.painter().galley(egui::pos2(rect.left(), top), title_g, t.text);
+    if let Some(sub) = sub {
+        ui.painter().galley(egui::pos2(rect.left(), under), sub, t.muted);
+    }
 }
 
 #[cfg(test)]

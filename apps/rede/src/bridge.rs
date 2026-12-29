@@ -488,7 +488,7 @@ impl Bridge {
         });
     }
 
-    pub fn engine_events(&self, engine: &audio::EngineHandle, ctx: egui::Context, timer: Arc<std::sync::atomic::AtomicBool>) {
+    pub fn engine_events(&self, engine: &audio::EngineHandle, ctx: egui::Context, timer: Arc<std::sync::Mutex<crate::player::Watch>>) {
         let this = self.scoped();
         let events = engine.events.clone();
         let status = engine.status.clone();
@@ -496,7 +496,8 @@ impl Bridge {
             let mut clock = crate::player::ReportClock::new(std::time::Instant::now());
             while this.current() {
                 let state = status.state();
-                if let Some(report) = clock.poll_for(state, std::time::Instant::now(), timer.load(Ordering::Relaxed))
+                let watch = *timer.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(report) = clock.poll_for(state, std::time::Instant::now(), watch)
                     && this.current()
                 {
                     let _ = this.tx.send(Msg::PlaybackTick { session: this.scope.expect("engine events are scoped"), report });
@@ -504,7 +505,7 @@ impl Bridge {
                     // hidden windows need only these clock and engine wakeups.
                     ctx.request_repaint_after(std::time::Duration::from_millis(100));
                 }
-                match events.recv_timeout(std::time::Duration::from_millis(100)) {
+                match events.recv_timeout(crate::player::ReportClock::pace(state, watch)) {
                     Ok(event) => this.send(Msg::Engine { session: this.scope.unwrap_or_else(|| this.session()), event }),
                     Err(error) if error.is_disconnected() => break,
                     Err(_) => {}

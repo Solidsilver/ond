@@ -742,6 +742,33 @@ fn a_200_with_a_content_length_longer_than_the_body_ends_in_an_error_not_a_loop(
 }
 
 #[test]
+fn a_download_outlasts_a_network_that_goes_away_for_a_while() {
+    let rt = runtime();
+    let dir = tempfile::tempdir().unwrap();
+    // Far more tries than a server that answers badly gets.
+    let cfg = CacheConfig { retry: Duration::from_micros(10), ..CacheConfig::new(dir.path()) };
+    let cache = StreamCache::new(cfg, rt.handle().clone()).unwrap();
+    let body = data(400_000);
+    let server = RangeServer::start(body.clone(), Serve { cut: Some(100_000), gone: 12, ..Serve::fast() });
+    let src = cache.open(&CacheKey::new("away", None), &server.url(), never()).unwrap();
+    let (out, _src) = read_from(src, 0);
+    assert_bytes(&out.unwrap(), &body);
+    assert_eq!(server.requests().len(), 2, "it picked up where the cut left it: {:?}", server.requests());
+}
+
+#[test]
+fn a_download_gives_up_on_a_network_that_stays_away() {
+    let rt = runtime();
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = CacheConfig { retry: Duration::from_millis(1), outage: Duration::from_millis(200), ..CacheConfig::new(dir.path()) };
+    let cache = StreamCache::new(cfg, rt.handle().clone()).unwrap();
+    let server = RangeServer::start(data(400_000), Serve { cut: Some(100_000), gone: usize::MAX, ..Serve::fast() });
+    let src = cache.open(&CacheKey::new("away", None), &server.url(), never()).unwrap();
+    let (out, _src) = read_from(src, 200_000);
+    assert!(out.is_err(), "a reader past the cut waits for the outage, then hears of it");
+}
+
+#[test]
 fn a_borrowed_key_names_the_same_file_as_an_owned_one() {
     let cases = [
         (CacheKey::original("al-1_b", Some("FLAC".into())), CacheKeyRef::Original { id: "al-1_b", suffix: Some("FLAC") }),

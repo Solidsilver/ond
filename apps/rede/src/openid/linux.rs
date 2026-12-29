@@ -14,6 +14,11 @@
 //! is treated as a sign-in redirect (it's still checked against the pending
 //! attempt's state before anything is done with it).
 //!
+//! The launch's activation token goes ahead of the link on a connection of its
+//! own (see `shell::launch`), so the desktop's launch feedback ends and the
+//! running Rede comes forward. A Rede too old to know tokens refuses that one
+//! and still takes the link.
+//!
 //! Links are secrets: neither side logs one.
 
 // Built on macOS too for its tests, where only the tests use it.
@@ -42,6 +47,8 @@ const PATIENCE: Duration = Duration::from_secs(3);
 /// and says nothing can't hold the rest up.
 const READ: Duration = Duration::from_secs(2);
 const ACK: &[u8] = b"1";
+/// What marks a message as a token rather than a link.
+const TOKEN: &str = "activate:";
 
 /// What `main` does next.
 pub enum Start {
@@ -55,8 +62,9 @@ pub enum Start {
 }
 
 /// Called from `main` before the window and the app: claims the instance
-/// folder or hands this launch's link to the Rede that holds it.
-pub fn start() -> Start {
+/// folder or hands this launch's link, and its activation `token`, to the
+/// Rede that holds it.
+pub fn start(token: Option<&str>) -> Start {
     let link = link(std::env::args_os().skip(1));
     let Some(dir) = folder() else {
         tracing::warn!("no private runtime folder; browser sign-in links can't reach a running Rede");
@@ -73,7 +81,7 @@ pub fn start() -> Start {
             Start::Run
         }
         Ok(Claim::Secondary) => match link {
-            Some(link) => match forward(&dir, &link) {
+            Some(link) => match forward_launch(&dir, token, &link) {
                 Ok(()) => Start::Forwarded,
                 Err(e) => {
                     tracing::warn!("couldn't hand a sign-in link to the running Rede: {}", e.kind());
@@ -221,21 +229,49 @@ fn claim(dir: &Path, inbox: Arc<Inbox>) -> std::io::Result<Claim> {
 fn listen(listener: UnixListener, inbox: &Inbox) {
     for stream in listener.incoming() {
         let Ok(mut stream) = stream else { continue };
-        if let Some(link) = receive(&mut stream) {
-            let _ = stream.write_all(ACK);
-            inbox.deliver(link);
+        match receive(&mut stream) {
+            Some(Arrived::Link(link)) => {
+                let _ = stream.write_all(ACK);
+                inbox.deliver(link);
+            }
+            // The link behind it wakes the window, which then gives it back.
+            Some(Arrived::Token(token)) => {
+                shell::launch::note(token);
+                let _ = stream.write_all(ACK);
+            }
+            None => {}
         }
     }
 }
 
-/// One link per connection, ended by the client shutting its side.
-fn receive(stream: &mut UnixStream) -> Option<String> {
+#[derive(Debug, PartialEq)]
+enum Arrived {
+    Link(String),
+    Token(String),
+}
+
+/// One message per connection, ended by the client shutting its side.
+fn receive(stream: &mut UnixStream) -> Option<Arrived> {
     stream.set_read_timeout(Some(READ)).ok()?;
     stream.set_write_timeout(Some(READ)).ok()?;
     let mut bytes = Vec::new();
     stream.take(MAX as u64 + 1).read_to_end(&mut bytes).ok()?;
-    let link = String::from_utf8(bytes).ok()?;
-    ours(&link).then_some(link)
+    read(String::from_utf8(bytes).ok()?)
+}
+
+fn read(message: String) -> Option<Arrived> {
+    if let Some(token) = message.strip_prefix(TOKEN) {
+        return shell::launch::valid(token).then(|| Arrived::Token(token.to_owned()));
+    }
+    ours(&message).then_some(Arrived::Link(message))
+}
+
+/// The token is a courtesy: whatever becomes of it, the link still goes.
+fn forward_launch(dir: &Path, token: Option<&str>, link: &str) -> std::io::Result<()> {
+    if let Some(token) = token {
+        let _ = forward(dir, &format!("{TOKEN}{token}"));
+    }
+    forward(dir, link)
 }
 
 /// Hands `link` to the primary and waits for it to say it has it. A primary
@@ -359,6 +395,27 @@ mod tests {
         drop(idle);
         assert_eq!(rx.recv_timeout(testkit::WAIT).unwrap(), "rede://oauth?code=real");
         assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_launchs_token_is_told_apart_from_its_link() {
+        assert_eq!(read("activate:abc-1_TIME2".into()), Some(Arrived::Token("abc-1_TIME2".into())));
+        assert_eq!(read("rede://oauth?code=c".into()), Some(Arrived::Link("rede://oauth?code=c".into())));
+        assert_eq!(read("activate:".into()), None);
+        assert_eq!(read("activate:a\nb".into()), None);
+    }
+
+    #[test]
+    fn a_link_arrives_whether_or_not_its_token_is_taken() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = folder_in(&tmp);
+        let (inbox, rx) = collector();
+        let Claim::Primary(_primary) = claim(&dir, inbox).unwrap() else { panic!() };
+        forward_launch(&dir, Some("abc-1_TIME2"), "rede://oauth?code=one").unwrap();
+        forward_launch(&dir, Some("refused\n"), "rede://oauth?code=two").unwrap();
+        assert_eq!(rx.recv_timeout(testkit::WAIT).unwrap(), "rede://oauth?code=one");
+        assert_eq!(rx.recv_timeout(testkit::WAIT).unwrap(), "rede://oauth?code=two");
+        assert!(rx.try_recv().is_err(), "a token isn't a link");
     }
 
     #[test]

@@ -73,6 +73,13 @@ pub(crate) enum DecoderMsg {
 /// At the end of the last queued track the decode thread waits for a next one
 /// until the output has only this much of it left to play.
 const LINGER_FLOOR_SECS: f32 = 0.1;
+/// How much of a full ring plays before the decoder tops it up, and the
+/// longest and shortest that wait may be. A wait per packet would wake a
+/// phone's CPU a few hundred times a second; this decodes in bursts, with
+/// most of the ring still queued at each.
+const TOP_UP_FRACTION: f32 = 1.0 / 8.0;
+const TOP_UP_MOST: Duration = Duration::from_millis(250);
+const TOP_UP_LEAST: Duration = Duration::from_millis(5);
 
 /// The track to decode after track `.0`.
 type NextSlot = Arc<Mutex<Option<(u64, TrackSource)>>>;
@@ -91,6 +98,8 @@ pub(crate) struct Session {
     /// The track the decode thread is opening or decoding.
     at_seq: Arc<AtomicU64>,
     status: Arc<Status>,
+    /// The decode thread, to wake it from its wait on a full ring.
+    thread: Option<thread::Thread>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -122,7 +131,7 @@ impl Session {
         let (msg_tx, msgs) = unbounded();
         let (seeks, seek_rx) = unbounded();
         let at_seq = Arc::new(AtomicU64::new(0));
-        let session = Self {
+        let mut session = Self {
             cancel: cancel.clone(),
             publish: publish.clone(),
             done: done.clone(),
@@ -132,6 +141,7 @@ impl Session {
             next: next.clone(),
             at_seq: at_seq.clone(),
             status: status.clone(),
+            thread: None,
         };
         if let Some(to) = start_at {
             // Applied right after probing, before any audio is queued.
@@ -159,7 +169,7 @@ impl Session {
             resampled: Vec::new(),
             mapped: Vec::new(),
         };
-        thread::Builder::new()
+        let decoder = thread::Builder::new()
             .name("audio-decode".into())
             .spawn(move || {
                 // A panic in a decoder (bad file, library bug) becomes an
@@ -175,7 +185,20 @@ impl Session {
                 done.store(true, Ordering::Release);
             })
             .expect("spawn decode thread");
+        session.thread = Some(decoder.thread().clone());
         session
+    }
+
+    /// The channel [`try_msg`](Self::try_msg) reads, to wait on. It closes when
+    /// the decode thread exits, after [`finished`](Self::finished) says so.
+    pub fn msgs(&self) -> &Receiver<DecoderMsg> {
+        &self.msgs
+    }
+
+    fn wake(&self) {
+        if let Some(thread) = &self.thread {
+            thread.unpark();
+        }
     }
 
     pub fn try_msg(&self) -> Option<DecoderMsg> {
@@ -209,6 +232,7 @@ impl Session {
             skip_silence: self.status.skip_silence(),
         });
         self.seek_pending.store(true, Ordering::Release);
+        self.wake();
     }
 
     /// Sets what plays after track `after`, replacing any earlier choice, if the
@@ -235,7 +259,8 @@ impl Session {
     /// any more.
     pub fn cancel(self) {
         let _publishing = self.publish.lock().unwrap_or_else(|e| e.into_inner());
-        self.cancel.store(true, Ordering::Relaxed);
+        self.cancel.store(true, Ordering::Release);
+        self.wake();
     }
 }
 
@@ -324,6 +349,8 @@ struct Out {
     /// The tracks' rate before resampling.
     src_rate: u32,
     samples: Producer<f32>,
+    /// How long to wait on a full ring (see [`top_up`]).
+    top_up: Duration,
     markers: Producer<Marker>,
     segments: Producer<Segment>,
     done: Arc<AtomicBool>,
@@ -507,7 +534,7 @@ impl Ctx {
         }
         o.rs_base = o.pushed + self.resampled.len() as u64;
         let frame = o.format.channels as usize;
-        let _ = push_all(&mut o.samples, &self.resampled, frame, &mut o.pushed, &self.cancel, &self.seek_pending);
+        let _ = push_all(&mut o.samples, &self.resampled, frame, &mut o.pushed, o.top_up, &self.cancel, &self.seek_pending);
     }
 
     fn open(&mut self, src: &TrackSource) -> Result<Track, String> {
@@ -917,7 +944,7 @@ impl Ctx {
             }
             None => samples,
         };
-        push_all(&mut o.samples, data, o.format.channels as usize, &mut o.pushed, &self.cancel, &self.seek_pending)
+        push_all(&mut o.samples, data, o.format.channels as usize, &mut o.pushed, o.top_up, &self.cancel, &self.seek_pending)
     }
 
     /// Drain before a file boundary or silence cut. Resampling still carries
@@ -1076,6 +1103,7 @@ impl Ctx {
             format,
             src_rate,
             samples,
+            top_up: top_up(cap.max(8192), format),
             markers,
             segments,
             done,
@@ -1396,11 +1424,19 @@ impl MediaSource for Cached {
     }
 }
 
+/// The wait on a full ring of `samples`: see [`TOP_UP_FRACTION`].
+fn top_up(samples: usize, format: StreamFormat) -> Duration {
+    let secs = samples as f32 / (format.sample_rate.max(1) as f32 * format.channels.max(1) as f32);
+    Duration::from_secs_f32(secs * TOP_UP_FRACTION).clamp(TOP_UP_LEAST, TOP_UP_MOST)
+}
+
 /// Blocks (politely) until all of `data` is in the ring, or a cancel or seek
 /// interrupts. Counts what went in. A seek interrupts on a `frame` boundary
 /// (samples per frame), so the ring never ends mid-frame: the channels would
-/// swap for everything after it if no flush followed.
-fn push_all(p: &mut Producer<f32>, mut data: &[f32], frame: usize, pushed: &mut u64, cancel: &AtomicBool, seek: &AtomicBool) -> Push {
+/// swap for everything after it if no flush followed. While the ring is full
+/// it looks again every `wait`; [`Session::seek`] and [`Session::cancel`] wake
+/// it at once.
+fn push_all(p: &mut Producer<f32>, mut data: &[f32], frame: usize, pushed: &mut u64, wait: Duration, cancel: &AtomicBool, seek: &AtomicBool) -> Push {
     let frame = frame.max(1);
     while !data.is_empty() {
         if cancel.load(Ordering::Relaxed) || p.is_abandoned() {
@@ -1419,7 +1455,7 @@ fn push_all(p: &mut Producer<f32>, mut data: &[f32], frame: usize, pushed: &mut 
         let n = chunk.len() - rest.len();
         *pushed += n as u64;
         if n == 0 {
-            thread::sleep(Duration::from_millis(5));
+            thread::park_timeout(wait);
         }
         data = &data[n..];
     }

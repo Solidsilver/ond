@@ -140,7 +140,7 @@ impl ViewCtx<'_> {
         let host = self.session.account.as_ref().map(|a| super::sidebar::host(&a.server).to_owned()).unwrap_or_default();
         let title = if host.is_empty() { "Sign out?".to_owned() } else { format!("Sign out of {host}?") };
         let body = "Playback stops and Rede forgets the sign-in. Your books and your place in each stay on this computer.";
-        match kit::confirm(ui, &title, body, "Sign out") {
+        match kit::confirm_in(ui, kit::dialog_w(ui.ctx()), &title, body, "Sign out") {
             Some(true) => {
                 self.actions.push(Action::SignOut);
                 false
@@ -156,7 +156,7 @@ impl ViewCtx<'_> {
         let Some(account) = self.accounts.iter().find(|a| a.id == id) else { return true };
         let title = format!("Sign out of {}?", super::sidebar::host(&account.server));
         let body = "Rede forgets the sign-in. Its books and your place in each stay on this computer.";
-        match kit::confirm(ui, &title, body, "Sign out") {
+        match kit::confirm_in(ui, kit::dialog_w(ui.ctx()), &title, body, "Sign out") {
             Some(true) => {
                 self.actions.push(super::manage::SourceAction::SignOut(id).into());
                 false
@@ -173,7 +173,7 @@ impl ViewCtx<'_> {
         let title = format!("Remove {}?", account.display_name());
         let body = "Its downloads and its library on this computer are deleted, and Rede forgets the sign-in. \
                     The server keeps your books and your place in each, apart from any listening this computer hasn't sent yet.";
-        match kit::confirm(ui, &title, body, "Remove") {
+        match kit::confirm_in(ui, kit::dialog_w(ui.ctx()), &title, body, "Remove") {
             Some(true) => {
                 self.actions.push(super::manage::SourceAction::Remove(id).into());
                 false
@@ -188,7 +188,7 @@ impl ViewCtx<'_> {
         let n = self.downloads.snapshot.pins.len() + self.downloads.preparing.len();
         let title = if n == 1 { "Remove 1 download?".to_owned() } else { format!("Remove all {n} downloads?") };
         let body = "Their files are deleted from this computer. The books stay in your library, with your place in each.";
-        match kit::confirm(ui, &title, body, "Remove") {
+        match kit::confirm_in(ui, kit::dialog_w(ui.ctx()), &title, body, "Remove") {
             Some(true) => {
                 self.actions.push(Action::RemoveAllDownloads);
                 false

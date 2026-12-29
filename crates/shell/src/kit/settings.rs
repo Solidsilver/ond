@@ -79,11 +79,17 @@ pub fn settings_nav(ui: &mut Ui, side: Rect, sections: &[&str], selected: usize)
     });
     nav.add_space(12.0);
     let mut clicked = None;
-    for (i, label) in sections.iter().enumerate() {
-        if super::sidebar_row(&mut nav, label, i == selected, 0.0, label).clicked() {
-            clicked = Some(i);
+    // In a short window they don't all fit. egui's own fade is into the
+    // window's color, which isn't this side's.
+    nav.spacing_mut().scroll.fade.strength = 0.0;
+    let out = egui::ScrollArea::vertical().id_salt("settings-nav").auto_shrink(false).show(&mut nav, |ui| {
+        for (i, label) in sections.iter().enumerate() {
+            if super::sidebar_row(ui, label, i == selected, 0.0, label).clicked() {
+                clicked = Some(i);
+            }
         }
-    }
+    });
+    super::fade_below_into(&nav, &out, t.sidebar);
     clicked
 }
 

@@ -151,7 +151,7 @@ impl OndApp {
             "Choose a folder of music",
             &start,
             Box::new(move |chosen| {
-                if let Some(path) = chosen {
+                if let Some(path) = chosen.map(crate::folder::readable) {
                     bridge.post(Msg::FolderChosen { target, path });
                 }
             }),
@@ -318,6 +318,8 @@ impl OndApp {
         let t = crate::theme::Tokens::of(ui);
         let progress = self.session.sync.progress.map(|p| (p.done, p.total));
         let Some(form) = self.onboarding.as_mut().map(|o| &mut o.folders) else { return };
+        // On a phone each field, button and link is a thumb's height.
+        let target = if kit::touch(ui.ctx()) { kit::TOUCH_TARGET } else { 0.0 };
         kit::field_label(ui, "Folders");
         ui.add_space(2.0);
         match kit::folder_list(ui, &form.folders, "No folder chosen yet", form.busy) {
@@ -331,11 +333,11 @@ impl OndApp {
         let default = form.folders.first().and_then(|f| f.file_name()).map_or_else(|| "Music".to_owned(), |n| n.to_string_lossy().into_owned());
         let mut enter = false;
         ui.add_enabled_ui(!form.busy, |ui| {
-            enter = kit::TextField::new("Name").hint(&default).help(Some("Optional. How Ond shows this source.")).show(ui, &mut form.name);
+            enter = kit::TextField::new("Name").height(target).hint(&default).help(Some("Optional. How Ond shows this source.")).show(ui, &mut form.name);
         });
         ui.add_space(18.0);
         let label = if form.busy { "Scanning…" } else { "Add" };
-        let add = kit::form_button(ui, label, true, form.busy.then_some(true));
+        let add = kit::form_button_sized(ui, label, true, form.busy.then_some(true), kit::FORM_BUTTON_H.max(target));
         if form.busy {
             ui.ctx().request_repaint_after(Duration::from_millis(33));
             ui.add_space(10.0);
@@ -346,7 +348,7 @@ impl OndApp {
             ui.vertical_centered(|ui| {
                 ui.label(egui::RichText::new(found).size(12.0).color(t.muted));
                 ui.add_space(6.0);
-                if crate::widgets::link(ui, "Continue while it scans", egui::FontId::proportional(12.0), t.accent).clicked() {
+                if kit::link_sized(ui, "Continue while it scans", egui::FontId::proportional(12.0), t.accent, target).clicked() {
                     self.actions.push(SourceAction::KeepScanning.into());
                 }
             });

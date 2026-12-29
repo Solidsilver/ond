@@ -1226,6 +1226,26 @@ fn phone_scenes(s: &Shooter) {
     viewport.fullscreen = Some(true);
     viewport.maximized = None;
     scene(h, "phone-home", &|| at(Route::Home, true));
+    scene(h, "phone-home-unreachable", &|| {
+        let mut app = at(Route::Home, true);
+        app.say_unreachable();
+        app
+    });
+    // A pull down from the top, held where letting go refreshes.
+    *h.state_mut() = None;
+    *h.state_mut() = Some(at(Route::Home, true));
+    let client = abs::Client::new("http://127.0.0.1:9", abs::DeviceInfo::new("test", "0")).unwrap();
+    h.state_mut().as_mut().unwrap().session.source = Some(std::sync::Arc::new(sources::AbsSource::new(account().id, client, vec![])));
+    h.run_steps(3);
+    let from = egui::pos2(180.0, 200.0);
+    h.event(egui::Event::PointerMoved(from));
+    h.event(egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
+    h.run_steps(1);
+    h.event(egui::Event::PointerMoved(from + egui::vec2(0.0, 100.0)));
+    h.run_steps(2);
+    s.shoot(h, "phone-home-pull");
+    h.event(egui::Event::PointerGone);
+    h.run_steps(30);
     scene(h, "phone-series", &|| at(Route::AllSeries, true));
     scene(h, "phone-series-detail", &|| at(Route::Series("Hainish".into()), false));
     scene(h, "phone-downloads", &|| {
@@ -1310,6 +1330,12 @@ fn phone_scenes(s: &Shooter) {
             app
         });
     }
+    scene(h, "phone-question", &|| {
+        let mut app = at(Route::Home, true);
+        app.apply(Action::OpenSettings(super::settings_page::Tab::Downloads));
+        app.sheet = Some(super::sheets::Sheet::RemoveDownloads);
+        app
+    });
     h.set_size(egui::vec2(crate::COMPACT_MIN[0], crate::COMPACT_MIN[1]));
     scene(h, "phone-settings-short", &|| {
         let mut app = at(Route::Home, true);
@@ -1332,9 +1358,9 @@ fn phone_scenes(s: &Shooter) {
     h.set_size(egui::vec2(360.0, 720.0));
     opened(h, "phone-player-sleep-running-menu", &|| player(Some(Sleep::Running), false), &|h| h.get_by_label_contains("Sleep timer, ").rect().center());
     opened(h, "phone-player-speed-menu", &|| player(None, false), &|h| h.get_by_label_contains("Playback speed, ").rect().center());
-    // A swipe back under way: the chevron half in, and lit where letting go
-    // goes back.
-    for (name, travel) in [("phone-swipe-back-half", shell::kit::BACK_TRAVEL / 2.0), ("phone-swipe-back-ready", shell::kit::BACK_TRAVEL + 8.0)] {
+    // A swipe back under way: the book's page slid a little way and half
+    // way off the Library under it.
+    for (name, travel) in [("phone-swipe-back-start", 60.0), ("phone-swipe-back-half", 180.0)] {
         *h.state_mut() = None;
         h.ctx.data_mut(|d| d.remove_by_type::<egui::scroll_area::State>());
         *h.state_mut() = Some({
@@ -1349,11 +1375,11 @@ fn phone_scenes(s: &Shooter) {
         h.run_steps(1);
         h.event(egui::Event::PointerMoved(to));
         s.shoot(h, name);
-        // Let go short of the page's edge, so nothing goes back.
+        // Let go back at the edge, so nothing goes back.
         h.event(egui::Event::PointerMoved(from));
         h.event(egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() });
         h.event(egui::Event::PointerGone);
-        h.run_steps(2);
+        h.run_steps(30);
     }
     // The Player pulled half way down from its cover, the page showing
     // above it.

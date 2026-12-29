@@ -23,6 +23,24 @@ Frame times on a big library and the search index's keystroke latency:
 - [ ] Toggle Normal → bit-perfect mid-track with a 24-bit file on a DAC that shares at 16 bits: the status shows the wider format, and a bit-exact check (loopback recording, or the DAC's own bit meter) shows the samples weren't dithered down to 16 bits.
 - [ ] A 16-bit track followed by a 24-bit one at the same rate (queue them by hand if no album mixes them), bit-perfect on the headphone jack: no gap or click between them, Audio MIDI Setup shows no reopen, and the status changes from `16/44.1` to `24/44.1` at the boundary. On the UMC22 (16-bit) the 24-bit track reads `dithered` and the 16-bit one doesn't; a loopback recording of the 16-bit one is bit-exact.
 - [ ] A 44.1 kHz track followed by a 48 kHz one (a format change): the first track's last note isn't clipped before the switch. Same at the end of the queue: the last track's tail plays out before playback stops.
+- [ ] On a Linux phone, with a downloaded album or book playing, run `systemctl --user stop pulseaudio.socket pulseaudio` for half a minute: the app says it couldn't reach the sound output and pauses where it was (Ond doesn't skip the song). Start PulseAudio again and press play: it carries on from there, and the download is still marked downloaded.
+- [ ] On a Linux phone, Flatpak build, with a book or album playing: `systemctl --user restart pulseaudio` (or a crash, as when a second Bluetooth device connects). The app says the sound server restarted and asks to be reopened, at once rather than after 20 seconds; reopened, it plays from where it was, downloads untouched.
+- [ ] On a Linux phone, with a book or album playing, pause and wait ten seconds: `pactl list sink-inputs` shows the app's stream `Corked: yes`, and `top` shows the app near 0% CPU. Play carries on at once from the same spot. Pause in the middle of a song still downloading (Ond): the download finishes while paused.
+- [ ] On a Linux phone with idle suspend on, pause a book in Rede, let the phone sleep for over five minutes, and play: it goes back by the "rewind after a pause" setting.
+- [ ] On a Linux phone, start a long song or book that isn't downloaded, turn Wi-Fi off for 20 seconds while it's still loading, and turn it on again: the download finishes, with no error message.
+- [ ] On a Linux phone, leave Rede open and paused, let the phone sleep for some minutes, and wake it: no connection error shows while Wi-Fi comes back, and the books aren't faded a few seconds later. With the server really out of reach, "Couldn't reach the server" shows after about 15 seconds and goes by itself once the server is back.
+- [ ] On Phosh, with another app open, launch Ond, then Rede, from the app drawer: a splash with the app's icon covers the last app at once and goes as the window appears, not seconds later. With Rede open, sign in through the browser: Rede comes forward with no splash left over it. On GNOME, the busy pointer ends when the window opens.
+- [ ] On a Linux phone, pull down from the top of Home, Library, Downloads, Stats and a book in Rede: a disc follows the finger, its ring closes, and letting go syncs. Scrolled down, the same drag only scrolls.
+- [ ] The same in Ond on Home, Library, Favorites, Playlists, an album and a playlist: songs added on the server show up. With the server out of reach the pull says "Reconnecting…", and Ond is online again soon after the server is.
+- [ ] On a Linux phone with the screen off and music playing, `grep voluntary /proc/$(pidof Ond)/task/*/status` twice, ten seconds apart: `audio-engine` and `audio-decode` each woke under 15 times a second.
+- [ ] On a Linux phone, Flatpak build, play something for a minute: the output's name shows in Ond's Player, and `journalctl -b | grep "kicking client"` has nothing new.
+- [ ] On a Linux phone, connect Bluetooth earbuds mid-track: playback moves to them and carries on from where it was, then plays half an hour with the screen off without gaps (the log has no new underruns). Pause answers within about a third of a second. At the end of the queue the last track's tail plays out.
+
+On Linux, one test plays through a real PulseAudio: it checks that Ond names the output it's on, follows a move, gets a larger buffer once it's on Bluetooth, carries on after the server is killed and restarted, and, when the server stays away past every retry, pauses where it was until play is pressed with the server back. It starts and kills a server of its own, so run it where no other PulseAudio matters (a container will do) with `pulseaudio`, `pactl`, `pkill`, ALSA's pulse plugin and `pcm.!default { type pulse }` in `/etc/asound.conf`. The cookie is put out of reach, as it is in a Flatpak:
+
+```sh
+XDG_RUNTIME_DIR=$(mktemp -d) PULSE_COOKIE=/nowhere cargo test -p audio real_server -- --ignored --nocapture
+```
 
 ## Playback
 - [ ] Debug build (`cargo run -p ond-player`, no `--release`): a 24/96 FLAC plays without dropouts (dependencies are optimised in debug builds).
@@ -96,6 +114,19 @@ Try at least one GNOME and one KDE Plasma session, Wayland and X11 if you can.
 - [ ] Shortcut overlay (Ctrl+/) shows Ctrl/Alt/Shift names; Ctrl+K, Ctrl+1..6, Ctrl+V into the login fields work.
 - [ ] Mini mode: undecorated window can be dragged, resized and closed (Alt+F4); on Wayland check resizing in particular.
 - [ ] Settings → Offline → Move opens the desktop's folder dialog; "Show in File Manager" opens the folder.
+
+## Ond on a Linux phone
+
+- [ ] On Phosh, open Ond: it fills the screen at its own scale, with tabs along the foot and no close button. With a saved Player or Mini window mode, it opens on the compact Player, and closing that shows the tabs.
+- [ ] Scroll Albums, Songs and the queue with a finger: nothing plays or moves in the queue. A tap on a song plays it; its … button and a long press open the same menu.
+- [ ] In the Player's queue, drag a track by the handle at its right end: it lifts at once, the others open a gap where it would land, and letting go moves it there. Hold it near the top or bottom edge and the list scrolls, faster nearer the edge, and stops when you move away or let go. Carry one out of "You added" into the album and back. Dragging anywhere else on a row only scrolls, a tap on the handle does nothing, and no drag from a handle closes the Player or goes back. Repeat with the phone on its side.
+- [ ] While carrying a track, pull down Phosh's top panel or let the screen lock: the track goes back where it was and the next touch works. Carry one while the song ends: the right track still moves. "Move up" and "Move down" in a track's … menu move it a place.
+- [ ] Go through every section of Settings with a thumb, upright and on its side: a tap anywhere on a switch's row flips it (scrolling over one doesn't), a drag sideways on a slider sets it while one up or down that starts on it scrolls the page, and nothing is cut off. Change the storage limit, give an output device a new group with the on-screen keyboard, and pick an accent color.
+- [ ] With two sources, the chips over Albums and the boxes in the menu at the top of Settings each take one tap. Add a music folder and sign in to a server: every field, button and link takes one tap.
+- [ ] Open the Player from the strip, then close it each way: the chevron, a pull down on the artwork, Escape on a keyboard. Switch between Playing, Queue and Lyrics, and drag the seek bar.
+- [ ] Turn the phone on its side with a song playing: the tabs and the strip share one bar, and the Player keeps open with the cover beside the controls.
+- [ ] Open Search, the Songs filter and New playlist with the on-screen keyboard: the field stays in view. Sign in with it, too.
+- [ ] On a Linux desktop, drag the window small: below 640 wide or 420 tall the compact layout takes over, and back above it the desktop's returns. A floating window keeps its buttons clear of the gear.
 
 ## Windows
 CI builds and runs the tests; nothing below has been tried on real Windows yet.
@@ -267,6 +298,7 @@ select AirPlay or another output in the system controls for now. Bookmarks
 - [ ] Compare the keyboard opening in Search and when renaming a source. Check that the search hint and typed text line up with the icons, then tap a result.
 - [ ] In the Player, switch between artwork, Chapters, Bookmarks and Info. The scrubber and playback buttons should stay put. Scroll to another chapter and play it. Add a bookmark and check that the message leaves the controls accessible.
 - [ ] On Phosh, turn the phone on its side with a book playing: the tabs and the strip share one bar. Open the Player upright, then rotate both ways: it stays open, with the cover beside the controls on its side and nothing cut off. Open the chapters on its side and play one.
+- [ ] On Phosh, ask to remove every download, to sign out and to remove an account: each question fits between the screen's edges with both its answers.
 - [ ] On Phosh, the title bar shows no close button beside Settings, in the library and in Settings. On a desktop, a floating window narrower than 640 still shows its window buttons; maximized, it shows none.
 - [ ] After the Flatpak is installed, Phosh's app drawer lists Rede with "Show only mobile-friendly apps" on, and GNOME Software shows it as adaptive.
 - [ ] Lock the phone while a book plays. The lock screen's media controls show the book, the chapter line and the authors with the cover; play/pause works, and next/previous skip forward/back by Settings' intervals. Change speed and check the position still tracks on the lock screen. Repeat in the Flatpak: the cover must show there too.
@@ -283,6 +315,27 @@ select AirPlay or another output in the system controls for now. Bookmarks
 - [ ] PipeWire playback, speed, voice boost and silence removal work; repeat on ALSA where available. Output follows the system device.
 - [ ] On Wayland and X11: app icon/menu entry, dragging and resizing, Full/Player/Mini, keyboard shortcuts and idle CPU. Media keys play, pause and skip by the skip intervals; `playerctl -p rede metadata` shows the book.
 - [ ] Download, quit, disconnect, relaunch and listen offline; reconnect and check progress and listening sessions on ABS.
+
+## Ond on Phosh
+
+Install `target/flatpak/Ond-<version>-aarch64.flatpak` ([how](packaging/flatpak/README.md)).
+
+- [ ] Launch Ond from the app drawer; it's listed with "Show only mobile-friendly apps" on, and GNOME Software shows it as adaptive. Play a streamed song and a downloaded one and check the speaker, pause, resume, seek and next. `pactl list sink-inputs` shows Ond on the active output.
+- [ ] Lock the phone while a song plays. The lock screen's media controls show the title, artist and album with the cover; play/pause, next and previous work, and the cover changes with the song. The quick-settings media widget shows the same, and its seek (where offered) lands. Repeat with a song whose cover Ond hasn't shown yet.
+- [ ] Open the Player on the speaker: a small line over its tabs says Speaker. Connect Bluetooth earbuds while a song plays: the line has their name and the Bluetooth icon within about a second. Plug in wired headphones, then disconnect everything: it follows each time, also while paused and with the phone on its side. The name is one you'd recognise, not `alsa_output.…`; if it isn't, note what `pactl list sinks` has for that sink's Description, ports and Active Port.
+- [ ] On a Linux phone, play a long track on Bluetooth earbuds, then disconnect them: it carries on (or waits paused) on the speaker after at most one short gap, and a pause is heard at once, not a third of a second late. Connecting them again gives at most one gap too, and no more follow.
+- [ ] With Ond and Rede both open and playing on different outputs (`pactl move-sink-input`), Ond names its own.
+- [ ] `systemctl --user restart pulseaudio` (or `pulseaudio -k`) during a song: after a moment it carries on where it was, and the line comes back. Repeat while paused: it stays paused, and play works. `top` shows no thread of Ond's busy meanwhile. If music doesn't return until Ond is relaunched, the server made a new socket that the sandbox can't see: say so in the report.
+- [ ] Play, pause, skip and seek for a few minutes with other apps busy, then read Ond's log: no run of `snd_pcm_avail_delay … I/O error (5)`, at most an underrun said once with a count.
+- [ ] With wired and Bluetooth headsets, the play/pause button toggles and next/previous change songs, with the phone locked and unlocked.
+- [ ] Set idle suspend to its shortest delay, play a queue of several songs and lock the screen. Playback goes on well past the delay and from song to song, also where the next isn't gapless (a different sample rate, or a slow server).
+- [ ] Still locked: pause from the lock screen, and the phone suspends on schedule. Wake it, press play on the lock screen without unlocking, and it stays up past the delay again. Repeat the suspend check after the queue ends, after signing out and after quitting. `gdbus call --session -d org.gnome.SessionManager -o /org/gnome/SessionManager -m org.gnome.SessionManager.IsInhibited 4` reports true only while playing (allow a couple of seconds).
+- [ ] Sign in to a server, quit and relaunch: still signed in, with the keyring unlocked. Repeat after restarting the phone.
+- [ ] Add `~/Music` as a music folder through the folder picker: Settings › Sources shows its real path, not one under `/run/user`, and it scans and plays. Copy an album into it: it appears without Rescan. Nothing in the folder is changed by Ond.
+- [ ] Add a folder outside `~/Music` (an SD card, say): it scans and plays, is still there after a relaunch and a restart, and Rescan finds new files.
+- [ ] Move downloads to another folder, relaunch and play one offline. Show in File Manager opens the folder. Export a playlist as M3U into `~/Music`.
+- [ ] Settings › Output lists no devices and offers no bit-perfect switch, and Ctrl+Shift+B on a keyboard says bit-perfect isn't available; playback carries on. Settings › About says updates come from the package manager.
+- [ ] On desktop Linux (the archive or Nix), automatic suspend is held off only while music plays, and choosing Suspend from the system menu still suspends.
 
 ## Rede OpenID sign-in on macOS
 

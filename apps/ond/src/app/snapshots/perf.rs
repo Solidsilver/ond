@@ -82,6 +82,9 @@ fn scene(h: &mut Harness<'_, Option<OndApp>>, route: Route) {
 #[test]
 #[ignore = "frame-time budget on a large library; run in release with --ignored"]
 fn perf() {
+    if phone_only() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let mut h = Harness::builder()
         .with_size(FULL)
@@ -356,6 +359,9 @@ fn ms(d: Duration) -> f64 {
 #[test]
 #[ignore = "times a full library; run with --ignored"]
 fn search_keystrokes_stay_fast_on_a_full_library() {
+    if phone_only() {
+        return;
+    }
     use crate::search::SearchIndex;
     use library::{Album, Artist, Track};
     fn artist(id: &str, name: &str, albums: u32) -> Artist {

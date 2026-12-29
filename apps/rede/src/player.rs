@@ -4,7 +4,7 @@
 
 use crate::timeline::{Timeline, normalize_speed};
 use accounts::ItemKey;
-use audio::{Command, EngineHandle, Event, PlayState, TrackSource};
+use audio::{Command, EngineHandle, ErrorKind, Event, PlayState, TrackSource};
 use sources::{Item, PlaySession, Position, ProgressUpdate, SessionTrack};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -113,7 +113,10 @@ pub struct Player {
     pending: bool,
     refreshed: bool,
     serial: u64,
-    paused_at: Option<Instant>,
+    /// When it was paused, and how long the system had slept by then.
+    paused_at: Option<(Instant, Duration)>,
+    /// [`shell::clock::asleep`], or a test's own.
+    asleep: fn() -> Duration,
     last_tick: Instant,
     listened: Duration,
     audible: bool,
@@ -141,6 +144,7 @@ impl Default for Player {
             refreshed: false,
             serial: 0,
             paused_at: None,
+            asleep: shell::clock::asleep,
             last_tick: Instant::now(),
             listened: Duration::ZERO,
             audible: false,
@@ -292,10 +296,13 @@ impl Player {
         }
         match control {
             Control::Toggle if self.paused || !self.active => {
-                let rewind = if self.paused_at.is_some_and(|at| now.saturating_duration_since(at) > Duration::from_secs(300)) { rewind } else { 0.0 };
+                let rewind = if self.paused_for(now) > Duration::from_secs(300) { rewind } else { 0.0 };
                 if !self.active {
                     self.position = 0.0;
                     self.play_from(0.0, engine);
+                } else if engine.state() == PlayState::Stopped {
+                    // Paused by an output that wouldn't play it, with nothing kept.
+                    self.play_from(self.position - rewind, engine);
                 } else if rewind > 0.0 {
                     self.seek(self.position - rewind, engine);
                     self.report(false, false, notes);
@@ -307,7 +314,7 @@ impl Player {
             }
             Control::Toggle => {
                 self.paused = true;
-                self.paused_at = Some(now);
+                self.paused_at = Some((now, (self.asleep)()));
                 engine.send(Command::Pause);
                 self.report(false, false, notes);
             }
@@ -358,6 +365,12 @@ impl Player {
                 self.report(false, false, notes);
             }
         }
+    }
+
+    /// How long it has been paused. A phone sleeps through most of a long
+    /// pause, and `Instant` with it, so that time is added back.
+    fn paused_for(&self, now: Instant) -> Duration {
+        self.paused_at.map_or(Duration::ZERO, |(at, slept)| now.saturating_duration_since(at) + (self.asleep)().saturating_sub(slept))
     }
 
     pub fn sleep_remaining(&self, now: Instant) -> Option<f64> {
@@ -411,7 +424,7 @@ impl Player {
         // and the next resume agree about the half-heard tail.
         engine.send(Command::Pause);
         self.paused = true;
-        self.paused_at = Some(now);
+        self.paused_at = Some((now, (self.asleep)()));
         self.seek(self.position - self.sleep_rewind, engine);
         self.report(false, false, notes);
         self.cancel_sleep(engine);
@@ -458,6 +471,24 @@ impl Player {
                     self.paused = true;
                 }
             }
+            // The output, not the book: the engine holds the book paused where it
+            // was (or has nothing, when the device can't take its format), and
+            // play tries again. Nothing about the book or its download changes.
+            Event::Error { kind: kind @ (ErrorKind::Output | ErrorKind::OutputOutOfReach), message, .. } => {
+                tracing::warn!("audio output: {message}");
+                self.account_time(engine, now);
+                if !self.paused {
+                    self.paused = true;
+                    self.paused_at = Some((now, (self.asleep)()));
+                    self.report(false, false, notes);
+                }
+                // Out of reach, only a new start of Rede reaches the restarted
+                // sound server; the position is saved for it.
+                notes.push(Note::Error(match kind {
+                    ErrorKind::OutputOutOfReach => "The sound server restarted. Close and reopen Rede to hear it again.".into(),
+                    _ => "Couldn't reach the audio output. Press play to try again.".into(),
+                }));
+            }
             Event::Error { track_id: Some(id), message, .. } if book.files.iter().any(|f| f.id == *id) => {
                 // The toast stays short; the engine's reason goes to the log so a
                 // failure on someone's device can be told apart afterwards.
@@ -492,6 +523,28 @@ impl Player {
     }
 }
 
+/// What a sleep timer needs of the clock below.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Watch {
+    /// No timer is set.
+    #[default]
+    Off,
+    Waiting,
+    /// Close enough to its end to fade the volume.
+    Fading,
+}
+impl Watch {
+    /// For a timer with `left` seconds to go. It says fading a little before
+    /// the ten seconds the fade takes, so a slow pulse can't miss its start.
+    pub fn of(left: Option<f64>) -> Self {
+        match left {
+            None => Self::Off,
+            Some(left) if left <= 12.0 => Self::Fading,
+            Some(_) => Self::Waiting,
+        }
+    }
+}
+
 /// The engine event forwarder owns this clock so reporting does not depend
 /// on painted frames. State changes also wake accounting across buffer holds.
 pub struct ReportClock {
@@ -504,10 +557,18 @@ impl ReportClock {
         Self { state: PlayState::Stopped, last: now, pulse: now }
     }
 
-    pub fn poll_for(&mut self, state: PlayState, now: Instant, timer: bool) -> Option<bool> {
+    /// How often to look. Steady playback changes nothing that the engine
+    /// doesn't send an event for, and each look wakes a phone whose screen is
+    /// off; a stall and a fade need a closer eye.
+    pub fn pace(state: PlayState, timer: Watch) -> Duration {
+        let close = matches!(state, PlayState::Loading | PlayState::Buffering) || timer == Watch::Fading;
+        Duration::from_millis(if close { 100 } else { 500 })
+    }
+
+    pub fn poll_for(&mut self, state: PlayState, now: Instant, timer: Watch) -> Option<bool> {
         let report = self.poll(state, now);
         let running = matches!(state, PlayState::Playing | PlayState::Buffering);
-        if report.is_some() || ((running || timer) && now.saturating_duration_since(self.pulse) >= Duration::from_millis(100)) {
+        if report.is_some() || ((running || timer != Watch::Off) && now.saturating_duration_since(self.pulse) >= Self::pace(state, timer)) {
             self.pulse = now;
             Some(report.unwrap_or(false))
         } else {

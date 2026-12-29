@@ -1,4 +1,4 @@
-# Build environment for Rede's Linux binary and its Flatpak, on Debian stable.
+# Build environment for Ond's and Rede's Linux binaries and Flatpaks, on Debian stable.
 # Debian's own rustc is older than the workspace's rust-version, so the Rust
 # image (Debian trixie underneath) supplies the toolchain. trixie's glibc
 # (2.41) is no newer than the Freedesktop 25.08 runtime's, so the binary runs

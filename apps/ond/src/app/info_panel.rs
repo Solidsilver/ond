@@ -29,6 +29,9 @@ pub(super) struct InfoFacts {
 /// tab starts this much higher.
 const NO_HEADER_PULL: f32 = 12.0;
 
+/// The label column of a touch list's links.
+const TOUCH_LABEL_W: f32 = 104.0;
+
 /// The [`InfoFacts`] key: the song id's hash, the album and analysis versions.
 pub(super) type InfoKey = (u64, u64, u64);
 
@@ -211,6 +214,13 @@ impl ViewCtx<'_> {
         let analysis = self.analysis;
         let Some(a) = analysis.of(track) else {
             let busy = self.analysis.runner.pending(self.session.account(), [track.id.as_str()]) > 0;
+            if !busy && shell::kit::touch(ui.ctx()) {
+                ui.add_space(4.0);
+                if shell::kit::secondary_sized(ui, "Analyze this song", vec2(0.0, shell::kit::TOUCH_TARGET)).clicked() {
+                    self.actions.push(Action::Analysis(AnalysisAction::Tracks(vec![track.clone()])));
+                }
+                return;
+            }
             kv_row(ui, "Loudness", |ui| {
                 if busy {
                     ui.label(egui::RichText::new("Analyzing…").size(VALUE).color(t.muted));
@@ -243,6 +253,24 @@ impl ViewCtx<'_> {
 /// item's place is made only when it's clicked.
 pub(super) fn links_row<'s, F: FnOnce() -> Route>(actions: &mut Vec<Action>, ui: &mut Ui, label: &str, items: impl IntoIterator<Item = (&'s str, F)>) {
     let t = Tokens::of(ui);
+    if shell::kit::touch(ui.ctx()) {
+        // A line for each, as tall as a thumb needs.
+        let mut label = label;
+        for (text, route) in items {
+            let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), shell::kit::TOUCH_TARGET), Sense::click());
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, text));
+            let room = rect.width() - TOUCH_LABEL_W;
+            let (what, name) =
+                (elide(ui, label, FontId::proportional(VALUE), t.muted, TOUCH_LABEL_W - 8.0), elide(ui, text, FontId::proportional(14.0), t.accent, room));
+            ui.painter().galley(egui::pos2(rect.left(), rect.center().y - what.size().y / 2.0), what, t.muted);
+            ui.painter().galley(egui::pos2(rect.left() + TOUCH_LABEL_W, rect.center().y - name.size().y / 2.0), name, t.accent);
+            if resp.clicked() {
+                actions.push(Action::Go(route()));
+            }
+            label = "";
+        }
+        return;
+    }
     kv_row(ui, label, |ui| {
         // Rows as tall as the text, so links sit level with their label
         // (a wrapped row takes its height from this when it's created).
