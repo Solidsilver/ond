@@ -557,8 +557,8 @@ pub trait OutputBackend: Send {
     /// in place (ALSA: exclusive hardware vs. the sound server), or switching
     /// it failed (CoreAudio: the unit wouldn't start again): the engine starts
     /// the track over where it is. Asked after each [`set_mode`](Self::set_mode),
-    /// and when [`playing_on`](Self::playing_on) changes (a stream whose
-    /// buffer is too small for the Bluetooth it was moved to).
+    /// and when [`playing_on`](Self::playing_on) changes (a stream moved to
+    /// or from Bluetooth, which needs a larger buffer than the rest).
     fn wants_reopen(&mut self) -> bool {
         false
     }

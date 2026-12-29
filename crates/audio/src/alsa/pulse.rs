@@ -64,6 +64,8 @@ struct Shared {
 #[derive(Default)]
 struct Link {
     on: Option<PlayingOn>,
+    /// `on` is where a stream of ours is, not where one would go.
+    ours: bool,
     /// To end a read from the server.
     socket: Option<UnixStream>,
     quit: bool,
@@ -102,6 +104,12 @@ impl Watcher {
     /// The output our stream plays on, or would, if the server has said.
     pub(super) fn playing_on(&self) -> Option<PlayingOn> {
         self.shared.link().on.clone()
+    }
+
+    /// The output a stream of ours is on; `None` without one.
+    pub(super) fn stream_on(&self) -> Option<PlayingOn> {
+        let link = self.shared.link();
+        link.on.clone().filter(|_| link.ours)
     }
 
     /// A stream is about to open, so there may be a server by now.
@@ -146,7 +154,7 @@ fn run(shared: &Shared, paths: impl Fn() -> Vec<PathBuf>) {
                 }
                 let ended = watch(shared, socket);
                 let mut link = shared.link();
-                (link.on, link.socket) = (None, None);
+                (link.on, link.ours, link.socket) = (None, false, None);
                 if let (Err(e), false) = (ended, link.quit) {
                     tracing::debug!("the sound server's connection ended: {e}");
                 }
@@ -177,13 +185,14 @@ fn watch(shared: &Shared, socket: UnixStream) -> Result<(), ProtocolError> {
     let me = Me::this_process();
     let mut server = Server::greet(socket)?;
     loop {
-        let on = server.playing_on(&me)?;
+        let (on, ours) = server.playing_on(&me)?;
         {
             let mut link = shared.link();
             if link.on != on {
                 tracing::debug!("the sound server plays us on {on:?}");
                 link.on = on;
             }
+            link.ours = ours;
         }
         while !server.changed {
             server.wait()?;
@@ -216,18 +225,20 @@ impl Server {
         Ok(server)
     }
 
-    /// The output `me` plays on, or would play on.
-    fn playing_on(&mut self, me: &Me) -> Result<Option<PlayingOn>, ProtocolError> {
+    /// The output `me` plays on, or would play on, and whether it has a
+    /// stream there.
+    fn playing_on(&mut self, me: &Me) -> Result<(Option<PlayingOn>, bool), ProtocolError> {
         let info: ServerInfo = self.ask(&Command::GetServerInfo)?;
         // Changes announced before this answer are in the ones to come.
         self.changed = false;
         let streams: SinkInputInfoList = self.ask(&Command::GetSinkInputInfoList)?;
         let sinks: SinkInfoList = self.ask(&Command::GetSinkInfoList)?;
-        let sink = match our_stream(&streams, me) {
+        let stream = our_stream(&streams, me);
+        let sink = match stream {
             Some(stream) => sinks.iter().find(|s| s.index == stream.sink_index),
             None => info.default_sink_name.and_then(|name| sinks.iter().find(|s| s.name == name)),
         };
-        Ok(sink.map(describe))
+        Ok((sink.map(describe), stream.is_some()))
     }
 
     fn ask<T: CommandReply>(&mut self, command: &Command) -> Result<T, ProtocolError> {

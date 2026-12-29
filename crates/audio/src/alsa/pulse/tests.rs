@@ -173,12 +173,14 @@ fn it_names_the_default_output_then_follows_our_stream_wherever_its_moved() {
     let server = FakeServer::start(path.clone(), house());
     let watcher = Watcher::on(move || vec![path.clone()]);
     wait_until("the default output's name", || says(&watcher, "Speaker"));
+    assert_eq!(watcher.stream_on(), None, "where a stream would go, with none there");
 
     // Someone else's stream on another output is none of ours.
     server.change(SubscriptionEventFacility::SinkInput, |h| h.streams = vec![stream(3, 1, "2", "rede"), ours(4, 0)]);
     let looks = server.looks.load(Ordering::Relaxed);
     wait_until("another look", || server.looks.load(Ordering::Relaxed) > looks);
     assert!(says(&watcher, "Speaker"));
+    wait_until("our stream to be found", || watcher.stream_on().is_some_and(|on| on.name == "Speaker"));
 
     // Earbuds connect, and the server moves our stream to them.
     let moved = Instant::now();
@@ -197,6 +199,7 @@ fn it_names_the_default_output_then_follows_our_stream_wherever_its_moved() {
     // The stream closed: it's where the next would go.
     server.change(SubscriptionEventFacility::SinkInput, |h| h.streams.clear());
     wait_until("the new default's name", || says(&watcher, "Headphones"));
+    assert_eq!(watcher.stream_on(), None);
 }
 
 #[test]
@@ -463,10 +466,18 @@ fn playing_through_a_real_server_that_moves_us_and_restarts() {
     run("pactl", &["set-default-sink", "Phone"]);
     run("pactl", &["move-sink-input", &stream(), "Phone"]);
     wait_for("the output while paused", &plays_on("Phone"));
+    // Off Bluetooth again it gets a smaller buffer, once, and stays paused.
+    wait_for("a stream without the room Bluetooth needs", &|e| matches!(e, Event::TrackStarted { restart: true, .. }));
+    assert_eq!(engine.status.state(), PlayState::Paused);
     let at = position();
     engine.send(Do::Resume);
     wait_until("it to play on from where it was", || !corked() && position() > at + 0.5);
     assert!(position() - at < 3.0, "from {at}, not {}", position());
+    let after = queued_ms();
+    println!("{after} ms queued at most off Bluetooth again");
+    assert!(after < 220, "{after} ms");
+    let restarts = engine.events.try_iter().filter(|e| matches!(e, Event::TrackStarted { .. })).count();
+    assert_eq!(restarts, 0, "one new stream was enough");
 
     // The server dies under it, and is away for a second and a half.
     let before = position();

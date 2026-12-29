@@ -180,6 +180,14 @@ impl AlsaBackend {
         self.server.playing_on().is_some_and(|on| on.kind == DeviceKind::Bluetooth)
     }
 
+    /// Our open stream is on something else. Not the opposite of
+    /// [`on_bluetooth`](Self::on_bluetooth): a stream just opened isn't known
+    /// to the server's watcher yet, which still names the default output.
+    /// Going by that would swap the buffer back and forth for good.
+    fn off_bluetooth(&self) -> bool {
+        self.server.stream_on().is_some_and(|on| on.kind != DeviceKind::Bluetooth)
+    }
+
     fn release_claim(&mut self) {
         self.idle_since = None;
         self.mixer = None;
@@ -388,14 +396,18 @@ impl OutputBackend for AlsaBackend {
 
     /// The stream in use doesn't fit the mode: exclusive in Normal mode, or
     /// shared in bit-perfect mode before it was tried. Or the server has moved
-    /// it to Bluetooth and its buffer is too small for that.
+    /// it to Bluetooth and its buffer is too small for that, or away again
+    /// and it's larger than it need be (a pause is heard late).
     fn wants_reopen(&mut self) -> bool {
         match self.out {
             Some(Out::Exclusive { .. }) => self.mode == PlaybackMode::Normal,
             Some(Out::Shared) if self.mode == PlaybackMode::BitPerfect && self.why_shared.is_none() && self.resolve().is_some() => true,
             Some(Out::Shared) => {
-                self.make_room = !self.roomy && self.on_bluetooth() && CpalBackend::can_be_roomy();
-                self.make_room
+                if !CpalBackend::can_be_roomy() {
+                    return false;
+                }
+                self.make_room = !self.roomy && self.on_bluetooth();
+                self.make_room || (self.roomy && self.off_bluetooth())
             }
             None => false,
         }
