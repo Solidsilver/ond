@@ -1089,12 +1089,14 @@ impl Engine {
         self.status.total_frames.store(total, Ordering::Relaxed);
         let opened = Instant::now();
         let Some(wait) = wait else {
-            let kind = if out_of_reach { ErrorKind::OutputOutOfReach } else { ErrorKind::Output };
-            let _ = self.events.send(Event::Error { kind, track_id: Some(resume.src.id.clone()), message: why });
+            // The status must already say Paused when a listener wakes on the error.
             resume.paused = true;
             self.status.paused.store(true, Ordering::Relaxed);
             self.status.set_state(PlayState::Paused);
+            let track_id = resume.src.id.clone();
             self.recovery = Some(Recovery { tries: 0, opened, waiting: Some((resume, None)) });
+            let kind = if out_of_reach { ErrorKind::OutputOutOfReach } else { ErrorKind::Output };
+            let _ = self.events.send(Event::Error { kind, track_id: Some(track_id), message: why });
             return;
         };
         self.status.set_state(if resume.paused { PlayState::Paused } else { PlayState::Loading });
