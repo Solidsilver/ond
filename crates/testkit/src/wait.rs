@@ -80,8 +80,13 @@ mod tests {
     #[test]
     fn a_condition_that_holds_at_once_doesnt_sleep() {
         let t = Instant::now();
-        wait_until("nothing", || true);
-        assert!(t.elapsed() < POLL);
+        let mut calls = 0;
+        wait_until("nothing", || {
+            calls += 1;
+            true
+        });
+        assert_eq!(calls, 1);
+        assert!(t.elapsed() < slack(POLL * 10));
     }
 
     #[test]
