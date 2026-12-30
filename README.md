@@ -57,14 +57,15 @@ Ond needs PipeWire's library (`libpipewire-0.3`), which every current desktop di
 
 ### Linux phones
 
-Ond and Rede have a layout for phones, tried on Phosh. Get the `-aarch64.flatpak` from the newest beta on the [releases page](../../releases) and install it on the phone:
+Ond and Rede have a layout for phones, tried on Phosh. Add the Flatpak repository and install Ond:
 
 ```sh
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-flatpak install --user ./Ond-*-aarch64.flatpak
+flatpak remote-add --user --if-not-exists ond https://solidsilver.github.io/ond/ond.flatpakrepo
+flatpak install --user ond dev.solidsilver.ond
 ```
 
-They don't update themselves yet: install a newer file the same way.
+Rede is `dev.solidsilver.rede` in the same repository. `flatpak update --user` installs newer betas. The `-aarch64.flatpak` on each [release page](../../releases) still works; if one is already installed, `flatpak install --user --reinstall ond dev.solidsilver.ond` switches it to the repository.
 
 ### Nix and NixOS
 

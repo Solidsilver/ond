@@ -42,6 +42,11 @@ if name == "cargo":
         target /= "release"
         target.mkdir(parents=True, exist_ok=True)
         (target / ("Ond" if package == "ond-player" else "Rede")).write_text("fixture binary\n")
+elif name in ["gpg", "flatpak", "ostree"]:
+    if name == "gpg" and args[:2] == ["--batch", "--armor"]:
+        print("fixture public key")
+    elif name == "gpg" and args[:2] == ["--batch", "--export"]:
+        print("fixture public key")
 elif name == "minisign":
     key = Path(args[args.index("-s") + 1])
     password = sys.stdin.read()
@@ -78,7 +83,7 @@ class ReleaseTests(unittest.TestCase):
             shutil.copy2(ROOT / name, self.root / name)
         self.bin = self.root / "bin"
         self.bin.mkdir()
-        for name in ["minisign", "cargo", "uname", "git", "lipo", "hdiutil", "ditto", "codesign", "plutil", "xcrun", "spctl", "sleep", "update-desktop-database", "gtk-update-icon-cache"]:
+        for name in ["minisign", "cargo", "uname", "git", "lipo", "hdiutil", "ditto", "codesign", "plutil", "xcrun", "spctl", "sleep", "update-desktop-database", "gtk-update-icon-cache", "gpg", "flatpak", "ostree"]:
             path = self.bin / name
             path.write_text(MOCK)
             path.chmod(0o755)
@@ -177,6 +182,55 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn('run: scripts/bundle-flatpak.sh "$APP"', workflow)
         self.assertIn("needs: [tag, macos, linux, flatpak, windows]", workflow)
         self.assertIn("needs.flatpak.result == 'success'", workflow)
+
+    def test_flatpaks_become_a_signed_repository_with_both_apps(self):
+        bundles = self.root / "bundles"
+        bundles.mkdir()
+        ond = bundles / "Ond-0.7.0-beta.6-aarch64.flatpak"
+        rede = bundles / "Rede-0.1.0-beta.8-aarch64.flatpak"
+        for bundle in [ond, rede]:
+            bundle.write_text("flatpak fixture")
+        self.run_script(
+            "scripts/build-flatpak-repo.sh", "site", str(ond), str(rede),
+            FLATPAK_KEY_ID="FIXTUREKEYID",
+            FLATPAK_SITE_URL="https://solidsilver.github.io/ond",
+            FLATPAK_REPO_URL="https://github.com/Solidsilver/ond",
+        )
+        repo = self.root / "site"
+        flatpak = [call for call in self.calls() if call[0] == "flatpak"]
+        self.assertIn(["flatpak", "build-import-bundle", "--gpg-sign=FIXTUREKEYID", "site", str(ond)], flatpak)
+        self.assertIn(["flatpak", "build-import-bundle", "--gpg-sign=FIXTUREKEYID", "site", str(rede)], flatpak)
+        self.assertIn(["flatpak", "build-update-repo", "--generate-static-deltas", "--gpg-sign=FIXTUREKEYID", "site"], flatpak)
+        self.assertIn(["ostree", "init", "--mode=archive", "--repo=site"], self.calls())
+        flatpakrepo = (repo / "ond.flatpakrepo").read_text()
+        self.assertIn("Url=https://solidsilver.github.io/ond/\n", flatpakrepo)
+        self.assertIn("Homepage=https://github.com/Solidsilver/ond\n", flatpakrepo)
+        self.assertRegex(flatpakrepo, r"(?m)^GPGKey=[A-Za-z0-9+/=]+$")
+        self.assertTrue((repo / "ond.gpg").is_file())
+        self.assertTrue((repo / ".nojekyll").is_file())
+
+    def test_repository_build_refuses_missing_key_or_bundle(self):
+        bundle = self.root / "app.flatpak"
+        bundle.write_text("flatpak fixture")
+        self.run_script(
+            "scripts/build-flatpak-repo.sh", "site", str(bundle), success=False,
+            FLATPAK_KEY_ID="", FLATPAK_SITE_URL="https://example.test/", FLATPAK_REPO_URL="https://example.test",
+        )
+        self.run_script(
+            "scripts/build-flatpak-repo.sh", "site", str(self.root / "missing.flatpak"), success=False,
+            FLATPAK_KEY_ID="FIXTUREKEYID", FLATPAK_SITE_URL="https://example.test/", FLATPAK_REPO_URL="https://example.test",
+        )
+
+    def test_the_flatpak_repository_publishes_to_pages_after_a_release(self):
+        workflow = (ROOT / ".github/workflows/flatpak-repo.yml").read_text()
+        self.assertIn("types: [published]", workflow)
+        self.assertIn("scripts/build-flatpak-repo.sh", workflow)
+        self.assertIn("secrets.FLATPAK_SIGNING_KEY", workflow)
+        self.assertIn("gh release download", workflow)
+        self.assertIn("actions/configure-pages@", workflow)
+        self.assertIn("actions/upload-pages-artifact@", workflow)
+        self.assertIn("actions/deploy-pages@", workflow)
+        self.assertIn("--gpg-import=", workflow)
 
     def test_the_metainfo_and_notes_are_for_the_version_being_released(self):
         # Software centres show the metainfo's newest release as the app's version.

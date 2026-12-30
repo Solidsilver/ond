@@ -1,0 +1,125 @@
+name: Flatpak repository
+
+# Rebuild the signed repository from the newest Ond and Rede Flatpaks whenever
+# one of their releases is published. GitHub Pages serves it at
+# https://solidsilver.github.io/ond/ond.flatpakrepo so flatpak update works.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: flatpak-repo
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/build-flatpak-repo.sh
+
+      - name: Install Flatpak and ostree
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak ostree gnupg
+
+      - name: Set up Flatpak signing key
+        env:
+          FLATPAK_SIGNING_KEY: ${{ secrets.FLATPAK_SIGNING_KEY }}
+        run: |
+          if [ -z "$FLATPAK_SIGNING_KEY" ]; then
+            echo "::error::No FLATPAK_SIGNING_KEY secret: cannot sign the Flatpak repository." >&2
+            exit 1
+          fi
+          home="$RUNNER_TEMP/gnupg"
+          mkdir -m 700 "$home"
+          echo "GNUPGHOME=$home" >> "$GITHUB_ENV"
+          printf '%s\n' "$FLATPAK_SIGNING_KEY" | gpg --batch --import
+          key_id="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "sec" { print $5; exit }')"
+          if [ -z "$key_id" ]; then
+            echo "::error::FLATPAK_SIGNING_KEY has no secret key." >&2
+            exit 1
+          fi
+          echo "FLATPAK_KEY_ID=$key_id" >> "$GITHUB_ENV"
+          # Fail before building if the key needs a passphrase or cannot sign.
+          printf 'signing test' > "$RUNNER_TEMP/sign-test"
+          gpg --batch --yes --local-user "$key_id" --detach-sign --output "$RUNNER_TEMP/sign-test.sig" "$RUNNER_TEMP/sign-test"
+
+      - name: Find newest Flatpaks
+        id: bundles
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os, re, subprocess
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          raw = subprocess.check_output(["gh", "api", f"repos/{repo}/releases?per_page=100"], text=True)
+          releases = sorted(
+              json.loads(raw),
+              key=lambda r: r.get("published_at") or r.get("created_at") or "",
+              reverse=True,
+          )
+          for app, pattern in [("ond", r"^(ond-)?v[0-9]"), ("rede", r"^rede-v[0-9]")]:
+              for release in releases:
+                  if release.get("draft") or not re.match(pattern, release.get("tag_name", "")):
+                      continue
+                  if any(asset["name"].endswith(".flatpak") for asset in release.get("assets", [])):
+                      print(f"{app}_tag={release['tag_name']}")
+                      break
+              else:
+                  raise SystemExit(f"no published {app} release has a Flatpak")
+          PY
+
+      - name: Download Flatpaks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OND_TAG: ${{ steps.bundles.outputs.ond_tag }}
+          REDE_TAG: ${{ steps.bundles.outputs.rede_tag }}
+        run: |
+          mkdir bundles
+          gh release download "$OND_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.flatpak' --dir bundles
+          gh release download "$REDE_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.flatpak' --dir bundles
+          count="$(find bundles -type f -name '*.flatpak' | wc -l)"
+          if [ "$count" -ne 2 ]; then
+            echo "::error::Expected one Ond and one Rede Flatpak, got $count" >&2
+            exit 1
+          fi
+          ls -l bundles
+
+      - name: Build signed repository
+        run: |
+          owner="$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
+          repo="$(basename "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          FLATPAK_REPO_URL="https://github.com/$GITHUB_REPOSITORY" \
+          FLATPAK_SITE_URL="https://$owner.github.io/$repo/" \
+          bash scripts/build-flatpak-repo.sh site bundles/*.flatpak
+          cat site/ond.flatpakrepo
+
+      - name: Check repository
+        run: |
+          flatpak remote-add --user --gpg-import="$PWD/site/ond.gpg" ond-test "file://$PWD/site"
+          refs="$(flatpak remote-ls --user --app --columns=application ond-test)"
+          printf '%s\n' "$refs"
+          grep -Fxq dev.solidsilver.ond <<<"$refs"
+          grep -Fxq dev.solidsilver.rede <<<"$refs"
+
+      - uses: actions/configure-pages@v6
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+      - name: Deploy to GitHub Pages
+        id: deploy
+        uses: actions/deploy-pages@v5

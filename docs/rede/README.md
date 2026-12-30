@@ -46,14 +46,15 @@ Password and OpenID sign-in both work on Linux, and so do media keys and the des
 
 ### Linux phones
 
-`Rede-0.1.0-beta.8-aarch64.flatpak` is for ARM64 phones, tried on Phosh:
+Rede is on ARM64 phones, tried on Phosh. Add the Flatpak repository and install it:
 
 ```sh
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-flatpak install --user ./Rede-0.1.0-beta.8-aarch64.flatpak
+flatpak remote-add --user --if-not-exists ond https://solidsilver.github.io/ond/ond.flatpakrepo
+flatpak install --user ond dev.solidsilver.rede
 ```
 
-It doesn't update itself yet: install a newer file the same way.
+`flatpak update --user` installs newer releases. `Rede-0.1.0-beta.8-aarch64.flatpak` still works on its own; if a bundle is already installed, `flatpak install --user --reinstall ond dev.solidsilver.rede` switches it to the repository.
 
 ## Connect
 

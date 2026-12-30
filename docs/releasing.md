@@ -80,6 +80,40 @@ Verify a downloaded release before publishing its announcement:
 minisign -Vm Ond-0.6.0-macos-universal.zip -P RWS8BILhZyEyhZhjHWOEkGgfkz6ZofGPH/EdWBRiGwB59QyV943Cn4BP
 ```
 
+## Flatpak repository
+
+The Flatpak repository workflow (`.github/workflows/flatpak-repo.yml`) runs when
+a release is published, and on demand. It takes the newest published Ond and
+Rede Flatpaks, builds a signed repository with `scripts/build-flatpak-repo.sh`
+and deploys it to GitHub Pages at
+`https://solidsilver.github.io/ond/ond.flatpakrepo`. Pages must be set to deploy
+from GitHub Actions. The same script can check the repository locally from
+downloaded bundles.
+
+The repository is signed with a passwordless GPG key stored as the repository
+secret `FLATPAK_SIGNING_KEY` (the whole armored secret key). Keep an offline
+backup of that secret key; anyone who has the repository secret or a workflow
+that can publish to Pages is trusted to sign the repository. To make the key on
+a trusted machine:
+
+```sh
+export GNUPGHOME="$(mktemp -d)"
+gpg --batch --pinentry-mode loopback --passphrase '' --quick-generate-key "Ond Flatpak repository" ed25519 sign never
+key_id="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "sec" { print $5; exit }')"
+gpg --batch --armor --export-secret-keys "$key_id" > ond-flatpak-signing.asc
+gh secret set FLATPAK_SIGNING_KEY < ond-flatpak-signing.asc
+```
+
+Run the workflow once after adding the secret. On a phone, check that
+`flatpak remote-add --user --if-not-exists ond https://solidsilver.github.io/ond/ond.flatpakrepo`,
+`flatpak remote-ls --user --app ond` and `flatpak update --user` work. The
+workflow's `Check repository` step verifies the signatures and that both apps
+are present before deploying.
+
+Beta limitations must stay visible in release notes: the Flatpaks update through
+this repository, not the app's own updater. Windows, local folders, podcasts and
+mixed multi-account browsing are not in this Rede beta.
+
 ## Human checks before the first Rede beta
 
 These are gates, not claims that testing has happened. Record the OS, architecture, server version and results in the pull request. See [TESTING.md](../TESTING.md) for detailed steps.
@@ -93,7 +127,6 @@ These are gates, not claims that testing has happened. Record the OS, architectu
 - [ ] Browse Library, Home, Series, Downloads and Stats in both themes and at minimum window size. Check Player/Mini, shortcuts, idle CPU, window dragging and resizing. On Linux try Wayland and X11 where available.
 - [ ] Launch Ond alongside Rede: data, downloads, keyring entries and app icons stay separate. Check Ond's playback, media keys, queue, settings and library against 0.4.4.
 
-Beta limitations must stay visible in the release notes: the Flatpaks don't update themselves. Windows, local folders, podcasts and mixed multi-account browsing are not in this Rede beta.
 
 ## Publish
 
