@@ -82,10 +82,10 @@ minisign -Vm Ond-0.6.0-macos-universal.zip -P RWS8BILhZyEyhZhjHWOEkGgfkz6ZofGPH/
 
 ## Flatpak repository
 
-The Flatpak repository workflow (`.github/workflows/flatpak-repo.yml`) runs when
-a release is published, and on demand. It takes the newest published Ond and
-Rede Flatpaks, builds a signed repository with `scripts/build-flatpak-repo.sh`
-and deploys it to GitHub Pages at
+The `flatpak-repo` job in the Release workflow runs after a release is
+published, and on demand with the `publish_repo` input set. It takes the newest
+published Ond and Rede Flatpaks, builds a signed repository with
+`scripts/build-flatpak-repo.sh` and deploys it to GitHub Pages at
 `https://solidsilver.github.io/ond/ond.flatpakrepo`. Pages must be set to deploy
 from GitHub Actions. The same script can check the repository locally from
 downloaded bundles.
@@ -104,7 +104,8 @@ gpg --batch --armor --export-secret-keys "$key_id" > ond-flatpak-signing.asc
 gh secret set FLATPAK_SIGNING_KEY < ond-flatpak-signing.asc
 ```
 
-Run the workflow once after adding the secret. On a phone, check that
+Run the Release workflow on `dev` with `publish_repo` set once after adding
+the secret. On a phone, check that
 `flatpak remote-add --user --if-not-exists ond https://solidsilver.github.io/ond/ond.flatpakrepo`,
 `flatpak remote-ls --user --app ond` and `flatpak update --user` work. The
 workflow's `Check repository` step verifies the signatures and that both apps

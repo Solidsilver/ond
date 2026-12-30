@@ -222,15 +222,18 @@ class ReleaseTests(unittest.TestCase):
         )
 
     def test_the_flatpak_repository_publishes_to_pages_after_a_release(self):
-        workflow = (ROOT / ".github/workflows/flatpak-repo.yml").read_text()
-        self.assertIn("types: [published]", workflow)
-        self.assertIn("scripts/build-flatpak-repo.sh", workflow)
-        self.assertIn("secrets.FLATPAK_SIGNING_KEY", workflow)
-        self.assertIn("gh release download", workflow)
-        self.assertIn("actions/configure-pages@", workflow)
-        self.assertIn("actions/upload-pages-artifact@", workflow)
-        self.assertIn("actions/deploy-pages@", workflow)
-        self.assertIn("--gpg-import=", workflow)
+        workflow = (ROOT / ".github/workflows/release.yml").read_text()
+        job = workflow.split("  flatpak-repo:", 1)[1]
+        self.assertIn("needs: [tag, publish]", job)
+        self.assertIn("scripts/build-flatpak-repo.sh", job)
+        self.assertIn("secrets.FLATPAK_SIGNING_KEY", job)
+        self.assertIn("gh release download", job)
+        self.assertIn("actions/configure-pages@", job)
+        self.assertIn("actions/upload-pages-artifact@", job)
+        self.assertIn("actions/deploy-pages@", job)
+        self.assertIn("--gpg-import=", job)
+        self.assertIn("publish_repo", workflow)
+        self.assertIn("inputs.publish_repo != true", workflow)
 
     def test_the_metainfo_and_notes_are_for_the_version_being_released(self):
         # Software centres show the metainfo's newest release as the app's version.
