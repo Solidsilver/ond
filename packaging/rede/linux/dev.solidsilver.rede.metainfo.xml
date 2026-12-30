@@ -31,6 +31,9 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.0-beta.8" date="2026-12-29" type="development">
+      <description><p>A layout for Linux phones, browser sign-in and media controls on Linux, a choice of library, and a server overview for admins.</p></description>
+    </release>
     <release version="0.1.0-beta.7" date="2026-11-17" type="development">
       <description><p>Install an update from Settings without turning on automatic installs.</p></description>
     </release>

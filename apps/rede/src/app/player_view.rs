@@ -245,7 +245,9 @@ impl ViewCtx<'_> {
             ui.add_space(TITLE_GAP);
             ui.add(egui::Label::new(chapter).selectable(false));
         });
-        self.player_controls(&mut col, t, WIDE, chapter_name);
+        // A font with taller lines than most takes it from the gap under them.
+        let over = (height - column.height()).max(0.0);
+        self.player_controls(&mut col, t, Gaps { scrub: (WIDE.scrub - over).max(0.0), ..WIDE }, chapter_name);
         // The column has no height to spare for the last-minute notice: it
         // floats over the foot of the cover's side instead.
         self.sleep_notice(ui, Rect::from_x_y_ranges(left.x_range(), beside.y_range()));

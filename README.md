@@ -4,7 +4,7 @@ Ond is a native music player for [Navidrome](https://www.navidrome.org), other O
 
 I wanted a client that treats playback quality as the main feature and stays out of the way otherwise. Ond plays your original files, tells you exactly what happens to the signal on its way to the speakers, and keeps the interface quiet unless you ask for more.
 
-This repository also contains **[Rede](docs/rede/README.md)**, a native Audiobookshelf player. Its seventh beta is available for macOS and Linux; Ond and Rede install and keep their data separately.
+This repository also contains **[Rede](docs/rede/README.md)**, a native Audiobookshelf player. Its eighth beta is available for macOS and Linux, phones included; Ond and Rede install and keep their data separately.
 
 Note: Ond was built using LLMs. See [AI Disclosure](#ai-disclosure)
 
@@ -54,6 +54,17 @@ cd Ond-*/
 ```
 
 Ond needs PipeWire's library (`libpipewire-0.3`), which every current desktop distribution ships, and glibc 2.39 or newer (Ubuntu 24.04, Fedora 40, Debian 13). The password goes in the Secret Service keyring (GNOME Keyring or KWallet).
+
+### Linux phones
+
+Ond and Rede have a layout for phones, tried on Phosh. Get the `-aarch64.flatpak` from the newest beta on the [releases page](../../releases) and install it on the phone:
+
+```sh
+flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak install --user ./Ond-*-aarch64.flatpak
+```
+
+They don't update themselves yet: install a newer file the same way.
 
 ### Nix and NixOS
 

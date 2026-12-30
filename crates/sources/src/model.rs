@@ -277,30 +277,6 @@ impl<T> Changes<T> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_stamp_and_a_system_time_are_the_same_moment() {
-        let now = UNIX_EPOCH + Duration::from_millis(1_766_000_000_123);
-        let stamp = Stamp::from(now);
-        assert_eq!(stamp.millis(), 1_766_000_000_123);
-        assert_eq!(stamp.system_time(), now);
-        assert_eq!(Stamp::from(now).system_time(), now);
-        // A clock before 1970 is the epoch, not a panic.
-        assert_eq!(Stamp::from(UNIX_EPOCH - Duration::from_secs(5)).millis(), 0);
-        assert_eq!(Stamp::from_millis(-5).system_time(), UNIX_EPOCH);
-    }
-
-    #[test]
-    fn positions_compare_and_default_to_the_start() {
-        assert_eq!(Position::default(), Position::from_secs(0.0));
-        assert!(Position::from_secs(1.5) > Position::from_secs(1.0));
-        assert_eq!(Position::from_secs(90.5).secs(), 90.5);
-    }
-}
-
 /// A saved place. Position is the source's exact book time: rounding it would
 /// change the identity of an Audiobookshelf bookmark.
 #[derive(Debug, Clone, PartialEq)]
@@ -338,4 +314,28 @@ pub struct Listen {
     /// Time spent listening, at whatever speed: not how much of the book went
     /// by.
     pub listened: Duration,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stamp_and_a_system_time_are_the_same_moment() {
+        let now = UNIX_EPOCH + Duration::from_millis(1_766_000_000_123);
+        let stamp = Stamp::from(now);
+        assert_eq!(stamp.millis(), 1_766_000_000_123);
+        assert_eq!(stamp.system_time(), now);
+        assert_eq!(Stamp::from(now).system_time(), now);
+        // A clock before 1970 is the epoch, not a panic.
+        assert_eq!(Stamp::from(UNIX_EPOCH - Duration::from_secs(5)).millis(), 0);
+        assert_eq!(Stamp::from_millis(-5).system_time(), UNIX_EPOCH);
+    }
+
+    #[test]
+    fn positions_compare_and_default_to_the_start() {
+        assert_eq!(Position::default(), Position::from_secs(0.0));
+        assert!(Position::from_secs(1.5) > Position::from_secs(1.0));
+        assert_eq!(Position::from_secs(90.5).secs(), 90.5);
+    }
 }

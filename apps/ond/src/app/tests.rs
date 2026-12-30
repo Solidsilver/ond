@@ -1803,7 +1803,8 @@ fn a_missing_folder_keeps_its_albums_fails_plainly_and_clears_once_back() {
     let ctx = egui::Context::default();
     let mut app = first_run(&ctx, dir.path(), music.clone());
     add_folder_from_the_sheet(&mut app);
-    until(&mut app, |a| a.data.tracks.all.len() == 3);
+    // The whole scan: the tracks come before the albums.
+    until(&mut app, |a| a.data.tracks.all.len() == 3 && !a.refreshing());
 
     let away = dir.path().join("unplugged");
     std::fs::rename(&music, &away).unwrap();
@@ -2062,6 +2063,11 @@ fn removing_a_local_source_cleans_up_its_stars_ratings_and_playlist_entries() {
     app.apply(Action::PlaylistEdit(PlaylistAction::Create { name: "To clean".into(), tracks: vec![track] }));
     until(&mut app, |a| a.data.playlists.len() == 1);
     let playlist_id = app.data.playlists[0].id.clone();
+    // Saved in the background: one still on its way would land after the removal.
+    let (store, key) = (app.bridge.ond_store().clone(), crate::source::identity::key(account, &app.data.tracks.all[0].id));
+    testkit::wait_until("the star and rating to be saved", || {
+        store.is_starred(crate::favorites::StarKind::Song, &key).unwrap_or(false) && store.rating(&key).unwrap_or(0) == 3
+    });
 
     app.apply(Action::Sources(SourceAction::Remove(account)));
 

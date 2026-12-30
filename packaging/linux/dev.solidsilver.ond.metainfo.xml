@@ -32,6 +32,9 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.7.0-beta.6" date="2026-12-29" type="development">
+      <description><p>A layout for Linux phones, and playback that recovers when the sound output or the network goes away.</p></description>
+    </release>
     <release version="0.7.0-beta.5" date="2026-11-17" type="development">
       <description><p>Updates that install themselves, and a choice between full releases and betas.</p></description>
     </release>

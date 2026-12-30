@@ -103,7 +103,8 @@ pub(super) fn set_aside_notice(ui: &mut Ui, snap: &Snapshot, actions: &mut Vec<A
                 }
             });
         } else {
-            ui.horizontal(|ui| {
+            // One under the other where a phone's font leaves no room.
+            ui.horizontal_wrapped(|ui| {
                 if a.unknown > 0 {
                     if button(ui, &format!("Show in {}", crate::folder::FILE_MANAGER), false).clicked() {
                         actions.push(Action::Offline(OfflineAction::RevealSetAside));
