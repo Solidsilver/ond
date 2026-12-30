@@ -326,7 +326,7 @@ impl OndApp {
         let host = self.session.settings.as_ref().and_then(|s| s.primary()).map(default_name).unwrap_or_default();
         let scans = self.session.kind().scans;
         if let Some(p) = self.session.sync.progress {
-            let fraction = (p.total > 0).then(|| p.done as f32 / p.total as f32);
+            let fraction = (p.total > 0).then_some(p.done as f32 / p.total as f32);
             let (done, total) = (crate::fmt::thousands(p.done), crate::fmt::thousands(p.total));
             // Short enough for the footer; the counts are in the tooltip and popover.
             let label = match fraction {
