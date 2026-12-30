@@ -176,7 +176,7 @@ fn lru_eviction_keeps_recent_files() {
         let mut src = cache.open(&key, &server.url(), never()).unwrap();
         let mut out = Vec::new();
         src.read_to_end(&mut out).unwrap();
-        wait_until("indexed", || cache.size() == size_after);
+        wait_until("indexed", || cache.size() == size_after && cache.complete_path(&key).is_some());
     };
 
     fetch("a", 1_200);

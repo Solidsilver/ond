@@ -21,7 +21,7 @@ const FRAME: f32 = 1.0 / 60.0;
 
 /// The fixture app in a window `size` big, its frames `step` seconds apart.
 fn window(dir: &Path, size: Vec2, step: f32, setup: impl FnOnce(&mut OndApp)) -> App {
-    let mut h = Harness::builder().with_size(size).with_os(egui::os::OperatingSystem::Mac).with_step_dt(step).build_ui_state(
+    let mut h = Harness::builder().with_size(size).with_os(egui::os::OperatingSystem::Mac).with_step_dt(step).allow_missing_glyphs().build_ui_state(
         |ui, app: &mut Option<OndApp>| {
             if let Some(app) = app {
                 whole_window(ui, |ui| {
@@ -36,7 +36,9 @@ fn window(dir: &Path, size: Vec2, step: f32, setup: impl FnOnce(&mut OndApp)) ->
         },
         None,
     );
-    let mut app = populated(&h.ctx.clone(), dir);
+    // A folder of its own: a window before it in the same test may still be
+    // letting go of its library's file.
+    let mut app = populated(&h.ctx.clone(), &tempfile::tempdir_in(dir).unwrap().keep());
     setup(&mut app);
     *h.state_mut() = Some(app);
     h.run_steps(3);
