@@ -363,6 +363,7 @@ jobs:
           fi
           home="$RUNNER_TEMP/gnupg"
           mkdir -m 700 "$home"
+          export GNUPGHOME="$home"
           echo "GNUPGHOME=$home" >> "$GITHUB_ENV"
           printf '%s\n' "$FLATPAK_SIGNING_KEY" | gpg --batch --import
           key_id="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "sec" { print $5; exit }')"
