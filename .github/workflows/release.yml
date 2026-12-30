@@ -430,7 +430,7 @@ jobs:
       - name: Check repository
         run: |
           flatpak remote-add --user --gpg-import="$PWD/site/ond.gpg" ond-test "file://$PWD/site"
-          refs="$(flatpak remote-ls --user --app --columns=application ond-test)"
+          refs="$(flatpak remote-ls --user --app --arch=aarch64 --columns=application ond-test)"
           printf '%s\n' "$refs"
           grep -Fxq dev.solidsilver.ond <<<"$refs"
           grep -Fxq dev.solidsilver.rede <<<"$refs"

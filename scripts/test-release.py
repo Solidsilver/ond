@@ -234,6 +234,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn("actions/upload-pages-artifact@", job)
         self.assertIn("actions/deploy-pages@", job)
         self.assertIn("--gpg-import=", job)
+        self.assertIn("--arch=aarch64", job)
         self.assertIn("publish_repo", workflow)
         self.assertIn("inputs.publish_repo != true", workflow)
 
