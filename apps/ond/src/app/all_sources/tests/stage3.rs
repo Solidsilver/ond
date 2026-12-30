@@ -82,8 +82,8 @@ fn a_source_without_stars_or_ratings_writes_onds_store_for_its_copy() {
             && app.bridge.ond_store().is_starred(StarKind::Album, &song).unwrap()
             && app.bridge.ond_store().rating(&song).unwrap() == 4
             && one.count("/rest/setRating") == 1
+            && one.count("/rest/star") == 2
     });
-    assert_eq!(one.count("/rest/star"), 2);
     assert_eq!(two.count("/rest/star") + two.count("/rest/setRating"), 0);
     heart(&mut app, StarKind::Song, account(2));
     heart(&mut app, StarKind::Album, account(2));
