@@ -13,6 +13,7 @@ fi
 key="${FLATPAK_KEY_ID:?FLATPAK_KEY_ID is not set}"
 site="${FLATPAK_SITE_URL:?FLATPAK_SITE_URL is not set}"
 repo="${FLATPAK_REPO_URL:?FLATPAK_REPO_URL is not set}"
+homedir="${GNUPGHOME:-$HOME/.gnupg}"
 site="${site%/}/"
 
 for bundle in "$@"; do
@@ -25,9 +26,9 @@ done
 mkdir -p "$out"
 ostree init --mode=archive --repo="$out"
 for bundle in "$@"; do
-  flatpak build-import-bundle --gpg-sign="$key" "$out" "$bundle"
+  flatpak build-import-bundle --gpg-sign="$key" --gpg-homedir="$homedir" "$out" "$bundle"
 done
-flatpak build-update-repo --generate-static-deltas --gpg-sign="$key" "$out"
+flatpak build-update-repo --generate-static-deltas --gpg-sign="$key" --gpg-homedir="$homedir" "$out"
 
 gpg --batch --armor --export "$key" > "$out/ond.gpg"
 public="$(gpg --batch --export "$key" | base64 | tr -d '\n')"

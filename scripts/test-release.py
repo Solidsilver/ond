@@ -195,12 +195,14 @@ class ReleaseTests(unittest.TestCase):
             FLATPAK_KEY_ID="FIXTUREKEYID",
             FLATPAK_SITE_URL="https://solidsilver.github.io/ond",
             FLATPAK_REPO_URL="https://github.com/Solidsilver/ond",
+            GNUPGHOME=str(self.root / "gnupg"),
         )
         repo = self.root / "site"
         flatpak = [call for call in self.calls() if call[0] == "flatpak"]
-        self.assertIn(["flatpak", "build-import-bundle", "--gpg-sign=FIXTUREKEYID", "site", str(ond)], flatpak)
-        self.assertIn(["flatpak", "build-import-bundle", "--gpg-sign=FIXTUREKEYID", "site", str(rede)], flatpak)
-        self.assertIn(["flatpak", "build-update-repo", "--generate-static-deltas", "--gpg-sign=FIXTUREKEYID", "site"], flatpak)
+        homedir = f"--gpg-homedir={self.root / 'gnupg'}"
+        self.assertIn(["flatpak", "build-import-bundle", "--gpg-sign=FIXTUREKEYID", homedir, "site", str(ond)], flatpak)
+        self.assertIn(["flatpak", "build-import-bundle", "--gpg-sign=FIXTUREKEYID", homedir, "site", str(rede)], flatpak)
+        self.assertIn(["flatpak", "build-update-repo", "--generate-static-deltas", "--gpg-sign=FIXTUREKEYID", homedir, "site"], flatpak)
         self.assertIn(["ostree", "init", "--mode=archive", "--repo=site"], self.calls())
         flatpakrepo = (repo / "ond.flatpakrepo").read_text()
         self.assertIn("Url=https://solidsilver.github.io/ond/\n", flatpakrepo)
