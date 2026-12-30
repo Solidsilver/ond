@@ -1,10 +1,12 @@
 # Ond and Rede as Flatpaks (aarch64, for Phosh)
 
-Flatpak bundles of Ond and Rede. The Release workflow builds one for each
-release on an ARM runner and attaches it; the same script makes one here from
-the working tree as it stands. A bundle has no repository behind it, so
-`flatpak update` finds nothing: a newer one is installed over it by hand. They target the Freedesktop 25.08 runtime, which Phosh distributions
-(postmarketOS, Mobian, PureOS) can install from Flathub.
+Flatpaks of Ond and Rede for Linux phones. The Release workflow builds a bundle
+for each release on an ARM runner and attaches it; the same script makes one
+here from the working tree as it stands. A separate workflow collects the
+newest Ond and Rede bundles into a signed repository on GitHub Pages, so
+`flatpak update` installs later releases. They target the Freedesktop 25.08
+runtime, which Phosh distributions (postmarketOS, Mobian, PureOS) can install
+from Flathub.
 
 ## Build
 
@@ -52,19 +54,24 @@ rede-flatpak-target rede-flatpak-cargo` starts both apps' caches over.
 
 ## Install on the phone
 
-Copy the bundle across, then (for Rede, `Rede-` and `dev.solidsilver.rede`):
+Add Flathub for the runtime and Ond's repository for the apps:
 
 ```sh
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-flatpak install --user ./Ond-<version>-aarch64.flatpak   # pulls org.freedesktop.Platform//25.08
-flatpak run dev.solidsilver.ond
+flatpak remote-add --user --if-not-exists ond https://solidsilver.github.io/ond/ond.flatpakrepo
+flatpak install --user ond dev.solidsilver.ond     # or dev.solidsilver.rede
 ```
 
-The bundle names Flathub as its runtime repo, so the runtime and the GL
-extension come from there on first install. The app then shows in Phosh's app
-grid. Reinstalling a newer bundle replaces it; `flatpak uninstall --user
-dev.solidsilver.ond` removes it (add `--delete-data` to drop
-`~/.var/app/dev.solidsilver.ond`).
+If Ond or Rede was installed from a `.flatpak` bundle before, move it to the
+repository once with `flatpak install --user --reinstall ond
+dev.solidsilver.ond` (or `dev.solidsilver.rede`). This keeps the app's data.
+
+A downloaded bundle still works on its own: copy it across and run `flatpak
+install --user ./Ond-<version>-aarch64.flatpak`. Bundles name Flathub as their
+runtime repo, so the runtime and the GL extension come from there on first
+install. The app then shows in Phosh's app grid. Reinstalling a newer bundle
+replaces it; `flatpak uninstall --user dev.solidsilver.ond` removes it (add
+`--delete-data` to drop `~/.var/app/dev.solidsilver.ond`).
 
 Logs: `flatpak run --env=RUST_LOG=debug dev.solidsilver.ond`, or the log files
 under `~/.var/app/dev.solidsilver.ond/.local/state/ond/logs/` (`rede` for Rede).
@@ -140,4 +147,13 @@ output, which is chosen in the system's own controls.
 ### Updates
 
 The apps don't look for updates in a Flatpak; Settings says they come from the
-package manager. Update by installing a newer bundle.
+package manager. The GitHub Pages repository is that source:
+
+```sh
+flatpak update --user
+flatpak update --user dev.solidsilver.ond   # just Ond (or .rede)
+```
+
+Each published release rebuilds the repository from the newest Ond and Rede
+Flatpaks. The workflow's key and local verification steps are in
+[docs/releasing.md](../../docs/releasing.md).
